@@ -106,6 +106,7 @@ def main():
     if not os.access(binary, os.X_OK):
         print(f"[launcher] SKIP: {binary} missing")
         return 64
+    cl.enter_sandbox()
     out = a.out or os.path.join(a.build_dir, "launcher-tests")
     d = cl.case_dir(out, "present-rate")
     try:

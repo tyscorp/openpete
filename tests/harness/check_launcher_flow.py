@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """check_launcher_flow.py - the launcher's flow checks, one case per ctest test of the label
-`launcher`, beside check_launcher.py (whose launch helper, virtual display and scratch data root
+`launcher`, beside check_launcher.py (whose launch helper, virtual display and sandbox root
 every case here uses).
 
 Cases:
@@ -359,7 +359,7 @@ def stamped(d, game):
 
 
 def headless(a, d, tag, args, env=None, timeout=900, binary=None):
-    """One headless run under a virtual display (PsyCross needs one) with the case's data root."""
+    """One headless run under a virtual display (PsyCross needs one) with the case's sandbox root."""
     return cl.launch(binary or a.binary, d, tag, ["--headless", "--mute", "1"] + args, env, timeout=timeout)
 
 
@@ -789,9 +789,7 @@ def install_dump(a, d, tag, game, others, extra=None):
         if os.path.exists(f):
             os.remove(f)
     env = {k: v for k, v in os.environ.items() if not k.startswith("OPENPETE_")}
-    env.update({"OPENPETE_INSTALL_DUMP": out, "XDG_DATA_HOME": os.path.join(d, "data"),
-                "XDG_STATE_HOME": os.path.join(d, "state"), "XDG_CONFIG_HOME": os.path.join(d, "config"),
-                "OPENPETE_UPDATE_CHECK_FAKE": "off"})
+    env.update({"OPENPETE_INSTALL_DUMP": out, "OPENPETE_UPDATE_CHECK_FAKE": "off"}, **cl.root_env(d))
     if others:
         env["OPENPETE_INSTALL_OTHERS_FIRST"] = "1"
     env.update(extra or {})
@@ -946,11 +944,9 @@ CACHE_FILES = ("domes.bin", "glyphs.txt", "logo.rgba", "manifest.toml")
 
 
 def nox(a, d, tag, args, env=None, timeout=600, binary=None):
-    """One headless run with no display, the case's data root and no inherited OPENPETE_* knob; returns (rc, log)."""
+    """One headless run with no display, the case's sandbox root and no inherited OPENPETE_* knob; returns (rc, log)."""
     e = {k: v for k, v in os.environ.items() if not k.startswith("OPENPETE_")}
-    e.update({"XDG_DATA_HOME": os.path.join(d, "data"), "XDG_STATE_HOME": os.path.join(d, "state"),
-              "XDG_CONFIG_HOME": os.path.join(d, "config"), "OPENPETE_MSGBOX_SKIP": "1",
-              "OPENPETE_UPDATE_CHECK_FAKE": "off"})
+    e.update({"OPENPETE_MSGBOX_SKIP": "1", "OPENPETE_UPDATE_CHECK_FAKE": "off"}, **cl.root_env(d))
     e.update(env or {})
     log = os.path.join(d, tag + ".log")
     if os.path.exists(log):
@@ -1195,9 +1191,7 @@ def case_multi_install_launch(a):
         one = install_dump(a, d, g + ".single", g, False)
         out = os.path.join(d, g + ".launch.dump")
         env = {k: v for k, v in os.environ.items() if not k.startswith("OPENPETE_")}
-        env.update({"OPENPETE_INSTALL_DUMP": out, "XDG_DATA_HOME": os.path.join(d, "data"),
-                    "XDG_STATE_HOME": os.path.join(d, "state"), "XDG_CONFIG_HOME": os.path.join(d, "config"),
-                    "OPENPETE_UPDATE_CHECK_FAKE": "off"})
+        env.update({"OPENPETE_INSTALL_DUMP": out, "OPENPETE_UPDATE_CHECK_FAKE": "off"}, **cl.root_env(d))
         logp = os.path.join(d, g + ".launch.log")
         with open(logp, "w") as f:
             cl.run_session(["setarch", os.uname().machine, "-R", a.binary, "--no-config", "--no-card", "--mute", "1",
@@ -1706,8 +1700,8 @@ def case_quit_east_once(a):
 
 
 def launcher_pid(d, timeout=60.0):
-    """The pid of the openpete process whose XDG_DATA_HOME is the case's data root, or None."""
-    want = ("XDG_DATA_HOME=" + os.path.join(d, "data")).encode()
+    """The pid of the openpete process whose sandbox root is the case's (cl.root_env), or None."""
+    want = ("OPENPETE_SANDBOX=" + os.path.abspath(d)).encode()
     deadline = time.time() + timeout
     while time.time() < deadline:
         for pid in os.listdir("/proc"):
@@ -1953,7 +1947,7 @@ def proc_counts(pid):
 
 def sampled_launch(a, d, tag, args, env, card, timeout, marker, sample=None, gates=()):
     """cl.gated_launch (with `gates`) while each read of the log that gains a `marker` line samples the
-    process (its XDG_DATA_HOME is the case's) with `sample(pid)` (default proc_counts), before any gate on
+    process (its sandbox root is the case's) with `sample(pid)` (default proc_counts), before any gate on
     the same line opens: returns (rc, log, [sample per marker line], gate problems)."""
     sample = sample or proc_counts
     seen, samples = [0], []
@@ -3163,6 +3157,7 @@ def main():
     a.out = a.out or os.path.join(a.build_dir, "launcher-tests")
     cl.WM = os.path.join(a.build_dir, "openpete_xvfb_wm")
     cl.install_reaper()
+    cl.enter_sandbox()
     if not os.access(a.binary, os.X_OK):
         print(f"[launcher-flow] SKIP: {a.binary} missing")
         return 64

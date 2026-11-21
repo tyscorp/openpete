@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """check_launcher_chips.py - the launcher's corner chips, the progress view's weighted bar and the
 shape pass's corner profile: one case per ctest test of the label `launcher`, beside
-check_launcher.py (whose launch helper, virtual display and scratch data root every case uses).
+check_launcher.py (whose launch helper, virtual display and sandbox root every case uses).
 
 Cases:
   corner    the corner profile of every panel and chip in a launcher shot over a flat white
@@ -543,6 +543,7 @@ def main():
     a.out = a.out or os.path.join(a.build_dir, "launcher-tests")
     cl.WM = os.path.join(a.build_dir, "openpete_xvfb_wm")
     cl.install_reaper()
+    cl.enter_sandbox()
     if not os.access(a.binary, os.X_OK):
         print(f"[launcher-chips] SKIP: {a.binary} missing")
         return 64

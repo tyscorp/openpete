@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """check_launcher_title.py - the launcher's 3D title checks, one case per ctest test of the label
-`launcher`, beside check_launcher_flow.py (whose launch helpers, virtual display and scratch data
+`launcher`, beside check_launcher_flow.py (whose launch helpers, virtual display and sandbox
 root every case here uses).
 
 Cases:
@@ -335,6 +335,7 @@ def main():
     a.out = a.out or os.path.join(a.build_dir, "launcher-tests")
     cl.WM = os.path.join(a.build_dir, "openpete_xvfb_wm")
     cl.install_reaper()
+    cl.enter_sandbox()
     if not os.access(a.binary, os.X_OK):
         print(f"[launcher-title] SKIP: {a.binary} missing")
         return 64

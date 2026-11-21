@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """check_launcher_shapes.py - the launcher's shape pass (panels, chips, the progress bar), read from the binary's own readback: one case per ctest test of the label `launcher`.
 
-Every run is check_launcher.py's windowed launch (its virtual display, window manager and scratch
-data root). The fill and layout cases run over a library seeded with one Spyro 1 entry, picked at
+Every run is check_launcher.py's windowed launch (its virtual display, window manager and sandbox
+root). The fill and layout cases run over a library seeded with one Spyro 1 entry, picked at
 once (OPENPETE_LAUNCHER_SELECT=0) with the shader compile forced (OPENPETE_PRECOMPILE_FORCE=1,
 OPENPETE_PRECOMPILE_PANEL_MS=0). Two progress screens draw the step chip and the bar: the pick's
 wait for the entry's launch-time asset job, at the launcher window's size (shot tag progress), and
@@ -217,7 +217,7 @@ def item_ratios(m, im):
 
 
 def live_roots(a, d):
-    """Per game with a disc image: (game, data root, its domes.bin records).
+    """Per game with a disc image: (game, sandbox root, its domes.bin records).
 
     Each root holds one library entry of the game and the cache a headless run wrote."""
     roots = []
@@ -228,9 +228,7 @@ def live_roots(a, d):
         os.makedirs(r)
         cl.seed_library(r, (g,))
         e = {k: v for k, v in os.environ.items() if not k.startswith("OPENPETE_")}
-        e.update({"XDG_DATA_HOME": os.path.join(r, "data"), "XDG_STATE_HOME": os.path.join(r, "state"),
-                  "XDG_CONFIG_HOME": os.path.join(r, "config"), "OPENPETE_MSGBOX_SKIP": "1",
-                  "OPENPETE_UPDATE_CHECK_FAKE": "off"})
+        e.update({"OPENPETE_MSGBOX_SKIP": "1", "OPENPETE_UPDATE_CHECK_FAKE": "off"}, **cl.root_env(r))
         with open(os.path.join(r, "cache.log"), "w") as f:
             cl.run_session([a.binary, "--no-config", "--no-card", "--vibration", "0", "--mute", "1", "--headless",
                             "--game", g, "--frame-limit", "1"], e, f, 600)
@@ -462,6 +460,7 @@ def main():
     a.out = a.out or os.path.join(a.build_dir, "launcher-tests")
     cl.WM = os.path.join(a.build_dir, "openpete_xvfb_wm")
     cl.install_reaper()
+    cl.enter_sandbox()
     if not os.access(a.binary, os.X_OK):
         print(f"[launcher] SKIP: {a.binary} missing")
         return 64
