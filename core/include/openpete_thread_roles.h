@@ -149,7 +149,8 @@ extern "C" {
     X(ingest,    17)    \
     X(bugreport, 18)    \
     X(audio,     19)    \
-    X(shotpng,   20)
+    X(shotpng,   20)   \
+    X(updcheck,  21)
 
 typedef struct OP_CAPABILITY_TYPE("role") op_role_cap { char unused; } op_role_cap_t;
 
@@ -238,6 +239,7 @@ enum { OP_ROLE_LIST(OP_ROLE_ENUM_) };
     ROW("c:music_override.c@F@mo_worker", "arg:SDL_CreateThreadRuntime", "music") /* thread-roles: the mo_worker thread entry binds music */ \
     ROW("c:audio_consumer.c@F@ac_thread_main", "arg:SDL_CreateThreadRuntime", "audio") /* thread-roles: the audio feed's consumer thread entry binds audio */ \
     ROW("c:screenshot.c@F@png_writer_main", "arg:SDL_CreateThreadRuntime", "shotpng") /* thread-roles: the screenshot PNG writer thread entry binds shotpng */ \
+    ROW("c:launcher_update.cpp@aN@F@update_worker#*v#", "arg:SDL_CreateThreadRuntime", "updcheck") /* thread-roles: the launcher's update check worker binds updcheck */ \
     ROW("c:present_thread.c@F@present_thread_main", "arg:SDL_CreateThreadRuntime", "present") /* thread-roles: the present_thread_main thread entry binds present */ \
     ROW("c:present_ram_assert_test.c@F@present_stub_main", "arg:pthread_create", "present") /* thread-roles: the present-thread write refusal's unit test stands in for present_thread_main */ \
     ROW("c:knob_queue_test.c@F@drain_main", "arg:SDL_CreateThreadRuntime", "sim") /* thread-roles: the knob request queue's unit test stands in for the host loop's drain thread */ \
@@ -423,7 +425,9 @@ enum { OP_ROLE_LIST(OP_ROLE_ENUM_) };
     ACCESSOR("c:camlock.c@F@mb_lock") /* thread-roles: acquires s_mb_lock through SDL_LockMutex */ \
     ACCESSOR("c:camlock.c@F@mb_unlock") /* thread-roles: releases s_mb_lock through SDL_UnlockMutex */ \
     ACCESSOR("c:freecam.c@F@pose_lock") /* thread-roles: acquires s_pose_lock through SDL_LockMutex */ \
-    ACCESSOR("c:freecam.c@F@pose_unlock") /* thread-roles: releases s_pose_lock through SDL_UnlockMutex */
+    ACCESSOR("c:freecam.c@F@pose_unlock") /* thread-roles: releases s_pose_lock through SDL_UnlockMutex */ \
+    ACCESSOR("c:launcher_update.cpp@aN@F@up_lock#") /* thread-roles: acquires s_up_lock through SDL_LockMutex */ \
+    ACCESSOR("c:launcher_update.cpp@aN@F@up_unlock#") /* thread-roles: releases s_up_lock through SDL_UnlockMutex */
 
 /* ESCAPE(usr, reason): a function that reaches role- or lock-owned state
  * through a pointer the analysis does not follow, with the protocol that

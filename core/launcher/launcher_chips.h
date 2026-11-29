@@ -13,6 +13,8 @@
 #ifndef OPENPETE_LAUNCHER_CHIPS_H
 #define OPENPETE_LAUNCHER_CHIPS_H
 
+#include "openpete_update_check.h"
+
 /* The corner chips' metrics, layout px: the text size (as ProggyClean,
  * launcher_push_body_font), the padding around the line, the margin to the
  * window's edges, and the spinner's gap before the text. */
@@ -46,5 +48,22 @@ void launcher_corner_chips_draw(float scale, bool shader_step);
  * @param focused true while the keyboard or pad focus is on the chip.
  * @return true when a left click pressed it this present. */
 bool launcher_mods_chip_draw(float scale, bool focused);
+
+/** @brief Draw the update chip at the window's top-right corner, the corner chips' metrics mirrored to the top edge; a button the caller acts on through launcher_update_press.
+ *
+ * The line names the view: "Check for updates", "Checking for updates..."
+ * with the spinner, "Failed to check for updates" with a red light,
+ * "Up to date (vX.Y.Z)" with a dim green light, "Update available
+ * (vX.Y.Z)" with an amber light; a hidden view draws nothing. The light is
+ * a disc of the text height before the text. Recorded in the element
+ * manifest as page.update (its box page.update.panel, page.update.light,
+ * page.update.spinner, and page.update.state.<state name> over the box).
+ * The keyboard and pad focus draws the text in the title's orange; the
+ * pointer over it is the hand cursor.
+ * @param scale Window pixels per layout pixel.
+ * @param focused true while the keyboard or pad focus is on the chip.
+ * @param view The chip's view (launcher_update_view).
+ * @return true when a left click pressed it this present. */
+bool launcher_update_chip_draw(float scale, bool focused, const op_update_view& view);
 
 #endif /* OPENPETE_LAUNCHER_CHIPS_H */

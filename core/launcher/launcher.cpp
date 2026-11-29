@@ -110,6 +110,8 @@ struct View {
     bool clicked = false;                 /* the left mouse button was pressed this frame */
     bool mods_focus = false;              /* the keyboard and pad focus is on the Mods chip */
     bool mods_pressed = false;            /* a click pressed the Mods chip this frame */
+    bool update_focus = false;            /* the keyboard and pad focus is on the update chip */
+    bool update_pressed = false;          /* a click pressed the update chip this frame */
 };
 
 struct State {
@@ -475,6 +477,7 @@ void draw_view(void* ud) {
     } else {
         if (!s.panel_only) {
             v.mods_pressed = launcher_mods_chip_draw(f.scale, v.mods_focus);
+            v.update_pressed = launcher_update_chip_draw(f.scale, v.update_focus, launcher_update_view());
             v.activated = launcher_page_draw(v.entry_games, v.count, v.focus, &v.hovered,
                                              launcher_panel_row_limit(f.scale));
             launcher_page_lines_draw(v.entry_games, v.count, f.scale);
@@ -1596,7 +1599,7 @@ int page_command(Ask a, launcher_focus& focus, launcher_quit_ask& ask, const cha
             (void)launcher_focus_move(&focus, a == Ask::Left ? -1 : 1);
             return kPageStays;
         case Ask::Up:
-            (void)launcher_focus_mods(&focus, true);
+            (void)launcher_focus_chip(&focus, launcher_focus_on::mods_chip);
             return kPageStays;
         case Ask::Down:
             OPL_INFO_F("launcher", "%s", "command: down does nothing on the game's boxes");
@@ -1613,7 +1616,12 @@ void mods_chip_press(const char* how) {
     (void)openpete_mods_open_folder(s.opts);
 }
 
-/** @brief Act on one command while the Mods chip holds the focus: Enter and South open the mods folder, down and right return to the boxes, Escape, the window closing, East, a drop and Space act as on the boxes, up and left do nothing.
+/** @brief Report whether the update chip shows on the game page.
+ *
+ * @return true unless it is hidden. */
+bool update_chip_shown() { return launcher_update_view().state != OP_UPDATE_HIDDEN; }
+
+/** @brief Act on one command while the Mods chip holds the focus: Enter and South open the mods folder, down returns to the boxes, right moves to the update chip (to the boxes while it is hidden), Escape, the window closing, East, a drop and Space act as on the boxes, up and left do nothing.
  *
  * @param a The command.
  * @param focus The page's focus.
@@ -1626,8 +1634,11 @@ int mods_chip_command(Ask a, launcher_focus& focus, launcher_quit_ask& ask, cons
         case Ask::Pick:
             mods_chip_press("Enter or South");
             return kPageStays;
-        case Ask::Down: case Ask::Right:
-            (void)launcher_focus_mods(&focus, false);
+        case Ask::Right:
+            (void)launcher_focus_chip(&focus, update_chip_shown() ? launcher_focus_on::update_chip : launcher_focus_on::boxes);
+            return kPageStays;
+        case Ask::Down:
+            (void)launcher_focus_chip(&focus, launcher_focus_on::boxes);
             return kPageStays;
         case Ask::Up: case Ask::Left:
             OPL_INFO_F("launcher", "command: %s does nothing on the Mods chip", a == Ask::Up ? "up" : "left");
@@ -1635,6 +1646,33 @@ int mods_chip_command(Ask a, launcher_focus& focus, launcher_quit_ask& ask, cons
         default: return page_command(a, focus, ask, games, count);
     }
 }
+
+/** @brief Act on one command while the update chip holds the focus: Enter and South press it, down returns to the boxes, left moves to the Mods chip, Escape, the window closing, East, a drop and Space act as on the boxes, up and right do nothing.
+ *
+ * @param a The command.
+ * @param focus The page's focus.
+ * @param ask The east button's ask state.
+ * @param games Each library entry's game id.
+ * @param count The entry count.
+ * @return As page_command. */
+int update_chip_command(Ask a, launcher_focus& focus, launcher_quit_ask& ask, const char* const* games, int count) {
+    switch (a) {
+        case Ask::Pick:
+            launcher_update_press("Enter or South");
+            return kPageStays;
+        case Ask::Down:
+            (void)launcher_focus_chip(&focus, launcher_focus_on::boxes);
+            return kPageStays;
+        case Ask::Left:
+            (void)launcher_focus_chip(&focus, launcher_focus_on::mods_chip);
+            return kPageStays;
+        case Ask::Up: case Ask::Right:
+            OPL_INFO_F("launcher", "command: %s does nothing on the update chip", a == Ask::Up ? "up" : "right");
+            return kPageStays;
+        default: return page_command(a, focus, ask, games, count);
+    }
+}
+
 
 /** @brief Take what the drawn picker did: a chosen image becomes the drop path.
  *
@@ -1704,6 +1742,23 @@ int page_frame_result(const View& v, int scripted, const char* const* games) {
     return kPageStays;
 }
 
+/** @brief Act on one command on the game page by where the focus sits: the drawn picker while it is open, else the focused top chip, else the boxes.
+ *
+ * @param a The command.
+ * @param focus The page's focus.
+ * @param ask The east button's ask state.
+ * @param games Each library entry's game id.
+ * @param count The entry count.
+ * @return As page_command. */
+int focused_command(Ask a, launcher_focus& focus, launcher_quit_ask& ask, const char* const* games, int count) {
+    if (launcher_picker_shown()) return picker_command(a);
+    switch (focus.on) {
+        case launcher_focus_on::mods_chip: return mods_chip_command(a, focus, ask, games, count);
+        case launcher_focus_on::update_chip: return update_chip_command(a, focus, ask, games, count);
+        default: return page_command(a, focus, ask, games, count);
+    }
+}
+
 /** @brief Present the game page until a box with a library entry is activated, a disc is dropped or chosen, or the player quits.
  *
  * An activated box without an entry opens the file dialog (open_file_dialog);
@@ -1731,7 +1786,8 @@ int page_loop(const char* const* games, int count, int scripted) {
         OPL_INFO_F("launcher", "command: focus starts on box %d (%s, %s)", first, launcher_focus_game(),
                    openpete_launcher_return_count() > 0 ? "the game returned from" : "the disc just added");
     launcher_focus_game_set(nullptr);
-    launcher_focus focus = {std::max(0, first), launcher_page_box_count(games, count), true, false};
+    launcher_focus focus = {std::max(0, first), launcher_page_box_count(games, count), true, launcher_focus_on::boxes};
+    if (!s.panel_only) launcher_update_start(s.opts);
     launcher_quit_ask ask = {};
     s.pointer_moved = false;
     if (!s.error_injected) {
@@ -1742,15 +1798,19 @@ int page_loop(const char* const* games, int count, int scripted) {
         v.activated = LAUNCHER_PAGE_NONE;
         v.picked = LAUNCHER_PICKER_STAYS;
         v.hovered = -1;
-        v.focus = focus.mods ? -1 : focus.index;
-        v.mods_focus = focus.mods;
+        v.focus = focus.on == launcher_focus_on::boxes ? focus.index : -1;
+        v.mods_focus = focus.on == launcher_focus_on::mods_chip;
+        v.update_focus = focus.on == launcher_focus_on::update_chip;
         v.mods_pressed = false;
+        v.update_pressed = false;
         const bool asked = launcher_quit_ask_shown(&ask, SDL_GetTicks());
         if (asked != v.quit_asked)
             OPL_INFO_F("launcher", "command: quit ask chip %s", asked ? "shown" : "hidden");
         v.quit_asked = asked;
         present(v);
         if (v.mods_pressed) mods_chip_press("click");
+        if (v.update_pressed) launcher_update_press("click");
+        launcher_update_pump();
         (void)launcher_focus_hover(&focus, v.hovered);
         launcher_jobs_pump();
         if (const int r = page_frame_result(v, scripted, games); r != kPageStays) return r;
@@ -1758,10 +1818,7 @@ int page_loop(const char* const* games, int count, int scripted) {
         if (s.pointer_moved) launcher_focus_pointer_moved(&focus);
         s.pointer_moved = false;
         int r = panel_command(a, false);
-        if (r == kPagePass)
-            r = launcher_picker_shown() ? picker_command(a)
-                : focus.mods            ? mods_chip_command(a, focus, ask, games, count)
-                                        : page_command(a, focus, ask, games, count);
+        if (r == kPagePass) r = focused_command(a, focus, ask, games, count);
         if (r != kPageStays) return r;
     }
 }
@@ -2164,6 +2221,7 @@ int openpete_launcher_run_task_exclusive(openpete_launcher_task_fn fn, void* use
 }
 
 int openpete_launcher_handoff(openpete_options_t* opts) {
+    launcher_update_teardown("hand-off");
     launcher_jobs_stop_other(nullptr, false);
     s_jobs.queue.clear();
     library_lock_release();
@@ -2206,6 +2264,7 @@ int openpete_launcher_refuse(const char* text) {
 }
 
 void openpete_launcher_close(void) {
+    launcher_update_teardown("close");
     launcher_jobs_stop_other(nullptr, false);
     s_jobs.queue.clear();
     library_lock_release();

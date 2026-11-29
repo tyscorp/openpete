@@ -82,18 +82,27 @@ static pid_t start_server(int* port) {
     }
 }
 
+/** @brief An abort callback that always asks the transfer to stop.
+ *
+ * @param ud Unused.
+ * @return true. */
+static bool always_abort(void* ud) {
+    (void)ud;
+    return true;
+}
+
 /** @brief Run one request against the loopback server.
  *
  * @param port The server's port.
  * @param path The path.
  * @param timeout_ms The total timeout.
- * @param abort The abort flag, or NULL.
+ * @param aborted The abort callback, or NULL.
  * @param resp Receives the response.
  * @return op_http_get's result. */
-static int get(int port, const char* path, int timeout_ms, const volatile int* abort, op_http_response* resp) {
+static int get(int port, const char* path, int timeout_ms, bool (*aborted)(void*), op_http_response* resp) {
     char url[128];
     snprintf(url, sizeof url, "http://127.0.0.1:%d%s", port, path);
-    const op_http_request req = {url, "openpete/test", 1000, timeout_ms, 3, true, abort, NULL};
+    const op_http_request req = {url, "openpete/test", 1000, timeout_ms, 3, true, aborted, NULL, NULL};
     return op_http_get(&req, resp);
 }
 
@@ -103,14 +112,14 @@ static void test_admission(void) {
     const char* refused[] = {"http://example.com/", "http://127.0.0.10/", "http://127.0.0.1.example.com/",
                              "ftp://127.0.0.1/", "file:///etc/passwd"};
     for (size_t i = 0; i < sizeof refused / sizeof refused[0]; ++i) {
-        const op_http_request req = {refused[i], "t", 500, 500, 0, true, NULL, NULL};
+        const op_http_request req = {refused[i], "t", 500, 500, 0, true, NULL, NULL, NULL};
         char what[96];
         snprintf(what, sizeof what, "%s refused", refused[i]);
         check(op_http_get(&req, &r) == -1 && strstr(r.error, "refused"), what);
     }
-    const op_http_request no_loop = {"http://127.0.0.1:1/", "t", 500, 500, 0, false, NULL, NULL};
+    const op_http_request no_loop = {"http://127.0.0.1:1/", "t", 500, 500, 0, false, NULL, NULL, NULL};
     check(op_http_get(&no_loop, &r) == -1 && strstr(r.error, "refused"), "loopback refused unless allowed");
-    const op_http_request missing = {"https://127.0.0.1:1/", "t", 500, 500, 0, false, NULL, "libdoesnotexist.so.9"};
+    const op_http_request missing = {"https://127.0.0.1:1/", "t", 500, 500, 0, false, NULL, NULL, "libdoesnotexist.so.9"};
     check(op_http_get(&missing, &r) == -1 && strstr(r.error, "libcurl not found"), "missing libcurl fails");
 }
 
@@ -126,13 +135,12 @@ static void test_server(int port) {
     check(get(port, "/big", 2000, NULL, &r) == -1 && strstr(r.error, "cap"), "body over the cap fails");
     char url[128];
     snprintf(url, sizeof url, "http://127.0.0.1:%d/tag", port);
-    const op_http_request gnutls = {url, "t", 1000, 2000, 3, true, NULL, "libcurl-gnutls.so.4"};
+    const op_http_request gnutls = {url, "t", 1000, 2000, 3, true, NULL, NULL, "libcurl-gnutls.so.4"};
     if (op_http_get(&gnutls, &r) == 0 || !strstr(r.error, "libcurl not found")) {
         check(r.status == 200 && strcmp(r.body, "v0.0.2\n") == 0, "tag body through libcurl-gnutls");
         printf("http_get_test: backend %s\n", r.backend);
     }
-    static volatile int stop = 1;
-    check(get(port, "/tag", 2000, &stop, &r) == -1, "preset abort fails");
+    check(get(port, "/tag", 2000, always_abort, &r) == -1, "preset abort fails");
     /* Last: the single-threaded server sleeps through this request. */
     check(get(port, "/slow", 1000, NULL, &r) == -1 && r.status == 0, "stalled response times out");
 }
@@ -142,7 +150,7 @@ static void test_server(int port) {
  * @return 0 when every case passed, 77 without a host libcurl. */
 int main(void) {
     op_http_response probe;
-    const op_http_request any = {"https://127.0.0.1:1/", "t", 200, 200, 0, false, NULL, NULL};
+    const op_http_request any = {"https://127.0.0.1:1/", "t", 200, 200, 0, false, NULL, NULL, NULL};
     (void)op_http_get(&any, &probe);
     if (strstr(probe.error, "libcurl not found")) {
         printf("http_get_test: SKIP, %s\n", probe.error);

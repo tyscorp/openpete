@@ -82,7 +82,7 @@ static int win_fail(op_http_response* resp, const char* step) {
  * @param resp Receives the reason when it did.
  * @return true when aborted. */
 static bool win_aborted(const op_http_request* req, op_http_response* resp) {
-    if (!req->abort || !*req->abort) return false;
+    if (!req->aborted || !req->aborted(req->abort_ud)) return false;
     snprintf(resp->error, sizeof resp->error, "aborted");
     return true;
 }
@@ -242,7 +242,7 @@ typedef struct {
 /* Transfer state the callbacks reach. */
 typedef struct {
     op_http_response* resp;
-    const volatile int* abort;
+    const op_http_request* req;
     bool overflow;
 } curl_ctx;
 
@@ -310,7 +310,7 @@ static size_t curl_write(char* p, size_t size, size_t n, void* ud) {
 static int curl_progress(void* ud, int64_t dt, int64_t dn, int64_t ut, int64_t un) {
     (void)dt, (void)dn, (void)ut, (void)un;
     const curl_ctx* c = (const curl_ctx*)ud;
-    return c->abort && *c->abort ? 1 : 0;
+    return c->req->aborted && c->req->aborted(c->req->abort_ud) ? 1 : 0;
 }
 
 /** @brief Restrict the request and its redirects to HTTPS (or HTTP and HTTPS in loopback mode), through the string options from 7.85.0 and the bitmask before.
@@ -364,7 +364,7 @@ int op_http_get(const op_http_request* req, op_http_response* resp) {
     if (!curl_load(req->sonames ? req->sonames : "libcurl.so.4:libcurl-gnutls.so.4", &api, resp)) return -1;
     void* e = api.easy_init();
     if (!e) return refuse(resp, "curl_easy_init failed");
-    curl_ctx ctx = {resp, req->abort, false};
+    curl_ctx ctx = {resp, req, false};
     int rc = curl_options(&api, e, req, &ctx, loopback);
     if (rc) {
         snprintf(resp->error, sizeof resp->error, "curl option refused: %s", api.easy_strerror(rc));

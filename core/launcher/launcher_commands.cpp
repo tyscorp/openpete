@@ -1,5 +1,5 @@
 /* launcher_commands.cpp - the game page's command state: the focus over its
- * boxes and the Mods chip (moved by keys and the pad, taken by the pointer
+ * boxes and the top chips (moved by keys and the pad, taken by the pointer
  * only after it moves), the ask-once quit of the east button, and the game whose box takes
  * the focus when the page next shows. The event-to-command map is ask_of in
  * launcher.cpp; this file holds no SDL or imgui state. */
@@ -29,23 +29,38 @@ int launcher_focus_move(launcher_focus* f, int dir) {
     return to != from;
 }
 
-int launcher_focus_mods(launcher_focus* f, bool on) {
+/** @brief Name a focus target for the log.
+ *
+ * @param on The target.
+ * @return A static string. */
+static const char* focus_name(launcher_focus_on on) {
+    switch (on) {
+        case launcher_focus_on::mods_chip: return "the Mods chip";
+        case launcher_focus_on::update_chip: return "the update chip";
+        default: return "box";
+    }
+}
+
+int launcher_focus_chip(launcher_focus* f, launcher_focus_on to) {
     f->held = true;
-    if (f->mods == on) return 0;
-    f->mods = on;
-    if (on) OPL_INFO_F("launcher", "command: focus up from box %d to the Mods chip", f->index);
-    else OPL_INFO_F("launcher", "command: focus from the Mods chip back to box %d", f->index);
+    if (f->on == to) return 0;
+    const launcher_focus_on from = f->on;
+    f->on = to;
+    if (from == launcher_focus_on::boxes) OPL_INFO_F("launcher", "command: focus up from box %d to %s", f->index, focus_name(to));
+    else if (to == launcher_focus_on::boxes) OPL_INFO_F("launcher", "command: focus from %s back to box %d", focus_name(from), f->index);
+    else OPL_INFO_F("launcher", "command: focus from %s to %s", focus_name(from), focus_name(to));
     return 1;
 }
 
 void launcher_focus_pointer_moved(launcher_focus* f) { f->held = false; }
 
 bool launcher_focus_hover(launcher_focus* f, int hovered) {
-    if (f->held || hovered < 0 || hovered >= f->count || (hovered == f->index && !f->mods)) return false;
-    OPL_INFO_F("launcher", "command: focus follows the pointer from %s %d to box %d", f->mods ? "the Mods chip, box" : "box",
-               f->index, hovered);
+    const bool chip = f->on != launcher_focus_on::boxes;
+    if (f->held || hovered < 0 || hovered >= f->count || (hovered == f->index && !chip)) return false;
+    OPL_INFO_F("launcher", "command: focus follows the pointer from %s%s %d to box %d", focus_name(f->on),
+               chip ? ", box" : "", f->index, hovered);
     f->index = hovered;
-    f->mods = false;
+    f->on = launcher_focus_on::boxes;
     return true;
 }
 

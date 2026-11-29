@@ -22,7 +22,8 @@ typedef struct op_http_request {
     int total_timeout_ms;      /* whole-request bound (libcurl); per-phase bound (WinHTTP) */
     int max_redirects;         /* HTTPS-to-HTTPS redirects followed; none in loopback mode */
     bool allow_loopback_http;  /* admit http:// when the host is exactly 127.0.0.1 */
-    const volatile int* abort; /* non-zero stops the transfer at its next progress callback; NULL for none */
+    bool (*aborted)(void* ud); /* true stops the transfer at its next progress callback or phase; NULL for none */
+    void* abort_ud;            /* aborted's argument */
     const char* sonames;       /* libcurl sonames to try, ':'-separated; NULL for the built-in list */
 } op_http_request;
 

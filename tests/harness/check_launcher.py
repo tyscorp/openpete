@@ -380,6 +380,23 @@ def run_session(cmd, env, out, timeout, stdout=None):
     return rc
 
 
+# LAUNCHER_UPDATE_PIN=<OPENPETE_UPDATE_CHECK_FAKE value> runs every case with the update chip pinned to that
+# state (available:v9.9.9 shows the longest line), so a layout rule is checked with the chip drawn; off by default.
+UPDATE_PIN = os.environ.get("LAUNCHER_UPDATE_PIN") or "off"
+
+
+class NetworkReached(Exception):
+    """A launcher run requested the update endpoint without a loopback override (OPENPETE_UPDATE_CHECK_URL)."""
+
+
+def assert_offline(e, tag, text):
+    """Raise NetworkReached when a run's log holds an update request and its environment named no loopback
+    endpoint: every launcher run here keeps the update chip off or pinned, except a case that serves the
+    endpoint itself on 127.0.0.1."""
+    if "update check: GET" in text and not e.get("OPENPETE_UPDATE_CHECK_URL"):
+        raise NetworkReached(f"{tag}: the launcher made an update request without a loopback endpoint")
+
+
 def launch(binary, d, tag, args, env=None, timeout=120, screen=SCREEN, panel=0, card=None):
     """One windowed run under a fresh virtual display and the window manager; returns (rc, log text).
 
@@ -394,7 +411,9 @@ def launch(binary, d, tag, args, env=None, timeout=120, screen=SCREEN, panel=0, 
         raise Skip(f"{wm} missing")
     # The caller's OPENPETE_* knobs (OPENPETE_BACKGROUND, for one) would change the paths under test.
     e = {k: v for k, v in os.environ.items() if k != "WAYLAND_DISPLAY" and not k.startswith("OPENPETE_")}
-    e.update({"SDL_VIDEODRIVER": "x11", "OPENPETE_MSGBOX_SKIP": "1",
+    # No run reaches the network: the update chip stays off (or pinned by LAUNCHER_UPDATE_PIN) unless a case
+    # pins a state through env.
+    e.update({"SDL_VIDEODRIVER": "x11", "OPENPETE_MSGBOX_SKIP": "1", "OPENPETE_UPDATE_CHECK_FAKE": UPDATE_PIN,
               "XDG_DATA_HOME": os.path.join(d, "data"), "XDG_STATE_HOME": os.path.join(d, "state"),
               "XDG_CONFIG_HOME": os.path.join(d, "config")})
     if card:
@@ -411,7 +430,9 @@ def launch(binary, d, tag, args, env=None, timeout=120, screen=SCREEN, panel=0, 
     with open(log, "w") as f:
         rc = run_session(cmd, e, f, timeout)
     with open(log, errors="replace") as f:
-        return rc, f.read()
+        text = f.read()
+    assert_offline(e, tag, text)
+    return rc, text
 
 
 # How long a gate (Gate) may stay shut, from the run's start or its `after` gate's opening, before it is
@@ -467,7 +488,7 @@ def gated_launch(binary, d, tag, args, env, gates, timeout=120, card=None, on_po
     def run():
         try:
             res["r"] = launch(binary, d, tag, args, env, timeout=timeout, card=card)
-        except Skip as e:
+        except (Skip, NetworkReached) as e:
             res["skip"] = e
 
     t = threading.Thread(target=run)
@@ -756,7 +777,7 @@ def launch_scaled(binary, d, tag, args, env=None, timeout=180):
                 raise Skip(f"the compositor did not start (log {d}/{tag}.weston.log)")
             time.sleep(0.05)
         e.update({"SDL_VIDEODRIVER": "wayland", "WAYLAND_DISPLAY": sock, "OPENPETE_MSGBOX_SKIP": "1",
-                  "XDG_DATA_HOME": os.path.join(d, "data"), "XDG_STATE_HOME": os.path.join(d, "state"),
+                  "OPENPETE_UPDATE_CHECK_FAKE": UPDATE_PIN, "XDG_DATA_HOME": os.path.join(d, "data"), "XDG_STATE_HOME": os.path.join(d, "state"),
                   "XDG_CONFIG_HOME": os.path.join(d, "config")})
         e.update(env or {})
         cmd = [binary, "--no-config", "--no-card", "--vibration", "0", "--input-lock", "--mute", "1"] + args
@@ -764,7 +785,9 @@ def launch_scaled(binary, d, tag, args, env=None, timeout=180):
         with open(log, "w") as f:
             rc = run_session(cmd, e, f, timeout)
         with open(log, errors="replace") as f:
-            return rc, f.read()
+            text = f.read()
+        assert_offline(e, tag, text)
+        return rc, text
     finally:
         reap_session(comp.pid)
         comp.wait()
@@ -1365,8 +1388,9 @@ def case_reap(a):
     os.makedirs(run)
     root = os.path.join(run, "data")
     e = {k: v for k, v in os.environ.items() if k != "WAYLAND_DISPLAY" and not k.startswith("OPENPETE_")}
-    e.update({"SDL_VIDEODRIVER": "x11", "OPENPETE_MSGBOX_SKIP": "1", "XDG_DATA_HOME": root,
-              "XDG_STATE_HOME": os.path.join(run, "state"), "XDG_CONFIG_HOME": os.path.join(run, "config")})
+    e.update({"SDL_VIDEODRIVER": "x11", "OPENPETE_MSGBOX_SKIP": "1", "OPENPETE_UPDATE_CHECK_FAKE": "off",
+              "XDG_DATA_HOME": root, "XDG_STATE_HOME": os.path.join(run, "state"),
+              "XDG_CONFIG_HOME": os.path.join(run, "config")})
     with open(os.path.join(run, "run.log"), "w") as f:
         p = subprocess.Popen(["xvfb-run", "-a", "-s", f"-screen 0 {SCREEN}x24", a.binary, "--no-config",
                               "--no-card", "--vibration", "0", "--input-lock", "--mute", "1",
@@ -1427,8 +1451,9 @@ def case_calibrate(a):
 ERROR_SIZES = ("1280x800", "960x540", "1024x768")
 ERROR_SURFACES = ("panel", "noref", "build", "refuse")
 SECTOR = 2352
-# Element ids the panel box must not meet: the title, every box element, the Mods chip and the corner chips.
-ERROR_KEEP_OUT = re.compile(r"^(title|box\.|page\.mods|status\.)")
+# Element ids the panel box must not meet: the title, every box element, the Mods and update chips and the
+# corner chips.
+ERROR_KEEP_OUT = re.compile(r"^(title|box\.|page\.mods|page\.update|status\.)")
 # A rect edge inside this many px of a bound counts as inside (manifest rects are rounded to 0.01 px).
 ERROR_SLACK = 0.5
 # The panel's tallest, of the window height.

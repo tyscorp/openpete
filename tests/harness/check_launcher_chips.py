@@ -42,16 +42,36 @@ Cases:
             crossfade (the label changes at its midpoint, 1.25 s on the sky clock) and restarts the
             rotation: the next label change follows the press by the 2.5 s crossfade, the 8 s hold
             and the next crossfade's midpoint (11.75 s), within CLOCK_TOL.
+  update    the update chip on the empty library's game page, each state pinned by
+            OPENPETE_UPDATE_CHECK_FAKE (idle, checking, failed, uptodate, available:v9.9.9) at 1280x800 and
+            the longest line (available) at every window preset: page.update.panel 12 layout px from the
+            right and top edges, the text 8 x 6 layout px inside it, or 6 layout px after the light or
+            spinner (a square of the text height 8 layout px inside the box) that the state draws and no
+            other, the logged line naming the state, the box clear of the Mods chip's box and of the
+            title; and with off, no page.update item.
+  update-input  the update chip's commands with Available pinned and OPENPETE_LAUNCHER_OPEN_URL_STUB=1:
+            up from the boxes to the Mods chip, right to the update chip, Enter presses it (the site URL
+            logged as opened), left back to the Mods chip, down back to the box; a click on page.update
+            presses it too; a click on a pinned idle chip starts no request.
+  update-roundtrip  the real check against a loopback server answering v0.0.2, the running version
+            standing in as v0.0.1 (OPENPETE_UPDATE_CHECK_FAKE=version:v0.0.1,
+            OPENPETE_UPDATE_CHECK_URL=http://127.0.0.1:<port>/api/latest): the first run logs the GET,
+            the server sees one request with the User-Agent openpete/v0.0.1, the chip reaches
+            Available v0.0.2 and update-check.toml holds it; a second run (daily) starts on Available with
+            no request; a third with --update-check-interval launch requests again. The positive control
+            of the no-request assertion every other launcher run carries (check_launcher.assert_offline).
 
 Usage: tests/harness/check_launcher_chips.py CASE [--build-dir DIR] [--out DIR]
 Exit 0 PASS, 1 FAIL, 3 VACUOUS, 64 SKIP (binary, xvfb-run, a disc image or the first-boot pipeline
 missing; progress also on a loaded host).
 """
 import argparse
+import http.server
 import math
 import os
 import re
 import sys
+import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_launcher as cl  # noqa: E402
@@ -330,7 +350,159 @@ def case_chips(a):
     return verdict("chips", bad, f"labels {[l[0] for l in labels]}; {timing}; {'; '.join(shader_detail)}")
 
 
-CASES = {"corner": case_corner, "progress": case_progress, "chips": case_chips}
+# The update chip's pinned states: the OPENPETE_UPDATE_CHECK_FAKE value, the logged state and tag, and what
+# it draws before the text (light, spinner or nothing).
+UPDATE_STATES = [("idle", "idle", "", None), ("checking", "checking", "", "spinner"),
+                 ("failed", "failed", "", "light"), ("uptodate", "uptodate", "v0.0.0", "light"),
+                 ("available:v9.9.9", "available", "v9.9.9", "light")]
+
+
+def overlaps(r, q):
+    """Whether two [x0, y0, x1, y1] rects overlap."""
+    return r[0] < q[2] and q[0] < r[2] and r[1] < q[3] and q[1] < r[3]
+
+
+def update_rects(m, w, h, state, lead, bad):
+    """Check the update chip's rects in a manifest: its corner, its padding, its light or spinner."""
+    sc = layout_scale(w, h)
+    t, p = item(m, "page.update"), item(m, "page.update.panel")
+    if not t or not p or not item(m, "page.update.state." + state):
+        bad.append(f"{state} {w}x{h}: page.update, its panel or page.update.state.{state} missing")
+        return
+    x0, y0, x1, y1 = p["rect"]
+    if not (near(x1, w - CHIP_MARGIN * sc) and near(y0, CHIP_MARGIN * sc)):
+        bad.append(f"{state} {w}x{h}: box {p['rect']} not {CHIP_MARGIN} layout px from the right and top")
+    other = {"spinner": "page.update.light", "light": "page.update.spinner"}
+    for kind in ("light", "spinner"):
+        it = item(m, "page.update." + kind)
+        if (kind == lead) != (it is not None):
+            bad.append(f"{state} {w}x{h}: page.update.{kind} {'missing' if kind == lead else 'drawn'}")
+    text_x = x0 + CHIP_PAD_X * sc
+    if lead:
+        it = item(m, "page.update." + lead)
+        if it and other[lead]:
+            s0, s1 = it["rect"][0], it["rect"][2]
+            if not near(s1 - s0, CHIP_PX * sc) or not near(s0, x0 + CHIP_PAD_X * sc):
+                bad.append(f"{state} {w}x{h}: {lead} {it['rect']} not a {CHIP_PX} layout px square inside {p['rect']}")
+            text_x = s1 + SPIN_GAP * sc
+    if not (near(t["rect"][0], text_x) and near(t["rect"][1], y0 + CHIP_PAD_Y * sc)):
+        bad.append(f"{state} {w}x{h}: text {t['rect']} not at ({text_x:.1f}, {y0 + CHIP_PAD_Y * sc:.1f})")
+    mods = item(m, "page.mods.panel")
+    if mods and overlaps(p["rect"], mods["rect"]):
+        bad.append(f"{state} {w}x{h}: overlaps the Mods chip {mods['rect']}")
+    for it in m.get("items", []):
+        if it.get("id", "").startswith("title") and overlaps(p["rect"], it["rect"]):
+            bad.append(f"{state} {w}x{h}: overlaps {it['id']} {it['rect']}")
+
+
+def update_launch(a, tag, preset, env, inp="1500:quit"):
+    """One windowed run on the empty library's game page; returns (manifest, log)."""
+    d = cl.case_dir(a.out, tag)
+    base = os.path.join(d, "m")
+    e = {"OPENPETE_LAUNCHER_MANIFEST": base, "OPENPETE_LAUNCHER_INPUT": inp}
+    e.update(env)
+    _, log = cl.launch(a.binary, d, tag, ["--launcher-window", preset], e)
+    return cl.read_json(base + ".drop.json"), log, d
+
+
+def case_update(a):
+    """Check the update chip's place and drawing in every pinned state, and its absence when off."""
+    bad, seen = [], 0
+    runs = [(f, st, tag, lead, "1280x800") for f, st, tag, lead in UPDATE_STATES]
+    runs += [(UPDATE_STATES[-1][0], "available", "v9.9.9", "light", p) for p in cl.PRESETS if p != "1280x800"]
+    for fake, state, tag, lead, preset in runs:
+        m, log, _ = update_launch(a, f"update-{state}-{preset}", preset, {"OPENPETE_UPDATE_CHECK_FAKE": fake})
+        if m is None:
+            bad.append(f"{state} {preset}: no game page manifest")
+            continue
+        seen += 1
+        w, h = m.get("window") or [int(x) for x in preset.split("x")]
+        update_rects(m, w, h, state, lead, bad)
+        want = f"update chip: {state}{' ' + tag if tag else ''} (OPENPETE_UPDATE_CHECK_FAKE)"
+        if want not in log:
+            bad.append(f"{state} {preset}: no log line {want!r}")
+    m, log, _ = update_launch(a, "update-off", "1280x800", {"OPENPETE_UPDATE_CHECK_FAKE": "off"})
+    if m is None or item(m, "page.update") or not item(m, "page.mods"):
+        bad.append("off: the page drew page.update, or no page was drawn")
+    return verdict("update", bad, f"{seen} pinned pages measured", vacuous=seen == 0)
+
+
+def case_update_input(a):
+    """Check the update chip's focus moves, its Enter and click presses, and a pinned chip's click."""
+    bad = []
+    env = {"OPENPETE_UPDATE_CHECK_FAKE": "available:v9.9.9", "OPENPETE_LAUNCHER_OPEN_URL_STUB": "1"}
+    keys = "1500:key=up,1700:key=right,1900:key=enter,2100:key=left,2300:key=down,2500:click=@page.update,3200:quit"
+    _, log, _ = update_launch(a, "update-input", "1280x800", env, keys)
+    want = [r"command: focus up from box 0 to the Mods chip", r"command: focus from the Mods chip to the update chip",
+            r"update chip: pressed \(Enter or South\) in state available",
+            r"command: focus from the update chip to the Mods chip", r"command: focus from the Mods chip back to box 0",
+            r"update chip: pressed \(click\) in state available"]
+    for w_ in want:
+        if not re.search(w_, log):
+            bad.append(f"no log line /{w_}/")
+    opened = re.findall(r"update chip: opened https://openpete\.com \(stubbed", log)
+    if len(opened) != 2:
+        bad.append(f"{len(opened)} stubbed opens of https://openpete.com, want 2 (Enter and click)")
+    _, log, _ = update_launch(a, "update-input-idle", "1280x800", {"OPENPETE_UPDATE_CHECK_FAKE": "idle"},
+                              "1500:click=@page.update,2200:quit")
+    if "update chip: pinned by the harness; no check" not in log:
+        bad.append("a click on the pinned idle chip did not log the pinned refusal")
+    return verdict("update-input", bad, f"{len(want)} focus and press lines, {len(opened)} opens")
+
+
+class LatestHandler(http.server.BaseHTTPRequestHandler):
+    """Answers /api/latest with v0.0.2 and records each request's User-Agent on the server."""
+
+    def do_GET(self):
+        self.server.agents.append(self.headers.get("User-Agent", ""))
+        body = b"v0.0.2\n" if self.path == "/api/latest" else b"not found"
+        self.send_response(200 if self.path == "/api/latest" else 404)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def case_update_roundtrip(a):
+    """Check the real request, the folded result, the stored record and the due test across three runs."""
+    srv = http.server.HTTPServer(("127.0.0.1", 0), LatestHandler)
+    srv.agents = []
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    bad = []
+    d = cl.case_dir(a.out, "update-roundtrip")
+    env = {"OPENPETE_UPDATE_CHECK_FAKE": "version:v0.0.1",
+           "OPENPETE_UPDATE_CHECK_URL": f"http://127.0.0.1:{srv.server_port}/api/latest",
+           "OPENPETE_LAUNCHER_INPUT": "found+200:quit"}
+    found = cl.Gate("found", r"update chip: available v0\.0\.2 \(check finished\)")
+    _, log1, gates = cl.gated_launch(a.binary, d, "first", ["--launcher-window", "1280x800"], env, [found])
+    bad += gates
+    if "update check: GET http://127.0.0.1" not in log1:
+        bad.append("first run: no GET logged")
+    if srv.agents != ["openpete/v0.0.1"]:
+        bad.append(f"first run: the server saw {srv.agents}, want one request from openpete/v0.0.1")
+    rec = os.path.join(d, "state", "openpete", "update-check.toml")
+    text = open(rec).read() if os.path.isfile(rec) else ""
+    if 'result = "available"' not in text or 'latest = "v0.0.2"' not in text:
+        bad.append(f"update-check.toml after the first run: {text!r}")
+    env["OPENPETE_LAUNCHER_INPUT"] = "1500:quit"
+    _, log2 = cl.launch(a.binary, d, "second", ["--launcher-window", "1280x800"], env)
+    if "update check: GET" in log2 or "update chip: available v0.0.2 (launcher start)" not in log2:
+        bad.append("second run (daily): requested again or did not start on Available")
+    env["OPENPETE_LAUNCHER_INPUT"] = "found+200:quit"
+    _, log3, gates = cl.gated_launch(a.binary, d, "third", ["--launcher-window", "1280x800",
+                                                           "--update-check-interval", "launch"], env, [found])
+    bad += gates
+    if "update check: GET" not in log3 or len(srv.agents) != 2:
+        bad.append(f"third run (launch): {len(srv.agents)} requests in all, want 2")
+    srv.shutdown()
+    return verdict("update-roundtrip", bad, f"{len(srv.agents)} requests, record {text.strip()!r}",
+                   vacuous=not srv.agents)
+
+
+CASES = {"corner": case_corner, "progress": case_progress, "chips": case_chips, "update": case_update,
+         "update-input": case_update_input, "update-roundtrip": case_update_roundtrip}
 
 
 def main():

@@ -254,21 +254,6 @@ Geo place(ImVec2 d, float scale, float top, const Layout& l) {
     return g;
 }
 
-/** @brief Open a URL in the platform's browser, or only log it under the harness variable OPENPETE_LAUNCHER_OPEN_URL_STUB=1.
- *
- * SDL_OpenURL hands the URL to ShellExecuteW on Windows, to the desktop
- * portal's OpenURI over D-Bus or else xdg-open on Linux, and to
- * NSWorkspace on macOS. A failure is logged.
- * @param url The URL. */
-void open_url(const char* url) {
-    const char* stub = op_envrow_get("OPENPETE_LAUNCHER_OPEN_URL_STUB");
-    if (stub && *stub && *stub != '0') {
-        OPL_INFO_F("launcher", "error panel link: opened %s (stubbed: nothing opened)", url);
-        return;
-    }
-    if (SDL_OpenURL(url)) OPL_INFO_F("launcher", "error panel link: opened %s", url);
-    else OPL_WARN_F("launcher", "error panel link: could not open %s: %s", url, SDL_GetError());
-}
 
 /** @brief Make a footer text a link: an invisible button over its rect, the hand cursor and an underline while hovered.
  *
@@ -306,7 +291,7 @@ void ref_link_acted(bool hovered, bool pressed) {
     s_panel.link_hovered = hovered;
     if (pressed) {
         OPL_INFO_F("launcher", "error panel link: pressed (%s)", openpete_error_id(e));
-        open_url(openpete_error_url(e));
+        launcher_open_url(openpete_error_url(e), "error panel link");
     }
 }
 
@@ -530,7 +515,7 @@ bool launcher_panel_open_ref(void) {
     if (!s_panel.shown || s_panel.err < 0) return false;
     const openpete_error_t e = (openpete_error_t)s_panel.err;
     OPL_INFO_F("launcher", "error panel link: activated (%s)", openpete_error_id(e));
-    open_url(openpete_error_url(e));
+    launcher_open_url(openpete_error_url(e), "error panel link");
     return true;
 }
 
@@ -588,3 +573,13 @@ void launcher_panel_inject(void) {
 }
 
 bool launcher_panel_inject_refusal(std::string& text) { return inject_for("refuse", text); }
+
+void launcher_open_url(const char* url, const char* who) {
+    const char* stub = op_envrow_get("OPENPETE_LAUNCHER_OPEN_URL_STUB");
+    if (stub && *stub && *stub != '0') {
+        OPL_INFO_F("launcher", "%s: opened %s (stubbed: nothing opened)", who, url);
+        return;
+    }
+    if (SDL_OpenURL(url)) OPL_INFO_F("launcher", "%s: opened %s", who, url);
+    else OPL_WARN_F("launcher", "%s: could not open %s: %s", who, url, SDL_GetError());
+}

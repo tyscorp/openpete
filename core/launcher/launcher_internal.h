@@ -6,6 +6,7 @@
 #include <stddef.h>
 
 #include "openpete_launcher.h"
+#include "openpete_update_check.h"
 
 #include <string>
 
@@ -95,11 +96,14 @@ int launcher_select(const char* const* labels, const char* const* games, int cou
  * (launcher_focus_move) and hold it there; the box under the pointer takes
  * it (launcher_focus_hover) only once the pointer has moved since
  * (launcher_focus_pointer_moved). */
+/* Where the game page's keyboard and pad focus sits. */
+enum class launcher_focus_on { boxes, mods_chip, update_chip };
+
 struct launcher_focus {
-    int index;   /* the focused box, or the box the focus returns to from the Mods chip */
-    int count;   /* the boxes */
-    bool held;   /* a key or pad placed the focus and the pointer has not moved since */
-    bool mods;   /* the focus is on the Mods chip (launcher_focus_mods) */
+    int index;               /* the focused box, or the box the focus returns to from a chip */
+    int count;               /* the boxes */
+    bool held;               /* a key or pad placed the focus and the pointer has not moved since */
+    launcher_focus_on on;    /* the boxes or a top chip (launcher_focus_chip) */
 };
 
 /** @brief Move the focus one box left or right, without wrapping, and hold it against a still pointer.
@@ -110,20 +114,20 @@ struct launcher_focus {
  * @return 1 when the focused box changed, else 0. */
 int launcher_focus_move(launcher_focus* f, int dir);
 
-/** @brief Move the focus onto the Mods chip (up from the boxes) or back to the box it left (down or right from the chip), and hold it against a still pointer.
+/** @brief Move the focus between the boxes and the top chips (the Mods chip up from the boxes, the update chip right of it, the box it left down from either), and hold it against a still pointer.
  *
  * Logs the move.
  * @param f The focus.
- * @param on true to focus the chip, false to return to the boxes.
+ * @param to The target.
  * @return 1 when the focus moved, else 0. */
-int launcher_focus_mods(launcher_focus* f, bool on);
+int launcher_focus_chip(launcher_focus* f, launcher_focus_on to);
 
 /** @brief Release a held focus: the pointer moved, so the box under it may take the focus.
  *
  * @param f The focus. */
 void launcher_focus_pointer_moved(launcher_focus* f);
 
-/** @brief Give the focus to the box under the pointer unless a key or pad holds it; the Mods chip's focus moves to that box too.
+/** @brief Give the focus to the box under the pointer unless a key or pad holds it; a top chip's focus moves to that box too.
  *
  * @param f The focus.
  * @param hovered The box under the pointer, or -1 for none.
@@ -572,7 +576,7 @@ void launcher_panel_dismiss(const char* why);
  *
  * Enter and South call it before they dismiss the panel, so a keyboard or
  * pad reaches the entry the mouse reaches through the link.
- * @return true when a panel with an error reference shows and its URL was handed to open_url. */
+ * @return true when a panel with an error reference shows and its URL was handed to launcher_open_url. */
 bool launcher_panel_open_ref(void);
 
 /** @brief Return the lowest y the game page's box row may reach on this present so the shown panel holds its whole text, up to 40% of the window height, below it.
@@ -643,5 +647,49 @@ void launcher_page_set_unsupported(const char* game, bool unsupported);
  * @param h The window height.
  * @return The bottom; 45% of @p h when the page draws no box. */
 float launcher_page_row_bottom(float w, float h);
+
+/** @brief Open a URL in the platform's browser, or only log it under the harness variable OPENPETE_LAUNCHER_OPEN_URL_STUB=1.
+ *
+ * SDL_OpenURL hands the URL to ShellExecuteW on Windows, to the desktop
+ * portal's OpenURI over D-Bus or else xdg-open on Linux. The log line reads
+ * "<who>: opened <url>"; a failure is logged.
+ * @param url The URL.
+ * @param who The element that asked, for the log ("error panel link"). */
+void launcher_open_url(const char* url, const char* who);
+
+/* The update chip's runtime (launcher_update.cpp): its state for the
+ * process, the worker thread of a running check, and the record. Launcher
+ * thread only. */
+
+/** @brief Decide the update chip once per process at the first game page that can show it, and start the automatic check when it is due.
+ *
+ * The chip is hidden by --update-check 0, a sandboxed run, a build that is
+ * not a distributed release, no HTTP backend, or the harness variables:
+ * OPENPETE_UPDATE_CHECK_FAKE=off|idle|checking|failed|uptodate|
+ * available:vX.Y.Z pins the view with no request and no record write;
+ * version:vX.Y.Z stands in for the running version and the build gate;
+ * OPENPETE_UPDATE_CHECK_URL replaces the endpoint and is honoured only for
+ * the host 127.0.0.1; OPENPETE_UPDATE_CHECK_LIBCURL replaces the libcurl
+ * soname list. Every request logs "update check: GET <url>".
+ * @param opts The launcher's options. */
+void launcher_update_start(const openpete_options_t* opts);
+
+/** @brief Take a finished check's result: fold it into the chip's view, store update-check.toml, and reap the worker. */
+void launcher_update_pump(void);
+
+/** @brief Return the update chip's view.
+ *
+ * @return The state and the tag it names. */
+op_update_view launcher_update_view(void);
+
+/** @brief Act on a press of the update chip: Available opens the site, Checking does nothing, every other shown state starts a check.
+ *
+ * @param how What pressed it, for the log. */
+void launcher_update_press(const char* how);
+
+/** @brief End the update chip's running check at a hand-off or close: store a finished result, else stop the transfer and wait up to 250 ms, then detach a worker still running and discard its result.
+ *
+ * @param why The teardown, for the log ("hand-off", "close"). */
+void launcher_update_teardown(const char* why);
 
 #endif /* OPENPETE_LAUNCHER_INTERNAL_H */

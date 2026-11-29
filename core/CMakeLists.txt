@@ -185,6 +185,7 @@ add_library(openpete_core STATIC
     launcher/launcher_shapes.cpp
     launcher/launcher_chips.cpp
     launcher/update_check.c
+    launcher/launcher_update.cpp
     launcher/launcher_return.cpp
     launcher/launcher_progress.cpp
     launcher/launcher_sky.cpp

@@ -229,7 +229,8 @@ def live_roots(a, d):
         cl.seed_library(r, (g,))
         e = {k: v for k, v in os.environ.items() if not k.startswith("OPENPETE_")}
         e.update({"XDG_DATA_HOME": os.path.join(r, "data"), "XDG_STATE_HOME": os.path.join(r, "state"),
-                  "XDG_CONFIG_HOME": os.path.join(r, "config"), "OPENPETE_MSGBOX_SKIP": "1"})
+                  "XDG_CONFIG_HOME": os.path.join(r, "config"), "OPENPETE_MSGBOX_SKIP": "1",
+                  "OPENPETE_UPDATE_CHECK_FAKE": "off"})
         with open(os.path.join(r, "cache.log"), "w") as f:
             cl.run_session([a.binary, "--no-config", "--no-card", "--vibration", "0", "--mute", "1", "--headless",
                             "--game", g, "--frame-limit", "1"], e, f, 600)

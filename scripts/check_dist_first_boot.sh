@@ -76,6 +76,10 @@ set -euo pipefail
 # place, and a flag appended to the wrong one is a silent miss.
 # (scripts/fences/rumble_guard.py enforces this.)
 export OPENPETE_VIBRATION=0
+# The packaged build is a distributed release: its launcher would check for
+# an update. Every run here is --headless, which draws no game page, so this
+# only stops a future windowed run from reaching the network.
+export OPENPETE_UPDATE_CHECK_FAKE=off
 
 # Every run here is --headless and needs no display: one that PsyCross
 # rasterizes for takes its GL context from SDL's offscreen driver through the

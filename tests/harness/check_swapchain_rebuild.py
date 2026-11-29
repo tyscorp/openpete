@@ -138,6 +138,7 @@ def run_game(binary, d, game, fault):
         raise cl.Skip(f"{wm} missing")
     e = {k: v for k, v in os.environ.items() if k != "WAYLAND_DISPLAY" and not k.startswith("OPENPETE_")}
     e.update({"SDL_VIDEODRIVER": "x11", "OPENPETE_MSGBOX_SKIP": "1", "OPENPETE_VIBRATION": "0",
+              "OPENPETE_UPDATE_CHECK_FAKE": "off",
               "XDG_DATA_HOME": os.path.join(d, "data"), "XDG_STATE_HOME": os.path.join(d, "state"),
               "XDG_CONFIG_HOME": os.path.join(d, "config")})
     if fault:

@@ -129,6 +129,7 @@ def launch(a, d, tag, args, knobs, timeout=1500, watch=False):
     # Every knob a case sets is named here, so each reaches the exe through WSLENV; an empty value reads as unset.
     base = {kk: v for kk, v in os.environ.items() if not kk.startswith("OPENPETE_")}
     env = child_env({"OPENPETE_SANDBOX": win(d), "OPENPETE_MSGBOX_SKIP": "1", "OPENPETE_VIBRATION": "0",
+                     "OPENPETE_UPDATE_CHECK_FAKE": "off",
                      "TMP": win(os.path.join(d, "tmp")), "TEMP": win(os.path.join(d, "tmp")),
                      "OPENPETE_PRECOMPILE_AHEAD": knobs.get("ahead", ""),
                      "OPENPETE_LAUNCHER_QUIT_AT": knobs.get("quit_at", ""),

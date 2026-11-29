@@ -787,7 +787,8 @@ def install_dump(a, d, tag, game, others, extra=None):
             os.remove(f)
     env = {k: v for k, v in os.environ.items() if not k.startswith("OPENPETE_")}
     env.update({"OPENPETE_INSTALL_DUMP": out, "XDG_DATA_HOME": os.path.join(d, "data"),
-                "XDG_STATE_HOME": os.path.join(d, "state"), "XDG_CONFIG_HOME": os.path.join(d, "config")})
+                "XDG_STATE_HOME": os.path.join(d, "state"), "XDG_CONFIG_HOME": os.path.join(d, "config"),
+                "OPENPETE_UPDATE_CHECK_FAKE": "off"})
     if others:
         env["OPENPETE_INSTALL_OTHERS_FIRST"] = "1"
     env.update(extra or {})
@@ -945,7 +946,8 @@ def nox(a, d, tag, args, env=None, timeout=600, binary=None):
     """One headless run with no display, the case's data root and no inherited OPENPETE_* knob; returns (rc, log)."""
     e = {k: v for k, v in os.environ.items() if not k.startswith("OPENPETE_")}
     e.update({"XDG_DATA_HOME": os.path.join(d, "data"), "XDG_STATE_HOME": os.path.join(d, "state"),
-              "XDG_CONFIG_HOME": os.path.join(d, "config"), "OPENPETE_MSGBOX_SKIP": "1"})
+              "XDG_CONFIG_HOME": os.path.join(d, "config"), "OPENPETE_MSGBOX_SKIP": "1",
+              "OPENPETE_UPDATE_CHECK_FAKE": "off"})
     e.update(env or {})
     log = os.path.join(d, tag + ".log")
     if os.path.exists(log):
@@ -1191,7 +1193,8 @@ def case_multi_install_launch(a):
         out = os.path.join(d, g + ".launch.dump")
         env = {k: v for k, v in os.environ.items() if not k.startswith("OPENPETE_")}
         env.update({"OPENPETE_INSTALL_DUMP": out, "XDG_DATA_HOME": os.path.join(d, "data"),
-                    "XDG_STATE_HOME": os.path.join(d, "state"), "XDG_CONFIG_HOME": os.path.join(d, "config")})
+                    "XDG_STATE_HOME": os.path.join(d, "state"), "XDG_CONFIG_HOME": os.path.join(d, "config"),
+                    "OPENPETE_UPDATE_CHECK_FAKE": "off"})
         logp = os.path.join(d, g + ".launch.log")
         with open(logp, "w") as f:
             cl.run_session(["setarch", os.uname().machine, "-R", a.binary, "--no-config", "--no-card", "--mute", "1",
