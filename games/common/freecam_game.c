@@ -906,6 +906,23 @@ static void freecam_apply_pose(CPUState* cpu, const char* s) {
  * from freecam_drive, so position and matrices settle within one frame. */
 static const char* s_pending_pose = NULL;
 
+/** @brief Stamp a queued scripted pose into the host pose on a committed tick.
+ *
+ * Runs at the follow logic's own tick point, before the axes are read, so the
+ * same tick's matrix setup consumes the pose and no frame renders the new
+ * position under the old orientation. A speculative or replayed tick leaves
+ * the pose queued: the rollback restores RAM but not the queue, so a pose
+ * taken there would reach the committed timeline on another tick than
+ * without runahead.
+ * @param cpu The guest CPU state. */
+static void freecam_take_scripted_pose(CPUState* cpu) {
+    if (!s_pending_pose || openpete_speculative || openpete_replaying) return;
+    const char* pose = s_pending_pose;
+    s_pending_pose = NULL;
+    freecam_apply_pose(cpu, pose);
+    openpete_rewind_note_intervention("free camera pose");
+}
+
 /** @brief Apply a pose a mod queued (openpete_freecam_pose_request) to the host pose, converting the logical angles to the game's stored ones.
  *
  * An absent position, yaw or pitch keeps its value; an absent roll is 0. */
@@ -940,14 +957,15 @@ static void freecam_publish(int committed) {
  *
  * Runs in place of the game's camera follow, at its tick point, so the same
  * tick's matrix setup and renderer consume the stamped camera. Seeds the pose
- * from RAM after an engage, applies a queued scripted pose, and, when a path
- * is active, takes the path's pose instead of input. Otherwise applies the
- * look axes, the mouse look, OPENPETE_FREECAM_SPIN and the pitch clamp, then
- * the move axes and OPENPETE_FREECAM_DRIFT. Input, mouse, spin and drift
- * apply on committed ticks only; the mouse look applies the difference
- * between the scaled count total since its last rebase and the angle already
- * applied, rebasing on engage, on a sensitivity change, and for pitch on a
- * clamp. A changed pose is logged. Calls the game's draw_all hook when set.
+ * from RAM after an engage, applies a queued scripted pose on a committed
+ * tick, and, when a path is active, takes the path's pose instead of input.
+ * Otherwise applies the look axes, the mouse look, OPENPETE_FREECAM_SPIN and
+ * the pitch clamp, then the move axes and OPENPETE_FREECAM_DRIFT. Input,
+ * mouse, spin and drift apply on committed ticks only; the mouse look
+ * applies the difference between the scaled count total since its last
+ * rebase and the angle already applied, rebasing on engage, on a sensitivity
+ * change, and for pitch on a clamp. A changed pose is logged. Calls the
+ * game's draw_all hook when set.
  * @param cpu The guest CPU state. */
 static void freecam_drive(CPUState* cpu) {
     const int committed = !openpete_speculative && !openpete_replaying;
@@ -955,16 +973,7 @@ static void freecam_drive(CPUState* cpu) {
     pose_seed_if_needed(cpu);
     matrix_check(cpu);
 
-    /* Stamp a queued scripted pose here, at the follow logic's own tick
-     * point, before the axes are read: the same tick's matrix setup then
-     * consumes it, so no frame renders the new position under the old
-     * orientation. */
-    if (s_pending_pose) {
-        const char* pose = s_pending_pose;
-        s_pending_pose = NULL;
-        freecam_apply_pose(cpu, pose);
-        openpete_rewind_note_intervention("free camera pose");
-    }
+    freecam_take_scripted_pose(cpu);
     freecam_take_mod_pose();
     /* A scripted path owns the camera outright - the interactive axes would
      * fight it, and a headless run has none to read anyway. */
@@ -1323,7 +1332,7 @@ static bool freecam_engage_scripted(bool through_bk2) {
 /* Scripted engage from the environment; see freecam_game.h. */
 void freecam_maybe_autoengage(CPUState* cpu) {
     static int s_done = 0;
-    if (s_done) return;
+    if (s_done || openpete_speculative || openpete_replaying) return;
     if (player_pose_pending()) return;   /* the placement fires first */
     const char* pose = openpete_config_env("OPENPETE_FREECAM_POSE");
     const char* path = op_envrow_get("OPENPETE_FREECAM_PATH");

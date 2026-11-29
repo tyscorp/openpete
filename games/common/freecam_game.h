@@ -183,6 +183,9 @@ void freecam_view_rotation(double yaw, double pitch, double roll, double R[3][3]
  * and supersedes the pose; a pose is queued for the drive to stamp at the
  * follow's tick point. Nothing happens when no variable is set or the free
  * camera is already engaged. Interactive toggling is independent of this.
+ * A runahead speculation or a rewind replay engages nothing: the engage and
+ * the queued pose are host state the rollback does not restore, so an engage
+ * on a speculative tick would reach the committed timeline ticks early.
  * @param cpu The guest CPU state. */
 void freecam_maybe_autoengage(CPUState* cpu);
 
