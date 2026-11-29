@@ -140,7 +140,9 @@ Cases:
             real messages: the ingest refusals (a cue whose bin is missing, a file that is not a
             disc image, a zero-filled image, an image cut before SYSTEM.CNF, a cut image whose
             serial no game claims, a cut image whose serial is a PAL release, a disc of a game the
-            library holds), the failed build's two texts at its longest step (build and buildgone)
+            library holds, a whole-disc copy whose serial is renamed and whose boot program is the
+            supported one, which must name the program and the outcome under OP-E-DISC-BUILD), the
+            failed build's two texts at its longest step (build and buildgone)
             and the unsupported-build warning of a library entry whose boot program differs from
             the supported one; each at 1280x800, 960x540 and 1024x768. The shot is the panel's
             first frame with the page settled (OPENPETE_LAUNCHER_PANEL_SHOT=first). A row passes
@@ -1458,6 +1460,9 @@ ERROR_KEEP_OUT = re.compile(r"^(title|box\.|page\.mods|page\.update|status\.)")
 ERROR_SLACK = 0.5
 # The panel's tallest, of the window height.
 ERROR_MAX_H = 0.40
+# The text a row's raised panel must carry, by row name: the renamed disc's refusal names its boot program and
+# the outcome under its reference.
+ERROR_WANT = {"ingest-renamed": r"SLUS_999\.99.*OpenPete cannot start it\. \[?OP-E-DISC-BUILD"}
 # The failed build's longest step text (the progress screen's stage).
 ERROR_BUILD_STEP = "READING GAME CODE FROM YOUR DISC"
 
@@ -1507,7 +1512,25 @@ def error_real_images(d):
         "unclaimed": error_image(d, "unclaimed", head.replace(b"SCUS_942.28", b"SLUS_999.99")),
         "pal": error_image(d, "pal", head.replace(b"SCUS_942.28", b"SCES_003.44")),
         "held": error_image(d, "held", head),
+        "renamed": renamed_image(d),
     }
+
+
+def renamed_image(d):
+    """A whole-disc copy whose serial is renamed: the repository image's first 1200 sectors with SCUS_942.28 made
+    SLUS_999.99 in SYSTEM.CNF and the root directory, and its boot program's sectors unchanged at their own LBA (a
+    sparse file). The program's hash is the supported one; the serial names no game and the disc holds no
+    SCUS_942.28."""
+    img = os.path.join(d, "images")
+    os.makedirs(img, exist_ok=True)
+    with open(DISC_BIN, "rb") as src, open(os.path.join(img, "renamed.bin"), "wb") as dst:
+        head = src.read(1200 * SECTOR)
+        lba, size = iso_root_file(src, b"SCUS_942.28")
+        dst.write(head.replace(b"SCUS_942.28", b"SLUS_999.99"))
+        src.seek(lba * SECTOR)
+        dst.seek(lba * SECTOR)
+        dst.write(src.read(((size + 2047) // 2048) * SECTOR))
+    return error_image(d, "renamed", None)
 
 
 def iso_root_file(f, name):
@@ -1634,6 +1657,9 @@ def error_row(a, d0, name, size, env, args=(), setup=None):
     man = read_json(path) if os.path.isfile(path) else None
     raised = re.search(r"error panel raised[^\n]*", log)
     bad, vac = error_row_problems(log, man, size, bool(raised and "[OP-E-" in raised.group(0)), name.endswith("-log"))
+    want = ERROR_WANT.get(name)
+    if want and not vac and not (raised and re.search(want, raised.group(0))):
+        bad.append(f"the message does not match {want!r}: {raised.group(0) if raised else 'no panel raised'}")
     return bad + [f"gate: {g}" for g in gates if not vac], vac
 
 
