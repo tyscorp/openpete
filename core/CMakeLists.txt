@@ -313,6 +313,7 @@ add_library(openpete_core STATIC
 
     # Temp-file-and-rename replacement shared by every persisted file.
     host/atomic_file.c
+    host/http_get.c
     # The values of the environment variables the running process edits
     # (openpete_env_rows.h).
     host/env_rows.c
@@ -773,6 +774,14 @@ if(WIN32)
     target_link_libraries(openpete_core PUBLIC dbghelp)
 endif()
 
+# Win32: the launcher's update check GETs through WinHTTP (host/http_get.c);
+# Linux loads the host's libcurl with dlopen.
+if(WIN32)
+    target_link_libraries(openpete_core PUBLIC winhttp)
+else()
+    target_link_libraries(openpete_core PUBLIC ${CMAKE_DL_LIBS})
+endif()
+
 # Fail the build (cheap automated check) if anyone smuggles a Spyro
 # address or Win32-only header into core/. These greps live here as build-time guards.
 if(NOT CMAKE_HOST_WIN32)
@@ -786,6 +795,7 @@ if(NOT CMAKE_HOST_WIN32)
     #   - config/paths.c      GetModuleFileNameA (the exe directory, which
     #                         is the root of the portable data layout)
     #   - host/atomic_file.c  MoveFileExW (replace a file in one step)
+    #   - host/http_get.c     WinHTTP (the launcher's update check)
     #   - psx/disc_fs_probe.c GetDriveTypeW (is the disc image on a network
     #                         or CD-ROM drive, for --disc-cache auto)
     # The rest of core/ must remain game-agnostic AND platform-agnostic,
@@ -804,7 +814,7 @@ if(NOT CMAKE_HOST_WIN32)
     add_custom_target(openpete_core_purity_check ALL
         COMMAND ${CMAKE_COMMAND} -E echo "Checking core/ purity..."
         COMMAND bash -c "! grep -rE '0x800[0-9a-fA-F]{4}' ${CMAKE_SOURCE_DIR}/core/ --include='*.c' --include='*.h' --include='*.cpp' --include='*.hpp' | grep -vE '^[^:]+:[[:space:]]*#[[:space:]]*define'"
-        COMMAND bash -c "! grep -rE 'CreateFiber|<windows.h>' ${CMAKE_SOURCE_DIR}/core/ --include='*.c' --include='*.h' --include='*.cpp' --include='*.hpp' --exclude='crash.c' --exclude='openpete_time.c' --exclude='openpete_frame_time_log.c' --exclude='mod_loader.c' --exclude='host_spawn.c' --exclude='paths.c' --exclude='log_file.c' --exclude='window_restack.c' --exclude='atomic_file.c' --exclude='disc_image.c' --exclude='disc_fs_probe.c' --exclude='mod_arena.c' --exclude='rewind_pages.c' --exclude='bugreport_write.c' --exclude='bugreport_redact.c'"
+        COMMAND bash -c "! grep -rE 'CreateFiber|<windows.h>' ${CMAKE_SOURCE_DIR}/core/ --include='*.c' --include='*.h' --include='*.cpp' --include='*.hpp' --exclude='crash.c' --exclude='openpete_time.c' --exclude='openpete_frame_time_log.c' --exclude='mod_loader.c' --exclude='host_spawn.c' --exclude='paths.c' --exclude='log_file.c' --exclude='window_restack.c' --exclude='atomic_file.c' --exclude='http_get.c' --exclude='disc_image.c' --exclude='disc_fs_probe.c' --exclude='mod_arena.c' --exclude='rewind_pages.c' --exclude='bugreport_write.c' --exclude='bugreport_redact.c'"
         COMMENT "core/ purity check: no Spyro addresses, no Win32-only APIs"
         VERBATIM)
 

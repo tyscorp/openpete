@@ -1678,6 +1678,21 @@ if(NOT WIN32)
     add_test(NAME update_check_test COMMAND update_check_test)
 endif()
 
+# http_get_test - the Linux HTTP client over the host's libcurl against a
+# loopback server it forks: tag, HTML, 404, timeout, body over the cap,
+# abort, missing libcurl, and the URL admission rules. Skips (77) without a
+# host libcurl.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(http_get_test
+        http_get_test.c
+        ${CMAKE_SOURCE_DIR}/core/host/http_get.c)
+    target_include_directories(http_get_test PRIVATE ${CMAKE_SOURCE_DIR}/core/include)
+    target_link_libraries(http_get_test PRIVATE ${CMAKE_DL_LIBS})
+    set_target_properties(http_get_test PROPERTIES C_STANDARD 11)
+    add_test(NAME http_get_test COMMAND http_get_test)
+    set_tests_properties(http_get_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+endif()
+
 # launcher_fit_test - header-only. The launcher window's design size scaled
 # by a display content scale and fitted to a display's full and usable
 # bounds, as on Windows, at four scales on three taskbar displays.
