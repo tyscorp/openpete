@@ -198,6 +198,9 @@ void freecam_maybe_autoengage(CPUState* cpu);
  * is given, cancels momentum, and re-seats the follow camera. Called once
  * per tick from the game's on_frame_pre before freecam_maybe_autoengage, which
  * waits for it, so a free-camera view of the placed player needs no second
- * run.
+ * run. A runahead speculation or a rewind replay places nothing: the
+ * rollback restores RAM but not the placement count, so a placement on a
+ * speculative tick would be lost, and a replayed tick reruns only the input
+ * log; the placement lands on the committed tick it lands on without them.
  * @param cpu The guest CPU state. */
 void freecam_player_pose_maybe_apply(CPUState* cpu);

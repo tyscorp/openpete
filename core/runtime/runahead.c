@@ -224,26 +224,19 @@ int runahead_kept_rows_emit(FILE* fp) OP_REQUIRES(sim) {
     return n;
 }
 
-/** @brief Run one speculative VBL: libpad's pad-buffer rewrite from the held sample, the game's pre-VBL hook, then the game fiber to its next yield.
- *
- * libpad rewrites the pad buffers at every VBLANK, so a value the game
- * stores into its own buffer lasts one VBL on hardware (Spyro 2 and 3
- * store 0x7F7F7F7F into the analog bytes of their pad buffer on every pad
- * read; without the rewrite the next speculative tick reads it). A
- * committed VBL gets that rewrite from PsyX_Pad_InternalPadUpdates in
- * host_input_latch; a speculative VBL holds the committed VBL's input,
- * which the override channel still carries, and gets the same call. With
- * the override inactive (the legacy input A/B before its first stamp) the
- * call would decode SDL on the sim thread, so the rewrite is skipped there,
- * as on a fast-boot VBL. A row of every VBL run is kept while the hash log
- * asks for them (ra_rows_note). */
-static void ra_run_vbl(void) OP_REQUIRES(sim) {
-    ra_rows_note();
+/* Documented at the declaration in runahead.h. */
+void host_run_vbl_unbracketed(void) OP_REQUIRES(sim) {
     if (g_PsyX_Pad_OverrideActive) PsyX_Pad_InternalPadUpdates();
     game_on_frame_pre(&g_game.cpu, openpete_frame);
     g_openpete_guest_running = 1;
     openpete_fiber_switch(openpete_game_fiber);
     g_openpete_guest_running = 0;
+}
+
+/** @brief Keep a speculative VBL's hash row (ra_rows_note), then run it with host_run_vbl_unbracketed. */
+static void ra_run_vbl(void) OP_REQUIRES(sim) {
+    ra_rows_note();
+    host_run_vbl_unbracketed();
 }
 
 int ra_speculate_to_final(openpete_park_site_t site, int cap, int* left) OP_REQUIRES(sim) {

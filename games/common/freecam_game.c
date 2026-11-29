@@ -1256,6 +1256,7 @@ static int player_pose_pending(void) {
 }
 
 void freecam_player_pose_maybe_apply(CPUState* cpu) {
+    if (openpete_speculative || openpete_replaying) return;
     if (!player_pose_pending()) return;
     const int k = s_pose_next;
     if (s_pose_at_key[k] >= 0 &&

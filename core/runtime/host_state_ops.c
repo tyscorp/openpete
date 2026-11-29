@@ -480,7 +480,9 @@ int openpete_rewind_draw_unseen(void) OP_REQUIRES(sim) {
  * The replay's canonical world draws read openpete_rewind_draw_unseen. A
  * replay whose last draw was predicted unseen (its presented scene was
  * built as unseen) and the draws predicted seen that a later draw followed
- * are counted for the exit summary.
+ * are counted for the exit summary. Each VBL runs through
+ * host_run_vbl_unbracketed, which rewrites libpad's buffer from the staged
+ * record as a committed VBL's latch does.
  * @param kf The keyframe the timeline was restored from.
  * @param target The frame the replay runs to.
  * @param fault_short End after the first replayed yield (harness fault). */
@@ -489,18 +491,15 @@ static void rewind_replay_ticks(const openpete_rewind_kf_t* kf, unsigned target,
     draw_run_aim(&s_replay, target);
     openpete_replaying = 1;
     PsyX_SPUAL_Speculate(1, 0);
+    openpete_pace_vbl_suspend(1);
     while (openpete_frame < target) {
         rewind_stage_logged_input(input_log_get(kf->log_idx + (int)(openpete_frame - kf->frame)));
         const unsigned before = openpete_frame;
-        game_on_frame_pre(&g_game.cpu, openpete_frame);
-        openpete_pace_vbl_suspend(1);
-        g_openpete_guest_running = 1;
-        openpete_fiber_switch(openpete_game_fiber);
-        g_openpete_guest_running = 0;
-        openpete_pace_vbl_suspend(0);
+        host_run_vbl_unbracketed();
         if (openpete_frame == before) break;   /* the fiber made no tick */
         if (fault_short) break;
     }
+    openpete_pace_vbl_suspend(0);
     openpete_replaying = 0;
     PsyX_SPUAL_Speculate(0, 0);
     (void)draw_run_close(&s_replay, &s_rewind_unseen_last, &s_rewind_seen_early);

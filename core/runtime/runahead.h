@@ -110,6 +110,22 @@ int ra_note_owed(int owe, int owed);
  *         speculation is adopted. */
 int ra_speculate_to_final(openpete_park_site_t site, int cap, int* left) OP_REQUIRES(sim);
 
+/** @brief Run one VBL outside the host loop's bracket (a runahead speculation or a rewind replay): libpad's pad-buffer rewrite from the override channel, the game's pre-VBL hook, then the game fiber to its next yield.
+ *
+ * libpad rewrites the pad buffers at every VBLANK, so a value the game
+ * stores into its own buffer lasts one VBL on hardware (Spyro 2 and 3
+ * store 0x7F7F7F7F into the analog bytes of their pad buffer on every pad
+ * read), and a VBL reads the input of its own tick. A committed VBL gets
+ * that rewrite from PsyX_Pad_InternalPadUpdates in host_input_latch. A
+ * speculative VBL holds the committed VBL's input and a replayed VBL the
+ * input log's record staged into the override channel; both get the same
+ * call here. Without it the buffer keeps the bytes of the VBL the state was
+ * saved at, or the game's own stores. With the override inactive (the
+ * legacy input A/B before its first stamp, a replayed tick the log holds no
+ * record for) the call would decode SDL on the sim thread, so the rewrite
+ * is skipped, as on a fast-boot VBL. */
+void host_run_vbl_unbracketed(void) OP_REQUIRES(sim);
+
 /** @brief Log the end of a speculation that left gameplay or was adopted, count it, and commit an adopted one's card writes.
  * @param left Nonzero when the speculation left gameplay.
  * @param adopted Nonzero when it became the timeline (its park site did not
