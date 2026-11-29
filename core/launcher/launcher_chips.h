@@ -4,7 +4,8 @@
  * runs, bottom right the name of the level whose dome is on screen, hidden
  * with no dome; a click on the level chip shows the next level's dome
  * (launcher_sky_next). The game page adds the Mods chip at the top-left
- * corner (launcher_mods_chip_draw). Each is one line of the body font at 10 layout px on
+ * corner (launcher_mods_chip_draw) and the update chip at the top right
+ * (launcher_update_chip_draw). Each is one line of the body font at 10 layout px on
  * a chip (padding 8 x 6 layout px, 12 layout px from the window's edges),
  * drawn through the shape pass and recorded in the element manifest as
  * status.shaders and status.skybox (their boxes <id>.panel, the spinner
