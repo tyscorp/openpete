@@ -134,7 +134,8 @@ void openpete_disc_build_classify(const char* cnf_text, const uint8_t* exe, size
         out->game = row->game;
         out->title = row->title;
         out->revision = row->revision;
-        if (row->supported) out->warning = OPENPETE_DISC_WARN_NONE;
+        if (row->supported) out->warning = strcmp(row->serial, out->serial) ? OPENPETE_DISC_WARN_RENAMED
+                                                                            : OPENPETE_DISC_WARN_NONE;
         else if (supported_row(row->serial)) out->warning = OPENPETE_DISC_WARN_REVISION;
         else out->warning = region_warning(row->region);
         return;
@@ -251,6 +252,12 @@ void openpete_disc_build_message(const openpete_disc_build_t* b, int refused, ch
                      region, serial);
         break;
     }
+    case OPENPETE_DISC_WARN_RENAMED:
+        snprintf(what, sizeof what, "This disc holds the game program of %s (%s) under the name %s, whose "
+                 "serial %s names no game OpenPete runs: it is a renamed or rebuilt image.",
+                 b->title, release_row(b->game) ? release_row(b->game)->serial : "supported", b->boot_path,
+                 serial);
+        break;
     case OPENPETE_DISC_WARN_REVISION:
         snprintf(what, sizeof what, "This disc is %s revision %s (%s). Revision %s has a different game "
                  "program from the original %s pressing.", b->title, b->revision, serial, b->revision,

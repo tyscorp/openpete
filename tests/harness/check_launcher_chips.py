@@ -83,7 +83,7 @@ EDGE_AA = 1.5                        # the shape pass's coverage ramp, framebuff
 CORNER_BOUND = 0.15                  # px: the bench measures 0.12 on its own panel, this pass 0.107
 BOX = 8
 CHIP_ALPHA = 0.5
-PROGRESS_BAND = 0.10                 # the weights' worst deviation over the timing runs is 0.073
+PROGRESS_BAND = 0.10                 # the Linux weights replayed over their eight runs: 0.071 quiet, 0.06-0.16 loaded
 # Other busy cores over the run above which the progress case skips: the compile step's 16 workers share the host, so
 # its units stretch unevenly and the deviation grows with the load (0.104-0.111 at 1.4-1.8 other cores,
 # 0.089-0.173 at 2.5-7).

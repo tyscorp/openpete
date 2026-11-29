@@ -35,11 +35,20 @@ constexpr Step kSteps[] = {
     {"PREPARING THE GAME", "Preparing the game", LauncherSegment::None, false},
 };
 
-/* The segments' shares of the first boot's time: the mean over twelve
- * launcher first boots, two per game on Linux and on Windows (copy 10.8 to
- * 26.8%, read 1.3 to 4.8%, translate 10.3 to 28.0%, build and link 50.3 to
- * 71.2% per run). */
+/* The segments' shares of the first boot's time, per host platform: the
+ * build's share differs by platform (on Linux it is 0.75 to 0.83 of a first
+ * boot, on Windows 0.50 to 0.63), so one table shared by both puts the bar
+ * ahead of time at the build's start on Linux. Linux: the mean over eight
+ * first boots of the three games (copy 4.7 to 13.5%, read 1.5 to 2.7%,
+ * translate 6.9 to 11.9%, build and link 75.0 to 83.4% per run). Windows:
+ * the mean over twelve first boots, two per game on Linux and on Windows
+ * (copy 10.8 to 26.8%, read 1.3 to 4.8%, translate 10.3 to 28.0%, build and
+ * link 50.3 to 71.2% per run). */
+#ifdef _WIN32
 constexpr float kWeights[(int)LauncherSegment::Count] = {0.188f, 0.023f, 0.165f, 0.624f};
+#else
+constexpr float kWeights[(int)LauncherSegment::Count] = {0.091f, 0.019f, 0.094f, 0.796f};
+#endif
 
 /* Process start for the bar's log lines: this translation unit's static
  * initialization, which runs before main. */

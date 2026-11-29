@@ -6,7 +6,8 @@
  * and the quit points name. The view draws each id as its step name in
  * sentence case, a counted step followed by (done/total). The first boot's
  * stages (copy, read, translate, build, link) share one bar whose segments
- * are weighted by their measured share of the first boot's time, each
+ * are weighted by their measured share of the first boot's time on the host
+ * platform, each
  * segment filled by its own count (MiB copied, binaries translated, the
  * compile cost of the units compiled); every other stage fills a bar of its own by its count.
  * Launcher thread only. */
@@ -24,7 +25,7 @@ enum class LauncherSegment { None = -1, Copy = 0, Read, Translate, Build, Count 
  * @return The segment, or LauncherSegment::None for a stage outside the first boot. */
 LauncherSegment launcher_progress_segment(const char* stage);
 
-/** @brief Return a first-boot segment's share of the bar: its share of the first boot's time measured on the release packages of the three games.
+/** @brief Return a first-boot segment's share of the bar: its share of the first boot's time measured on the three games on the host platform.
  *
  * @param seg The segment.
  * @return The share, 0..1; the four shares sum to 1. 0 for LauncherSegment::None. */

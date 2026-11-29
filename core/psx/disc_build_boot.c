@@ -36,10 +36,13 @@ int openpete_disc_build_boot_check(const char* disc_path, const char* game_exe_f
                openpete_disc_region_name(b.region), b.boot_path[0] ? b.boot_path : "-",
                b.exe_sha256[0] ? b.exe_sha256 : "-", b.revision ? ", version " : "",
                b.revision ? b.revision : "");
-    if (b.cls == OPENPETE_DISC_BUILD_SUPPORTED) return 0;
+    if (b.cls == OPENPETE_DISC_BUILD_SUPPORTED && b.warning == OPENPETE_DISC_WARN_NONE) return 0;
 
-    const char* refuse_env = op_envrow_get("OPENPETE_DISC_BUILD_REFUSE");
     const int cannot_boot = game_exe_filename && !disc_has_file(disc_path, game_exe_filename);
+    /* The supported program renamed runs from the game's own file when the
+     * disc also holds it; else it cannot boot. */
+    if (b.cls == OPENPETE_DISC_BUILD_SUPPORTED && !cannot_boot) return 0;
+    const char* refuse_env = op_envrow_get("OPENPETE_DISC_BUILD_REFUSE");
     const int refuse = cannot_boot || (refuse_env && *refuse_env && strcmp(refuse_env, "0") != 0);
     char msg[1024];
     openpete_disc_build_message(&b, refuse, msg, sizeof msg);

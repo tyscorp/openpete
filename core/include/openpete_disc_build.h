@@ -5,7 +5,11 @@
  * by the release serial of its SYSTEM.CNF BOOT line, the boot executable that
  * line names, and that executable's SHA-256:
  *
- *   SUPPORTED   the hash is a supported row's, under any boot name.
+ *   SUPPORTED   the hash is a supported row's, under any boot name. Under
+ *               a boot name whose serial is not that row's (a renamed or
+ *               rebuilt image) the warning is RENAMED: the serial names no
+ *               game, so the library refuses the disc, and a boot runs it
+ *               only from the file of the game's own name.
  *   RECOGNISED  a known build OpenPete does not run: a row naming the hash,
  *               or the serial alone for a row with no hash (read with or
  *               without the executable).
@@ -51,6 +55,7 @@ typedef enum {
 
 typedef enum {
     OPENPETE_DISC_WARN_NONE = 0,   /* a supported build */
+    OPENPETE_DISC_WARN_RENAMED,    /* the supported program under a boot name of another serial */
     OPENPETE_DISC_WARN_PAL,        /* a PAL release */
     OPENPETE_DISC_WARN_NTSC_J,     /* an NTSC-J release */
     OPENPETE_DISC_WARN_REVISION,   /* a known later revision of a supported serial */
@@ -117,7 +122,7 @@ int openpete_disc_build_identify(const char* disc_path, openpete_disc_build_t* o
 
 /** @brief Write the player's message for a classification: what the disc is, which build OpenPete runs, and the outcome.
  *
- * Empty for a supported build.
+ * Empty for a supported build under its own serial.
  * @param b The classification.
  * @param refused Nonzero ends the message with "OpenPete cannot start it."; zero with the expected crash.
  * @param out Receives the text, cut to fit.
@@ -138,11 +143,12 @@ const char* openpete_disc_region_name(openpete_disc_region_t r);
  *
  * Classifies the disc and logs the result; the player is told at ingest
  * (the launcher's library), so a boot shows nothing on screen. A supported
- * disc, or an image that cannot be opened (left to the executable load,
- * which names the files it tried), returns at once. A disc that does not
- * hold @p game_exe_filename cannot boot this game (a PAL or NTSC-J release,
- * a rebuilt image booting another name): the player's message is reported
- * through openpete_fatal_message and the check refuses. Any other build,
+ * disc that holds @p game_exe_filename, or an image that cannot be opened
+ * (left to the executable load, which names the files it tried), returns at
+ * once. A disc that does not hold @p game_exe_filename cannot boot this game
+ * (a PAL or NTSC-J release, a rebuilt image booting another name, the
+ * supported program renamed): the player's message is reported through
+ * openpete_fatal_message and the check refuses. Any other build,
  * including one with no usable SYSTEM.CNF, logs the message as a warning
  * with the OP-E-DISC-BUILD reference and the boot proceeds, unless
  * OPENPETE_DISC_BUILD_REFUSE is set to a value other than "0", which

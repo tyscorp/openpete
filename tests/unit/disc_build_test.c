@@ -126,7 +126,7 @@ static void expect(const char* what, const char* cnf, const uint8_t* exe, size_t
 
     char msg[768];
     openpete_disc_build_message(&b, 0, msg, sizeof msg);
-    if (cls == OPENPETE_DISC_BUILD_SUPPORTED) {
+    if (warn == OPENPETE_DISC_WARN_NONE) {
         snprintf(m, sizeof m, "%s: no message", what);
         check(!msg[0], m);
         return;
@@ -201,7 +201,7 @@ static void classify_cases(void) {
     }
     if (s_exe1)
         expect("S1 program booted as PSX.EXE", CNF("PSX.EXE"), s_exe1, s_n1, OPENPETE_DISC_BUILD_SUPPORTED,
-               OPENPETE_DISC_WARN_NONE, OPENPETE_DISC_REGION_NTSC_U, "spyro-1");
+               OPENPETE_DISC_WARN_RENAMED, OPENPETE_DISC_REGION_NTSC_U, "spyro-1");
     expect("S3 serial, other program", CNF("SCUS_944.67"), junk, nj, OPENPETE_DISC_BUILD_UNKNOWN,
            OPENPETE_DISC_WARN_MODIFIED, OPENPETE_DISC_REGION_NTSC_U, "spyro-3");
     expect("S1 PAL", CNF("SCES_014.38"), junk, nj, OPENPETE_DISC_BUILD_RECOGNISED,
@@ -346,8 +346,18 @@ static void image_cases(const char* dir) {
     }
     if (s_exe1) {
         write_image(pal, CNF("PSX.EXE"), "PSX.EXE;1", s_exe1, s_n1);
-        check(openpete_disc_build_identify(pal, &b) == 0 && b.cls == OPENPETE_DISC_BUILD_SUPPORTED,
-              "image: the supported program booted as PSX.EXE");
+        check(openpete_disc_build_identify(pal, &b) == 0 && b.cls == OPENPETE_DISC_BUILD_SUPPORTED &&
+              b.warning == OPENPETE_DISC_WARN_RENAMED, "image: the supported program booted as PSX.EXE");
+        char msg[1024];
+        openpete_disc_build_message(&b, 1, msg, sizeof msg);
+        check(strstr(msg, "game program of Spyro the Dragon (SCUS-94228) under the name PSX.EXE") &&
+              strstr(msg, "cannot start it"), "message: the renamed program names itself and the outcome");
+        s_fatals = 0;
+        check(openpete_disc_build_boot_check(pal, "SCUS_942.28") != 0 && s_fatals == 1 &&
+              strstr(s_last_fatal, "PSX.EXE"), "boot check: the renamed program without SCUS_942.28 is refused");
+        s_fatals = 0;
+        check(openpete_disc_build_boot_check(pal, "PSX.EXE") == 0 && !s_fatals,
+              "boot check: the renamed program proceeds when the disc holds the game's file");
     }
     write_image(pal, CNF("SCES_028.35"), "SCES_028.35;1", junk, sizeof junk);
     check(openpete_disc_build_identify(pal, &b) == 0 && b.cls == OPENPETE_DISC_BUILD_RECOGNISED &&
