@@ -94,6 +94,15 @@
 # (OPENPETE_RA_PREDICT_CHECK=1). Each cell prints its prediction checks,
 # mismatches and adoptions.
 #
+# Scripted freecam: the title scenario adds one more baseline and one cell
+# per runahead depth with a scripted free-camera pose (OPENPETE_FREECAM_POSE)
+# engaged at a per-game feed key inside the attract demo's speculated
+# gameplay (OPENPETE_FREECAM_AT_VBL: spyro-1 3701, spyro-2 4301, spyro-3
+# 3401). The engage and the pose are host one-shots that stamp the camera
+# bytes; one taken on a speculative VBL lands ticks early in the committed
+# timeline, which the row-for-row compare fails. A cell or baseline whose log
+# lacks the `freecam: pose set to` line never engaged and is BROKEN.
+#
 # Native feed: every cell runs with OPENPETE_HEADLESS_NATIVE=1, so the
 # native renderer is up surfaceless and the game-side scene feeders run
 # every tick under the cell's --aspect and --fov, as under a window; a cell
@@ -143,6 +152,12 @@ EXCLUDE_CSV="tas,frame-time-test"
 RUNAHEADS_CSV="3"
 RA_TITLE_FRAMES=3800
 [[ "$GAME" == spyro-2 ]] && RA_TITLE_FRAMES=4400
+case "$GAME" in
+    spyro-2) RA_FREECAM_AT=4301 ;;
+    spyro-3) RA_FREECAM_AT=3401 ;;
+    *)       RA_FREECAM_AT=3701 ;;
+esac
+RA_FREECAM_ENV=(OPENPETE_FREECAM_POSE=1000,2000,3000,512,100 "OPENPETE_FREECAM_AT_VBL=$RA_FREECAM_AT")
 BK2_STOP_ON_END=0
 SCENARIOS_GIVEN=0
 
@@ -162,7 +177,7 @@ for arg in "$@"; do
         --mod-scenario) MOD_SCENARIO=1 ;;
         --game|--game=*) ;;   # consumed by pg_parse_game above
         spyro-*)       ;;     # the two-word --game SLUG spelling
-        --help|-h)     sed -n '2,109p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --help|-h)     sed -n '2,118p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *)             echo "unknown arg: $arg" >&2; exit 2 ;;
     esac
 done
@@ -315,9 +330,11 @@ check_antipiracy() {
 
 # Run a single cell. Writes hash csv to $OUT_DIR/h-<tag>.csv. Returns
 # 0 on successful run (exit code of openpete), nonzero otherwise.
+# CELL_ENV, when set, adds env assignments to the run and the suffix
+# CELL_TAG to its tag.
 run_cell() {
     local scenario="$1" aspect="$2" fov="$3" mods="${4:-}" ra="${5:-}" limit="${6:-}"
-    local tag; tag=$(cell_tag "$scenario" "$aspect" "$fov" "$mods" "$ra")${limit:+--vbl-$limit}
+    local tag; tag=$(cell_tag "$scenario" "$aspect" "$fov" "$mods" "$ra")${limit:+--vbl-$limit}${CELL_TAG:-}
     local hash="$OUT_DIR/h-$tag.csv"
     local log="$OUT_DIR/log-$tag.txt"
     local frames="$FRAMES"
@@ -341,6 +358,7 @@ run_cell() {
     # file. The size test additionally rejects an empty one.
     local saved_env=("${PG_CAPTURE_ENV[@]}")
     [[ -n "$ra" ]] && PG_CAPTURE_ENV+=(OPENPETE_RA_PREDICT_CHECK=1)
+    [[ -n "${CELL_ENV+set}" ]] && PG_CAPTURE_ENV+=("${CELL_ENV[@]}")
     pg_capture "$log" "$hash" -- "${args[@]}"
     local rc=$?
     PG_CAPTURE_ENV=("${saved_env[@]}")
@@ -443,6 +461,36 @@ compare_cell() {
     esac
 }
 
+# Run the title scenario's scripted-freecam baseline and one runahead cell
+# per depth, each compared row for row with that baseline.
+run_freecam_runahead_cells() {
+    local CELL_ENV=("${RA_FREECAM_ENV[@]}") CELL_TAG="--freecam"
+    local base="$OUT_DIR/h-$(cell_tag title "4:3" "default")--vbl-$RA_TITLE_FRAMES$CELL_TAG.csv"
+    local blog="$OUT_DIR/log-$(cell_tag title "4:3" "default")--vbl-$RA_TITLE_FRAMES$CELL_TAG.txt"
+    local ra label tag
+    total_cells+=1
+    if ! run_cell title "4:3" "default" "" "" "$RA_TITLE_FRAMES" ||
+       ! grep -q 'freecam: pose set to' "$blog"; then
+        broken_runs+=1
+        printf "  %-50s BROKEN (scripted-freecam baseline failed or never engaged)\n" "title / freecam @ $RA_FREECAM_AT"
+        return
+    fi
+    for ra in "${RUNAHEADS[@]}"; do
+        label="title / freecam @ $RA_FREECAM_AT / runahead $ra"
+        tag=$(cell_tag title "4:3" "default" "" "$ra")--vbl-$RA_TITLE_FRAMES$CELL_TAG
+        if ! run_cell title "4:3" "default" "" "$ra" "$RA_TITLE_FRAMES"; then
+            broken_runs+=1
+            printf "  %-50s BROKEN (run failed)\n" "$label"
+        elif ! check_runahead_cell "$OUT_DIR/log-$tag.txt" ||
+             ! grep -q 'freecam: pose set to' "$OUT_DIR/log-$tag.txt"; then
+            broken_runs+=1
+            printf "  %-50s BROKEN (runahead or the free camera never engaged)\n" "$label"
+        else
+            compare_cell "$label" "$base" "$OUT_DIR/h-$tag.csv"
+        fi
+    done
+}
+
 mode_tag="matrix"
 [[ $FULL -eq 1 ]] && mode_tag="full"
 [[ $SOAK -eq 1 ]] && mode_tag="soak"
@@ -501,6 +549,9 @@ for scenario in "${SCENARIOS[@]}"; do
             compare_cell "$label" "$ra_base_csv" "$OUT_DIR/h-$tag.csv"
         fi
     done
+    if [[ "$scenario" == title && ${#RUNAHEADS[@]} -gt 0 ]]; then
+        run_freecam_runahead_cells
+    fi
     for aspect in "${ASPECTS[@]}"; do
         for fov in "${FOVS[@]}"; do
             [[ "$aspect" == "4:3" && "$fov" == "default" ]] && continue
