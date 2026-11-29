@@ -1660,6 +1660,24 @@ add_test(NAME write_census_ranges COMMAND write_census_test ranges
 add_test(NAME write_census_refuse COMMAND write_census_test refuse
     ${CMAKE_CURRENT_BINARY_DIR}/write_census_refuse.csv)
 
+# update_check_test - the launcher update check's pure functions: tag parse
+# and compare, the build gate (tester and describe versions hidden), the due
+# test, the update-check.toml record and the chip's state machine. POSIX only:
+# the record round trip uses mkstemp.
+if(NOT WIN32)
+    add_executable(update_check_test
+        update_check_test.c
+        ${CMAKE_SOURCE_DIR}/core/launcher/update_check.c
+        ${CMAKE_SOURCE_DIR}/core/host/atomic_file.c
+        ${CMAKE_SOURCE_DIR}/core/host/env_rows.c
+        ${CMAKE_SOURCE_DIR}/core/diag/log.c)
+    target_include_directories(update_check_test PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/include
+        ${CMAKE_SOURCE_DIR}/core/include/psxrt)
+    set_target_properties(update_check_test PROPERTIES C_STANDARD 99)
+    add_test(NAME update_check_test COMMAND update_check_test)
+endif()
+
 # launcher_fit_test - header-only. The launcher window's design size scaled
 # by a display content scale and fitted to a display's full and usable
 # bounds, as on Windows, at four scales on three taskbar displays.
