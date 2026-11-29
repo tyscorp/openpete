@@ -53,6 +53,11 @@
 #                                 at L: the log names the state's card in a
 #                                 refusal and the hash log is byte-identical
 #                                 to clean (nothing was restored)
+# Per game, beside the rows: rewind-edge legs, each `movie:A:N`, a
+# --rewind-hold A:N whose last replay crosses a change of the movie's pad
+# input. A replayed VBL must read the logged input from libpad's buffer, not
+# the bytes of the VBL the keyframe was saved at; the leg passes on one
+# backward jump and every row matching the clean run's row of its frame.
 #
 # Usage: tests/harness/check_state_roundtrip.sh [--game SLUG] [--row NAME]
 #                                                [movie.bk2 ...]
@@ -82,19 +87,22 @@ DISC="$PG_DISC"
 # `movie:expect` (see the runahead-transition section). Spyro 3 has no
 # runahead or rewind-driver leg. Every other slug is refused rather than
 # replayed against movies recorded for a different game.
-RA_MOVIE=""; HOLD=""; XL_LEGS=()
+RA_MOVIE=""; HOLD=""; XL_LEGS=(); EDGE_LEGS=()
 case "$PG_GAME" in
     spyro-1)
         RA_MOVIE=games/spyro-1/bk2/beast_makers_wall.bk2
         XL_LEGS=(games/spyro-1/bk2/exit-level.bk2:clean
                  games/spyro-1/bk2/town-square-portal-entry.bk2:carve-out)
-        HOLD=1700:40 ;;
+        HOLD=1700:40
+        EDGE_LEGS=(games/spyro-1/bk2/alban-rescue.bk2:916:2) ;;
     spyro-2)
         RA_MOVIE=games/spyro-2/bk2/shady-oasis-flame.bk2
         XL_LEGS=(games/spyro-2/bk2/autumn-plains-skelos-badlands-portal-entry.bk2:rollback)
-        HOLD=1500:40 ;;
+        HOLD=1500:40
+        EDGE_LEGS=(games/spyro-2/bk2/shady-oasis-flame.bk2:1450:2) ;;
     spyro-3)
-        XL_LEGS=(games/spyro-3/bk2/sunrise-spring-sunny-villa-portal-entry.bk2:rollback) ;;
+        XL_LEGS=(games/spyro-3/bk2/sunrise-spring-sunny-villa-portal-entry.bk2:rollback)
+        EDGE_LEGS=(games/spyro-3/bk2/crystal-islands-flame.bk2:1655:2) ;;
     *) echo "SKIP: $PG_GAME has no savestate corpus"; exit 64 ;;
 esac
 MANIFEST="$(pg_corpus_manifest "$PG_GAME" state-roundtrip.manifest)"
@@ -125,7 +133,7 @@ for a in "$@"; do
         *) MOVIES+=("$a") ;;
     esac
 done
-if [ -n "$ROW_ONLY" ]; then RA_MOVIE=""; XL_LEGS=(); fi
+if [ -n "$ROW_ONLY" ]; then RA_MOVIE=""; XL_LEGS=(); EDGE_LEGS=(); fi
 
 # One entry per row: source, card, boot flags, save key, deferral, load key,
 # rewind; an empty field reads as `-`.
@@ -561,6 +569,30 @@ print(f"  short-replay driver: jumps={len(gaps)} mismatches={len(mism)} -> " + (
 sys.exit(0 if ok else 1)
 EOF
 fi
+
+# Rewind-edge legs (see the header): a short hold whose replay crosses a pad
+# input change, against the clean run of the same movie.
+for e in "${EDGE_LEGS[@]}"; do
+    e_movie="${e%%:*}"; e_hold="${e#*:}"
+    e_name="$(basename "$e_movie" .bk2)"
+    echo "== rewind-edge ($e_name, hold@${e_hold%%:*} x${e_hold##*:})"
+    run "$e_movie" "$OUT/edge-$e_name-clean.csv" \
+        || { echo "  clean run FAILED"; fail=1; continue; }
+    run "$e_movie" "$OUT/edge-$e_name-rw.csv" \
+        --rewind 30 --rewind-hold "$e_hold" \
+        || { echo "  edge run FAILED"; fail=1; continue; }
+    python3 - "$OUT/edge-$e_name-clean.csv" "$OUT/edge-$e_name-rw.csv" <<'EOF' || fail=1
+import csv, sys
+clean = {r[0]: r[2] for r in csv.reader(open(sys.argv[1])) if r and r[0] != 'frame'}
+rows = [r for r in csv.reader(open(sys.argv[2])) if r and r[0] != 'frame']
+fr = [int(r[0]) for r in rows]
+gaps = [(fr[i-1], fr[i]) for i in range(1, len(fr)) if fr[i] < fr[i-1]]
+mism = [r[0] for r in rows if r[0] in clean and clean[r[0]] != r[2]]
+ok = len(gaps) == 1 and not mism
+print(f"  rewind-edge: jumps={gaps} mismatches={len(mism)} -> " + ("PASS" if ok else "FAIL"))
+sys.exit(0 if ok else 1)
+EOF
+done
 
 [ $fail -eq 0 ] && echo "ALL STATE ROUNDTRIP GATES PASS" || echo "STATE ROUNDTRIP GATES FAILED"
 exit $fail
