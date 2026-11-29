@@ -18,6 +18,7 @@ static const char *const v_fog[]      = { "original", "per-pixel", "off", NULL }
 static const char *const v_renderer[] = { "psycross", "vk", NULL };
 static const char *const v_logfmt[]   = { "plain", "json", NULL };
 static const char *const v_stick[]    = { "linear", "console", NULL };
+static const char *const v_updiv[]    = { "launch", "daily", "weekly", NULL };
 
 /* Ordered to mirror knob_registry.c's sections so the two read side by
  * side. `aspect`, `window`, `skip_to_level`, `skip_to_cutscene` and
@@ -58,6 +59,9 @@ static const cfg_knob_t g_schema[] = {
     { "background",       "--background",       "OPENPETE_BACKGROUND",   CFG_BOOL,   NULL,       NULL,       NULL,       0 },
     { "launcher_fullscreen", "--launcher-fullscreen", "OPENPETE_LAUNCHER_FULLSCREEN", CFG_BOOL, NULL, NULL, NULL,     0 },
     { "launcher_window",  "--launcher-window",  "OPENPETE_LAUNCHER_WINDOW", CFG_STRING, NULL,     NULL,       NULL,       0 },
+    { "update_check",     "--update-check",     "OPENPETE_UPDATE_CHECK", CFG_BOOL,   NULL,       NULL,       NULL,       0 },
+    { "update_auto_check", "--update-auto-check", "OPENPETE_UPDATE_AUTO_CHECK", CFG_BOOL, NULL,   NULL,       NULL,       0 },
+    { "update_check_interval", "--update-check-interval", "OPENPETE_UPDATE_CHECK_INTERVAL", CFG_ENUM, v_updiv, NULL, NULL, 0 },
     { "fov",              "--fov",              NULL,                    CFG_FLOAT,  NULL,       NULL,       NULL,       0 },
 
     /* -------- Pacing -------- */

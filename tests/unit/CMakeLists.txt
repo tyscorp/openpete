@@ -731,6 +731,7 @@ if(TARGET SDL3::SDL3-static)
     add_executable(options_validate_test
         options_validate_test.c
         ${CMAKE_SOURCE_DIR}/core/config/options.c
+        ${CMAKE_SOURCE_DIR}/core/launcher/update_check.c
         ${CMAKE_SOURCE_DIR}/core/config/pose_text.c
         ${CMAKE_SOURCE_DIR}/core/renderer/render_res.c
         ${CMAKE_SOURCE_DIR}/core/config/config.c

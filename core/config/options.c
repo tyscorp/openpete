@@ -20,6 +20,7 @@
 #include "openpete_docs_url.h" /* OPENPETE_DOCS_URL - the --help footer */
 #include "openpete_stick_response.h" /* --stick-response values */
 #include "openpete_render_res.h"  /* --resolution grammar */
+#include "openpete_update_check.h" /* --update-check-interval values */
 
 #include <SDL3/SDL.h>     /* SDL_CreateDirectory - --bk2-record output dir */
 
@@ -110,6 +111,38 @@ static int parse_tick_scale(const char* flag, const char* v, double* out) {
         d = d < OPENPETE_TICK_SCALE_MIN ? OPENPETE_TICK_SCALE_MIN : OPENPETE_TICK_SCALE_MAX;
     }
     *out = d;
+    return 0;
+}
+
+/** @brief Parse a 0|1 (on|off also accepted) flag value into a tri-state option field.
+ *
+ * @param name The flag, for the refusal message.
+ * @param v The value.
+ * @param slot Receives 1 or 0.
+ * @return 0, or -1 with a message on stderr for any other value. */
+static int parse_onoff_value(const char* name, const char* v, int* slot) {
+    if      (strcmp(v, "1") == 0 || strcmp(v, "on")  == 0) *slot = 1;
+    else if (strcmp(v, "0") == 0 || strcmp(v, "off") == 0) *slot = 0;
+    else {
+        fprintf(stderr, "openpete: %s expects 0|1 (on|off also accepted), got: %s\n", name, v);
+        return -1;
+    }
+    return 0;
+}
+
+/** @brief Parse an update-check interval name (launch, daily, weekly) into its option field.
+ *
+ * @param name The flag or variable, for the refusal message.
+ * @param v The value.
+ * @param slot Receives the op_update_interval.
+ * @return 0, or -1 with a message on stderr for an unknown name. */
+static int parse_interval_value(const char* name, const char* v, int* slot) {
+    op_update_interval iv;
+    if (!op_update_interval_parse(v, &iv)) {
+        fprintf(stderr, "openpete: %s expects launch|daily|weekly, got: %s\n", name, v);
+        return -1;
+    }
+    *slot = (int)iv;
     return 0;
 }
 
@@ -958,6 +991,9 @@ void openpete_options_init(openpete_options_t* opts) {
     opts->fullscreen          = 0;     /* windowed by default; --fullscreen 1 = borderless-desktop launch */
     opts->launcher_fullscreen = -1;    /* -1 = unset; the launcher opens windowed */
     opts->launcher_window_maximized = -1;  /* -1 = unset; the launcher takes --window's size, else 1280x800 */
+    opts->update_check        = -1;    /* -1 = unset; the update chip is on */
+    opts->update_auto_check   = -1;    /* -1 = unset; the automatic check is on */
+    opts->update_check_interval = -1;  /* -1 = unset; daily */
     opts->tick_scale          = 1.0;   /* engine speed multiplier: 1.0 = real-time */
     opts->record_encoder      = "libx264";
     opts->record_crf          = 23;
@@ -1304,6 +1340,18 @@ static int parse_one_flag(openpete_options_t* opts, int argc, char** argv,
         if (parse_window_value(a, v, &opts->launcher_window_w, &opts->launcher_window_h,
                                &opts->launcher_window_maximized) != 0)
             return OPENPETE_EXIT_SETUP_ERROR;
+        i++;
+    } else if (strcmp(a, "--update-check") == 0) {
+        if (needs_value(a, argc, argv, i, &v) != 0) return OPENPETE_EXIT_SETUP_ERROR;
+        if (parse_onoff_value(a, v, &opts->update_check) != 0) return OPENPETE_EXIT_SETUP_ERROR;
+        i++;
+    } else if (strcmp(a, "--update-auto-check") == 0) {
+        if (needs_value(a, argc, argv, i, &v) != 0) return OPENPETE_EXIT_SETUP_ERROR;
+        if (parse_onoff_value(a, v, &opts->update_auto_check) != 0) return OPENPETE_EXIT_SETUP_ERROR;
+        i++;
+    } else if (strcmp(a, "--update-check-interval") == 0) {
+        if (needs_value(a, argc, argv, i, &v) != 0) return OPENPETE_EXIT_SETUP_ERROR;
+        if (parse_interval_value(a, v, &opts->update_check_interval) != 0) return OPENPETE_EXIT_SETUP_ERROR;
         i++;
     } else if (strcmp(a, "--launcher-fullscreen") == 0) {
         if (needs_value(a, argc, argv, i, &v) != 0) return OPENPETE_EXIT_SETUP_ERROR;
@@ -2223,6 +2271,19 @@ static int env_onoff_fallback(const char* name, int* slot) {
     return OPENPETE_EXIT_OK;
 }
 
+/** @brief Fill an unset update-check interval from its env var, refusing a value other than launch, daily or weekly.
+ *
+ * The CLI beats the env; an empty or unset variable leaves the slot alone.
+ * @param name The env var.
+ * @param slot The option field, -1 while unset.
+ * @return OPENPETE_EXIT_OK, or env_value_refused's code. */
+static int env_interval_fallback(const char* name, int* slot) {
+    if (*slot >= 0) return OPENPETE_EXIT_OK;
+    const char* v = openpete_config_env(name);
+    if (!v || !*v || parse_interval_value(name, v, slot) == 0) return OPENPETE_EXIT_OK;
+    return env_value_refused(name, v);
+}
+
 /** @brief Refuse an OPENPETE_FREECAM_POSE the pose grammar rejects: warn and unset it, or fail under strict mode.
  *
  * A typed --freecam-pose was checked by its arm before it set the variable,
@@ -2278,7 +2339,10 @@ static int apply_env_spellings(openpete_options_t* opts) {
         || env_onoff_fallback("OPENPETE_PAD_UNFOCUSED", &opts->pad_unfocused) != 0)
         return OPENPETE_EXIT_SETUP_ERROR;
     if (env_onoff_fallback("OPENPETE_SCREENSHOT_OVERLAYS", &opts->screenshot_overlays) != 0
-        || env_onoff_fallback("OPENPETE_LAUNCHER_FULLSCREEN", &opts->launcher_fullscreen) != 0)
+        || env_onoff_fallback("OPENPETE_LAUNCHER_FULLSCREEN", &opts->launcher_fullscreen) != 0
+        || env_onoff_fallback("OPENPETE_UPDATE_CHECK", &opts->update_check) != 0
+        || env_onoff_fallback("OPENPETE_UPDATE_AUTO_CHECK", &opts->update_auto_check) != 0
+        || env_interval_fallback("OPENPETE_UPDATE_CHECK_INTERVAL", &opts->update_check_interval) != 0)
         return OPENPETE_EXIT_SETUP_ERROR;
     if (opts->launcher_window_maximized < 0) {
         const char* v = openpete_config_env("OPENPETE_LAUNCHER_WINDOW");
@@ -2384,6 +2448,9 @@ void openpete_options_effective(const openpete_options_t* in,
     if (out->input_lock < 0)            out->input_lock = 0;
     if (out->background < 0)            out->background = 0;
     if (out->launcher_fullscreen < 0)   out->launcher_fullscreen = 0;
+    if (out->update_check < 0)          out->update_check = 1;
+    if (out->update_auto_check < 0)     out->update_auto_check = 1;
+    if (out->update_check_interval < 0) out->update_check_interval = OP_UPDATE_DAILY;
     if (out->screenshot_overlays < 0)   out->screenshot_overlays = 0;
     if (out->pad_unfocused < 0)         out->pad_unfocused = 0;
     if (out->stick_response < 0)        out->stick_response = OPENPETE_STICK_RESPONSE_CONSOLE;

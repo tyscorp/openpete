@@ -2544,6 +2544,7 @@ static const lay_section k_layout[] = {
 static const char *const k_lay_hidden[] = {
     "background", "version_osd", "mouse", "input_lock", "camlock", "bk2_stop_on_end", "cheats",
     "launcher_fullscreen", "launcher_window", "hide_player",
+    "update_check", "update_auto_check", "update_check_interval",
     /* Drawn by the fill-tag inspector's panel and by each custom level's
      * line in the Mods list, through these rows. */
     "fillpick_fill", "fillpick_nofill", "fillpick_none", "fillpick_undo",

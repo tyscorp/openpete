@@ -229,6 +229,17 @@ typedef struct openpete_options {
     int launcher_window_h;
     int launcher_window_maximized;
 
+    /* The launcher's update chip. --update-check 0|1
+     * (OPENPETE_UPDATE_CHECK): -1 = unset, on; 0 hides the chip and makes no
+     * request. --update-auto-check 0|1 (OPENPETE_UPDATE_AUTO_CHECK): -1 =
+     * unset, on; ignored with update_check 0. --update-check-interval
+     * launch|daily|weekly (OPENPETE_UPDATE_CHECK_INTERVAL): an
+     * op_update_interval, -1 = unset, daily; ignored with update_auto_check
+     * 0. */
+    int update_check;
+    int update_auto_check;
+    int update_check_interval;
+
     /* Vertical FOV of the visible band in degrees, native renderer only
      * (0 = the game's projection, 55° vertical). Applied through
      * openpete_native_set_fov: the feeders project through a scaled H, the
@@ -1084,7 +1095,8 @@ void openpete_options_set_strict(int on);
 /** @brief Copy in to out, resolving each unset field whose unset and resolved values behave the same at every consumer.
  *
  * mouse -1 becomes 1, input_lock, background, pad_unfocused and
- * launcher_fullscreen -1 become 0,
+ * launcher_fullscreen -1 become 0, update_check and update_auto_check -1
+ * become 1, update_check_interval -1 becomes daily,
  * mouse_sensitivity -1 becomes 1.0, load_delay -1 becomes
  * game_get_load_delay_default(), and notex, wireframe, terrain_cache,
  * disc_cache, scan_guard, mod_hot_reload and sector_visibility take their

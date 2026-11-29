@@ -592,6 +592,36 @@ static double launcher_fullscreen_get(const knob_desc_t *k) {
     return (g_opts && g_opts->launcher_fullscreen > 0) ? 1.0 : 0.0;
 }
 
+/** @brief Return 0 when --update-check 0 turned the launcher's update chip off, else 1 (the default).
+ *
+ * @param k The row; unused.
+ * @return The value. */
+static double update_check_get(const knob_desc_t *k) {
+    (void)k;
+    return (g_opts && g_opts->update_check == 0) ? 0.0 : 1.0;
+}
+
+/** @brief Return 0 when --update-auto-check 0 turned the automatic update check off, else 1 (the default).
+ *
+ * @param k The row; unused.
+ * @return The value. */
+static double update_auto_check_get(const knob_desc_t *k) {
+    (void)k;
+    return (g_opts && g_opts->update_auto_check == 0) ? 0.0 : 1.0;
+}
+
+/* The automatic update check's intervals, indexed by op_update_interval. */
+static const char *const k_update_interval_names[] = { "launch", "daily", "weekly" };
+
+/** @brief Return the automatic update check's interval as its k_update_interval_names index (daily when unset).
+ *
+ * @param k The row; unused.
+ * @return The index. */
+static double update_check_interval_get(const knob_desc_t *k) {
+    (void)k;
+    return (g_opts && g_opts->update_check_interval >= 0) ? (double)g_opts->update_check_interval : 1.0;
+}
+
 /* ---- Pacing ---- */
 
 static const char *const k_cadence_names[] = { "even", "fill" };
@@ -1718,6 +1748,44 @@ static const knob_desc_t g_builtin[] = {
       .help_text = "the launcher window's first size, or maximized (default:\n"
           "--window's when set, else 1280x800). A resize or maximize in the\n"
           "launcher carries to the game" },
+
+    { "update_check", "Update check", "Display", "--update-check",
+      "OPENPETE_UPDATE_CHECK",
+      "Show the launcher's update chip at the game page's top-right corner, "
+      "which asks openpete.pages.dev for the latest release. Off hides the "
+      "chip and the launcher makes no request. Release builds only.",
+      KNOB_BOOL, KNOB_RESTART_ONLY, NULL, 0, 0, 0,
+      update_check_get, NULL, NULL, NULL, KNOB_SRC_DEFAULT, 0, {0}, 0,
+      .def_str = "1",
+      .help_arg = "0|1", .help_order = 116,
+      .help_text = "the launcher's update chip, which asks openpete.pages.dev for\n"
+          "the latest release (default {def} = on; 0 = no chip, no request)" },
+
+    { "update_auto_check", "Automatic update check", "Display", "--update-auto-check",
+      "OPENPETE_UPDATE_AUTO_CHECK",
+      "Check for an update when the launcher opens, at most once per "
+      "Update check interval. Off checks only when the chip is clicked. "
+      "Ignored with Update check off.",
+      KNOB_BOOL, KNOB_RESTART_ONLY, NULL, 0, 0, 0,
+      update_auto_check_get, NULL, NULL, NULL, KNOB_SRC_DEFAULT, 0, {0}, 0,
+      .def_str = "1",
+      .help_arg = "0|1", .help_order = 117,
+      .help_text = "check for an update when the launcher opens (default {def} =\n"
+          "on; 0 = only on a click). Ignored with --update-check 0" },
+
+    { "update_check_interval", "Update check interval", "Display", "--update-check-interval",
+      "OPENPETE_UPDATE_CHECK_INTERVAL",
+      "How often the automatic update check runs: launch checks every time "
+      "the launcher opens, returns from a game included; daily and weekly "
+      "wait that long after the last check. Ignored with Automatic update "
+      "check off.",
+      KNOB_ENUM, KNOB_RESTART_ONLY, ENUM_ROW(k_update_interval_names), 0, 0,
+      update_check_interval_get, NULL, NULL, NULL, KNOB_SRC_DEFAULT, 0, {0}, 0,
+      .def_str = "daily",
+      .help_arg = "launch|daily|weekly", .help_order = 118,
+      .help_text = "how often the automatic update check runs (default {def};\n"
+          "launch = every launcher start, returns from a game included).\n"
+          "Ignored with --update-auto-check 0" },
 
     { "render_paths", "Render paths", "Display", "--render-paths", NULL,
       "Draw only the named render paths (cyclorama,spyro,moby,terrain,"
