@@ -251,6 +251,36 @@ static void test_fill(void)
     check(n == 1 && p == 10 * MS, "fill: one instant from the start");
 }
 
+/** @brief Check the display grid and the span period per present mode: a fixed grid coarsens, vsync off and --vrr are free, --vrr floors at one refresh.
+ *
+ * The render periods are 480 Hz (2.083 ms) and 120 Hz (8.333 ms); the
+ * refresh periods 144 Hz (6.944 ms) and 60 Hz (16.667 ms). */
+static void test_display_period(void)
+{
+    const int64_t r480 = 2083333, r120 = 8333333, p144 = 6944444, p60 = 16666667;
+    int fr = -1;
+    check(op_eager_display_grid(1, 0) && !op_eager_display_grid(1, 1) && !op_eager_display_grid(0, 0) &&
+          !op_eager_display_grid(0, 1), "display grid: only vsync on with vrr off");
+    int64_t p = op_eager_display_period(r480, p144, 1, 0, &fr);
+    check(fr == 0 && p == 3 * r480, "fixed grid: 480 on 144 Hz plans three render slots per refresh, gridded");
+    p = op_eager_display_period(r480, p144, 1, 1, &fr);
+    check(fr == 1 && p == p144, "vrr: 480 on 144 Hz is free, floored at one refresh");
+    p = op_eager_display_period(r480, p144, 0, 0, &fr);
+    check(fr == 1 && p == r480, "vsync off: free at the render period");
+    p = op_eager_display_period(r480, p144, 0, 1, &fr);
+    check(fr == 1 && p == r480, "vsync off: vrr changes nothing");
+    p = op_eager_display_period(r120, p144, 1, 1, &fr);
+    check(fr == 1 && p == r120, "vrr: a render period above the refresh stands");
+    p = op_eager_display_period(r120, p60, 1, 0, &fr);
+    check(fr == 0 && p == 2 * r120, "fixed grid: 120 on 60 Hz plans two render slots per refresh");
+    p = op_eager_display_period(r120, p60, 1, 1, &fr);
+    check(fr == 1 && p == p60, "vrr: 120 on 60 Hz is free at one refresh");
+    p = op_eager_display_period(r480, 0, 1, 1, &fr);
+    check(fr == 1 && p == r480, "vrr: an unknown refresh leaves the render period");
+    p = op_eager_display_period(r480, 0, 1, 0, &fr);
+    check(fr == 0 && p == r480, "fixed grid: an unknown refresh leaves the render period, gridded");
+}
+
 /* Free-span records (vsync off): level, median slots, afford and tail ms. */
 static const struct { const char *level; int ns, afford; double tail; } k_free[] = {
     { "s1 stone_hill",    23, 22, 1.531 }, { "s1 artisans",    22, 20, 1.590 },
@@ -1884,6 +1914,7 @@ int main(int argc, char **argv)
     test_steps();
     test_replay(argc > 1 && !strcmp(argv[1], "replay"));
     test_fill();
+    test_display_period();
     test_free(argc > 1 && !strcmp(argv[1], "replay"));
     test_chain();
     test_retarget();

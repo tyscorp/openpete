@@ -986,6 +986,7 @@ void openpete_options_init(openpete_options_t* opts) {
     opts->osd_timeout_ms      = 3000u;
     opts->version_osd         = 1;                          /* version line on */
     opts->vsync               = -1;    /* -1 = unset; default vsync ON (FIFO) unless OPENPETE_PRESENT_MODE */
+    opts->vrr                 = -1;    /* -1 = unset; default off (a fixed refresh grid under vsync) */
     opts->render_fps          = -1;    /* -1 = unset; resolved at startup: display refresh (windowed) /
                                         * 0 legacy match-sim pacer (headless). --render-fps 0 = explicit legacy. */
     opts->fullscreen          = 0;     /* windowed by default; --fullscreen 1 = borderless-desktop launch */
@@ -1304,6 +1305,10 @@ static int parse_one_flag(openpete_options_t* opts, int argc, char** argv,
             fprintf(stderr, "openpete: --vsync expects 0|1 (on|off also accepted), got: %s\n", v);
             return OPENPETE_EXIT_SETUP_ERROR;
         }
+        i++;
+    } else if (strcmp(a, "--vrr") == 0) {
+        if (needs_value(a, argc, argv, i, &v) != 0) return OPENPETE_EXIT_SETUP_ERROR;
+        if (parse_onoff_value(a, v, &opts->vrr) != 0) return OPENPETE_EXIT_SETUP_ERROR;
         i++;
     } else if (strcmp(a, "--gpu") == 0) {
         if (needs_value(a, argc, argv, i, &v) != 0) return OPENPETE_EXIT_SETUP_ERROR;
@@ -2466,6 +2471,7 @@ void openpete_options_effective(const openpete_options_t* in,
     if (out->sector_visibility == OPENPETE_SECTOR_VIS_UNSET)
         out->sector_visibility = OPENPETE_SECTOR_VIS_AUTO;
     if (out->cadence == OPENPETE_CADENCE_UNSET) out->cadence = OPENPETE_CADENCE_EVEN;
+    if (out->vrr < 0)                   out->vrr = 0;
 }
 
 /** @brief Splice the bk2 sidecar and one config stage into argv, then walk the flags into opts.

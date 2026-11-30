@@ -24,6 +24,13 @@ int  openpete_present_thread_enabled(void);
  * OPENPETE_PACE_FLIP_LOG. The variable is read once per run.
  * @return 1 when the lattice is enabled, else 0. */
 int  openpete_present_thread_lattice_enabled(void);
+/** @brief Return 1 when presents are shown on a fixed refresh grid: the swapchain is vsynced and --vrr is off.
+ *
+ * Under a vsynced swapchain with --vrr on the display refreshes when a
+ * present arrives, at most at its refresh rate, so neither the eager
+ * planner nor this thread places targets or composes on a vblank grid.
+ * @return 1 on a fixed grid, else 0. */
+int  openpete_present_thread_display_grid(void);
 /** @brief Create the present thread, inactive, unless eager production is disabled.
  *
  * Idempotent while the thread exists. The thread issues nothing until

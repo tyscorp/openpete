@@ -41,7 +41,8 @@ which refreshes get a new one:
 
 A repeated refresh lasts 2.1 ms at 480 Hz and 16.7 ms at 60 Hz, so `fill`
 suits a high refresh rate and `even` a low one. With VSync off both values
-draw every picture there is time for. The dev overlay's **Cadence** row,
+draw every picture there is time for, and so do they with
+[Variable refresh](display.md#variable-refresh) on. The dev overlay's **Cadence** row,
 under Display's **Advanced**, switches it while playing; the change applies
 from the next tick <!-- id: knob:cadence -->.
 

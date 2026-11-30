@@ -131,9 +131,47 @@ static inline int op_eager_ladder_step(op_eager_ladder_t *s, int ns, int afford,
     return s->level;
 }
 
+/** @brief Return 1 when presents are shown on a fixed refresh grid: vsync on and the display not variable-refresh.
+ *
+ * @param vsync Nonzero when the swapchain is vsynced (FIFO).
+ * @param vrr Nonzero when the display refreshes on a present's arrival (--vrr).
+ * @return 1 on a fixed grid, else 0. */
+static inline int op_eager_display_grid(int vsync, int vrr)
+{
+    return vsync && !vrr;
+}
+
+/** @brief Return a span's planned period off the vblank lattice, and whether the span is free of a display grid.
+ *
+ * On a fixed grid (op_eager_display_grid) refreshing more than an eighth
+ * slower than the render grid, the period becomes the whole number of
+ * render periods nearest one refresh; the span is not free. Without vsync
+ * the span is free at the render period. Under vsync with vrr the display
+ * shows each present when it arrives, at most once per refresh: the span is
+ * free and its period is at least refresh_ns, since FIFO holds a present
+ * issued sooner. A refresh_ns of 0 (unknown) leaves the period unchanged.
+ * @param period The render grid period in nanoseconds.
+ * @param refresh_ns The display's refresh period in nanoseconds, or 0 when unknown.
+ * @param vsync Nonzero when the swapchain is vsynced.
+ * @param vrr Nonzero when the display refreshes on a present's arrival.
+ * @param free_grid Receives 1 when no display grid constrains the span's instants, else 0.
+ * @return The period in nanoseconds. */
+static inline int64_t op_eager_display_period(int64_t period, int64_t refresh_ns, int vsync, int vrr,
+                                              int *free_grid)
+{
+    *free_grid = !op_eager_display_grid(vsync, vrr);
+    if (refresh_ns <= 0 || !vsync) return period;
+    if (vrr) return refresh_ns > period ? refresh_ns : period;
+    if (refresh_ns > period + period / 8) {
+        const int64_t k = (refresh_ns + period / 2) / period;   /* whole slots per refresh */
+        if (k > 1) period *= k;
+    }
+    return period;
+}
+
 /** @brief Return the period that spaces a free span's affordable scenes evenly over its length, and their count.
  *
- * A free span is one with no display grid to stay on (no vsync): its
+ * A free span is one with no display grid to stay on (vsync off, or --vrr): its
  * instants are placed by the budget alone. With after nonzero the span
  * continues the previous one and its instants are start + k * period for k
  * = 1 .. count, the last at or before start + len; otherwise the first is at

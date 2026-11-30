@@ -46,6 +46,21 @@ void openpete_set_cadence(int cadence)
 /* Documented at the declaration in openpete.h. */
 int openpete_get_cadence(void) { return atomic_load(&s_cadence); }
 
+/* The variable-refresh declaration (--vrr), read by every span plan and present step. */
+static _Atomic(int) s_vrr;
+
+/* Documented at the declaration in openpete.h. */
+void openpete_set_vrr(int on)
+{
+    const int v = on > 0;
+    if (atomic_exchange(&s_vrr, v) != v)
+        OPL_INFO_F("eager", "vrr -> %s", v ? "on (no display grid under vsync: free spans, presents at their targets)"
+                                           : "off (vsync places presents on the refresh grid)");
+}
+
+/* Documented at the declaration in openpete.h. */
+int openpete_get_vrr(void) { return atomic_load(&s_vrr); }
+
 #ifdef OPENPETE_HAS_PSYCROSS
 
 /* Eager production.
@@ -752,12 +767,13 @@ static void eager_lag_update(void)
 /** @brief Return the planned grid period: the render period moved onto the display's refresh grid, floored at the production cost.
  *
  * On the present thread's locked vblank lattice the period is a whole
- * number of refreshes; otherwise, on a vsynced display slower than the
- * render grid, a whole number of render slots per refresh. The result never
- * falls below the scene production tail cost (250 us before it is
- * measured) or the present thread's cost. Without vsync there is no display
- * grid: the span is free, and eager_span_fill re-spaces its slots once the
- * budget is known.
+ * number of refreshes; otherwise op_eager_display_period: on a fixed
+ * refresh grid slower than the render grid, a whole number of render slots
+ * per refresh. The result never falls below the scene production tail cost
+ * (250 us before it is measured) or the present thread's cost. Without
+ * vsync, or under vsync with --vrr, there is no display grid: the span is
+ * free, and eager_span_fill re-spaces its slots once the budget is known;
+ * under --vrr the period is at least one refresh.
  * @param period The render grid period in nanoseconds.
  * @param lat The vblank lattice.
  * @param grid_period Receives the display grid period before the cost floor.
@@ -778,13 +794,10 @@ static op_time_t eager_grid_period(op_time_t period, const eager_lattice_t *lat,
         op_time_t k = (period + lp / 2) / lp;             /* refreshes per render slot */
         if (k < 1) k = 1;
         period = (op_time_t)(lat->period * (double)k + 0.5);
-    } else
-    if (hz > 1.0f && openpete_native_display_vsync()) {
-        const op_time_t rp = (op_time_t)(1e9 / hz);
-        if (rp > period + period / 8) {
-            const op_time_t k = (rp + period / 2) / period;   /* whole slots per refresh */
-            if (k > 1) period *= k;
-        }
+        *free_grid = 0;
+    } else {
+        period = op_eager_display_period(period, hz > 1.0f ? (op_time_t)(1e9 / hz) : 0,
+                                         openpete_native_display_vsync(), openpete_get_vrr(), free_grid);
     }
     /* Uncapped presenting (vsync off, --render-fps far above the display):
      * targets denser than scenes can be made would plan a span the ring
@@ -794,7 +807,6 @@ static op_time_t eager_grid_period(op_time_t period, const eager_lattice_t *lat,
      * allows. This enumeration is provisional for a free span: its slot
      * count prices the budget before the cost is measured and its prev
      * anchors eager_span_fill. */
-    *free_grid = !lat->on && !openpete_native_display_vsync();
     *grid_period = period;
     op_time_t floor_ns = eager_tail_cost() ? eager_tail_cost() : 250000;
     const op_time_t pc = openpete_present_thread_cost_ns();
@@ -1106,17 +1118,19 @@ static void eager_prof_plan(op_time_t budget, int afford, int ns, op_time_t peri
  * lag (unless pinned) up to the decaying tick-time peak plus 0.3 ms at once
  * and down only after 30 spans of headroom. Chooses the grid: on the
  * present thread's locked lattice a whole number of refreshes per render
- * slot with the first target on a vblank; otherwise, on a vsynced display
- * slower than the render grid, the refresh period; the period never falls
+ * slot with the first target on a vblank; otherwise eager_grid_period's
+ * grid (a whole number of render slots per refresh on a fixed refresh
+ * grid, at least one refresh under --vrr); the period never falls
  * below the scene production cost, the present thread's cost, or 250 us
  * before the cost is measured. Enumerates the slots with eager_span_slots
  * (span_end raised to first and extended by the lag, continuing after the
  * previous span's last target). Estimates how many scenes fit
  * before prod_end (eager_afford), capped at the scenes the present thread
  * can consume over the span while its backlog gate holds (eager_cap_step,
- * eager_cap_afford). eager_span_count plans the count: without
- * vsync a free span (eager_free_span: afford less the count controller's
- * shortfall, evenly spaced, at level 1); on a display grid under the fill
+ * eager_cap_afford). eager_span_count plans the count: without a
+ * display grid (vsync off, or --vrr) a free span (eager_free_span: afford
+ * less the count controller's shortfall, evenly spaced, at level 1); on a
+ * display grid under the fill
  * cadence eager_fill_span's count; otherwise it moves the level
  * (eager_ladder_step). Records whether the span follows a stalled tick
  * start. Stores afford evenly spaced instants (policy 1), or otherwise the
@@ -1158,7 +1172,7 @@ static void eager_plan(op_time_t now, op_time_t first, op_time_t period,
     eager_lattice_t lat = { 0, 0, 0.0 };
     op_time_t grid_period;            /* the display grid before the cost floor */
     int free_grid;                    /* no display grid: the budget sizes the span */
-    lat.on = openpete_native_display_vsync() &&
+    lat.on = openpete_present_thread_display_grid() &&
              openpete_present_thread_lattice(&lat.base, &lat.period);
     period = eager_grid_period(period, &lat, &grid_period, &free_grid);
     eager_span_t sp;
@@ -1619,6 +1633,7 @@ static void eager_present_cb(void *ctx, int kind, double alpha, int paired)
 void host_eager_start(openpete_frame_time_log_t* ftl, const openpete_options_t* opts) OP_REQUIRES(sim)
 {
     openpete_set_cadence(opts->cadence);
+    openpete_set_vrr(opts->vrr);
     if (!(openpete_native_scene_enabled() && !opts->headless && openpete_present_thread_start()))
         return;
     eager_init();

@@ -71,6 +71,9 @@ void   openpete_set_render_fps(int fps)        { (void)fps; }
 static int s_cadence_stub;
 int    openpete_get_cadence(void)              { return s_cadence_stub; }
 void   openpete_set_cadence(int c)             { s_cadence_stub = c; }
+static int s_vrr_stub;
+int    openpete_get_vrr(void)                  { return s_vrr_stub; }
+void   openpete_set_vrr(int on)                { s_vrr_stub = on > 0; }
 double openpete_get_tick_scale(void)           { return 1.0; }
 void   openpete_set_tick_scale(double s)       { (void)s; }
 int    openpete_runahead_get(void)             { return 0; }

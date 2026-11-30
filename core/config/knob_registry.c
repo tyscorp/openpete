@@ -182,6 +182,18 @@ static int vsync_set(knob_desc_t *k, double v) {
     return 0;
 }
 
+/** @brief The variable-refresh declaration (openpete_get_vrr) as 0 or 1. */
+static double vrr_get(const knob_desc_t *k) {
+    (void)k;
+    return openpete_get_vrr() ? 1.0 : 0.0;
+}
+/** @brief Set the variable-refresh declaration from `v` (nonzero declares it); read by the next span plan. */
+static int vrr_set(knob_desc_t *k, double v) {
+    (void)k;
+    openpete_set_vrr(v != 0.0);
+    return 0;
+}
+
 static const char *const k_anchor_names[] = { "top-left", "top-center", "top-right",
                                               "bottom-left", "bottom-center",
                                               "bottom-right" };
@@ -1380,6 +1392,21 @@ static const knob_desc_t g_builtin[] = {
       .help_text = "native vk present mode (default 1 = vsync on / FIFO; 0 = vsync off\n"
           "for uncapped fps / low latency; on|off also accepted)." },
 
+    { "vrr", "Variable refresh", "Display", "--vrr", NULL,
+      "The display has variable refresh (G-SYNC, FreeSync, VRR) turned on. "
+      "With VSync on, in-between pictures are spaced evenly through each "
+      "tick and each is shown at its own instant instead of on the next "
+      "fixed refresh. No effect with VSync off. Applies from the next tick.",
+      KNOB_BOOL, KNOB_LIVE, NULL, 0, 0, 0,
+      vrr_get, vrr_set, NULL, NULL, KNOB_SRC_DEFAULT, 0, {0}, 0,
+      .replay = KNOB_REPLAY_RENDER, .effect = KNOB_EFFECT_PRESENTATION,
+      .def_str = "0",
+      .help_arg = "0|1", .help_order = 101,
+      .help_text = "the display refreshes when a picture arrives (G-SYNC/FreeSync;\n"
+          "default {def} = off; on|off also accepted). With vsync on, pictures are\n"
+          "spaced evenly and presented at their instants, no faster than the\n"
+          "refresh rate; the present mode stays FIFO. No effect with vsync off" },
+
     { "gpu", "GPU", "Display", "--gpu", "OPENPETE_VK_DEVICE",
       "The Vulkan device the native renderer uses: its index in the log's "
       "gpu list, or part of its name (case-insensitive). A value that "
@@ -1820,7 +1847,8 @@ static const knob_desc_t g_builtin[] = {
       "when a tick affords fewer than the grid has refreshes. even shows "
       "every 2nd, 3rd... refresh so every picture is held equally long; fill "
       "draws every picture the tick affords and repeats the refreshes it "
-      "misses one at a time, spread apart. Without VSync both are the same. "
+      "misses one at a time, spread apart. Without VSync, or with Variable "
+      "refresh on, both are the same. "
       "Applies from the next tick.",
       KNOB_ENUM, KNOB_LIVE, ENUM_ROW(k_cadence_names), 0, 0,
       cadence_get, cadence_set, NULL, NULL, KNOB_SRC_DEFAULT, 0, {0}, 0,
@@ -1830,7 +1858,7 @@ static const knob_desc_t g_builtin[] = {
       .help_text = "with vsync on, when a tick affords fewer pictures than refreshes:\n"
           "{def} (default) = every Nth refresh, each picture held equally long |\n"
           "fill = every affordable picture, the missed refreshes spread apart.\n"
-          "No effect with vsync off (both draw every affordable picture)" },
+          "No effect with vsync off or --vrr on (both draw every affordable picture)" },
 
     { "tick_scale", "Tick scale", "Pacing", "--tick-scale", NULL,
       "Engine speed multiplier (slow-mo / speed-up; sim and presents "
@@ -3420,7 +3448,7 @@ static const knob_desc_t g_builtin_debug[] = {
     ENVROW_LATCHED("EAGER_COUNT_RUNS", "Debug", "16",
         "Clean spans in a row after which the eager planner's free-span controller gives back one scene (default 16)."),
     ENVROW_LATCHED("EAGER_REPLAN", "Debug", "1",
-        "1 = after the update VBL the eager planner re-spaces the unproduced scenes of a free span (vsync off) or a fill cadence span to the room left; 0 = the count controller's plan stands (default 1)."),
+        "1 = after the update VBL the eager planner re-spaces the unproduced scenes of a free span (vsync off, or --vrr) or a fill cadence span to the room left; 0 = the count controller's plan stands (default 1)."),
     ENVROW_LATCHED("FOG_SAT_CULL", "Debug", "0",
         "1 = a world moby the level's heavy fog saturates is skipped on a one-colour level and drawn from its LP model on a mixed-haze level (default 0)."),
     ENVROW_LATCHED("GLINT_OWN", "Debug", "1",
@@ -4110,11 +4138,12 @@ void knob_registry_late_stamp(void) {
     for (size_t i = 0; i < n; i++) {
         if (!strcmp(ks[i].id, "render_fps") ||
             !strcmp(ks[i].id, "cadence") ||
+            !strcmp(ks[i].id, "vrr") ||
             !strcmp(ks[i].id, "tick_scale") ||
             !strcmp(ks[i].id, "runahead")) {
             /* The pacer seeds its live state (resolved render-fps target,
              * tick scale, gated runahead depth) and the session the cadence
-             * policy at host-loop start, after
+             * policy and the vrr declaration at host-loop start, after
              * knob_registry_init ran; adopt the settled value as the boot
              * value so the row doesn't read as "edited" on first open. */
             ks[i].boot_num   = ks[i].get_num(&ks[i]);

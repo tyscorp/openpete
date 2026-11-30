@@ -64,7 +64,7 @@ it.
 
 | Section | Rows |
 | --- | --- |
-| Display | Fullscreen, Aspect ratio, Render FPS, [Interpolate](../graphics/smoothness.md#interpolation), Field of view, Supersampling, VSync, Performance stats (level and position), Vertex precision, Raster quantize, Color depth, Texture mapping, LOD, Fog |
+| Display | Fullscreen, Aspect ratio, Render FPS, [Interpolate](../graphics/smoothness.md#interpolation), Field of view, Supersampling, VSync, [Variable refresh](../graphics/display.md#variable-refresh), Performance stats (level and position), Vertex precision, Raster quantize, Color depth, Texture mapping, LOD, Fog |
 | Display, Advanced (collapsed) | [Cadence](../graphics/smoothness.md#cadence), Notifications (on, position, timeout), Fog scale, Render mode, Terrain GPU cache, Sector visibility, Render paths |
 | Gameplay | Freecam, [Freecam speed](practice-tools.md#free-camera), [Teleport player](practice-tools.md#teleport), [Savestate](saves.md#savestates), Tick scale, Pause sim, [Turbo](practice-tools.md#fast-forward), Runahead, Rewind, [Rewind ticks](saves.md#rewind), [Screenshot](recording.md#screenshots), [Bug report](../help/reporting-a-bug.md#the-bug-report-zip), [Quit](controls.md#openpete-keys), Level warp, Area warp (Spyro 3) |
 | Gameplay, Cheats (collapsed) | one button per cheat, on games that have them |

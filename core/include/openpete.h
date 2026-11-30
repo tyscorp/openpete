@@ -273,6 +273,14 @@ typedef struct openpete_options {
      * openpete_set_cadence. */
     openpete_cadence_t cadence;
 
+    /* --vrr 0|1: the display refreshes when a present arrives (variable
+     * refresh) instead of on a fixed vblank grid. Under vsync it makes the
+     * eager planner's spans free (no display grid; scenes spaced evenly and
+     * presented at their targets, no faster than the refresh rate) while
+     * the swapchain stays FIFO. No effect with vsync off. -1 = unset (off);
+     * live through openpete_set_vrr. */
+    int vrr;
+
     /* Fog-distance multiplier (`--fog-scale N`). Scales every channel of the
      * terrain fog model together (DPCS vertex curve, CLUT-row palette ladder,
      * near-tile select, fog-saturation LP handoff): N = 1 is the authentic
@@ -1233,6 +1241,18 @@ void openpete_set_cadence(int cadence);
 /** @brief Return the eager planner's cadence policy, OPENPETE_CADENCE_EVEN or OPENPETE_CADENCE_FILL.
  * @return The policy the next span plan uses. */
 int openpete_get_cadence(void);
+
+/** @brief Set whether the display refreshes on a present's arrival (--vrr) at runtime.
+ *
+ * Read by every later span plan and present step through
+ * openpete_present_thread_display_grid. Host state only: writes no
+ * gameplay-readable state. Logs a change.
+ * @param on Nonzero for a variable-refresh display. */
+void openpete_set_vrr(int on);
+
+/** @brief Return 1 when --vrr declares a variable-refresh display, else 0.
+ * @return The value the next span plan uses. */
+int openpete_get_vrr(void);
 
 /* The tick scale's range: --tick-scale, the toml tick_scale key, the live
  * knob and openpete_set_tick_scale clamp a positive factor into it. The

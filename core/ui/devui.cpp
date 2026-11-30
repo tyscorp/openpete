@@ -2492,6 +2492,7 @@ static const lay_row k_lay_display[] = {
     { LAY_ROW,    nullptr, { "fov" } },
     { LAY_ROW,    nullptr, { "ssaa" } },
     { LAY_ROW,    nullptr, { "vsync" } },
+    { LAY_ROW,    nullptr, { "vrr" } },
     { LAY_INLINE, "Performance stats", { "perf_stats", "perf_position" } },
     { LAY_SEG,    nullptr, { "vertex_precision" } },
     { LAY_ROW,    nullptr, { "raster_quantize" } },

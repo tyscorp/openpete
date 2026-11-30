@@ -330,6 +330,12 @@ int openpete_present_thread_enabled(void)
     return s_enabled;
 }
 
+/* Documented at the declaration. */
+int openpete_present_thread_display_grid(void)
+{
+    return op_eager_display_grid(openpete_native_display_vsync(), openpete_get_vrr());
+}
+
 /* OPENPETE_EAGER_LATTICE gate; documented at the declaration. */
 int openpete_present_thread_lattice_enabled(void)
 {
@@ -377,14 +383,17 @@ static void wait_until_locked(op_time_t t)
 
 /** @brief Return the display refresh period that composes lead their vblank by.
  *
+ * A display without a fixed refresh grid (vsync off, or --vrr on) has no
+ * vblank to lead: presents go out at their targets, and the lattice fit,
+ * fed a 0 seed, resets and stays unlocked.
  * @return 1e9 / the swapchain refresh rate in nanoseconds; 0 when
  *         OPENPETE_EAGER_LATTICE is off, the refresh rate is unknown, or
- *         the swapchain is not vsynced. */
+ *         there is no fixed refresh grid (openpete_present_thread_display_grid). */
 static double display_slot_ns(void)
 {
     if (!openpete_present_thread_lattice_enabled()) return 0.0;
     const float hz = openpete_native_display_refresh_hz();
-    if (hz <= 1.0f || !openpete_native_display_vsync()) return 0.0;
+    if (hz <= 1.0f || !openpete_present_thread_display_grid()) return 0.0;
     return 1e9 / (double)hz;
 }
 

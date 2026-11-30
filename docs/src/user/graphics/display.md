@@ -100,6 +100,21 @@ Settings menu **VSYNC**, dev overlay **VSync**, `--vsync 0|1`
 <!-- id: knob:vsync -->. A change rebuilds the display chain at the next
 picture.
 
+## Variable refresh
+
+On a display with variable refresh (G-SYNC, FreeSync or HDMI VRR) turned on,
+`--vrr on` <!-- id: flag:--vrr --> <!-- id: knob:vrr home --> tells
+OpenPete the display has it. With VSync on, OpenPete then spaces the
+in-between pictures of each tick evenly and shows each at its own instant,
+no faster than the display's maximum refresh rate, instead of on the next
+fixed refresh; [Cadence](smoothness.md#cadence) has no effect. VSync stays
+on, so there is no tearing. With VSync off the setting has no effect.
+
+Default off <!-- id: knob:vrr -->: OpenPete does not detect variable
+refresh. On a display without it, `--vrr on` shows pictures on the fixed
+refreshes at uneven intervals. Dev overlay **Variable refresh**, `--vrr 0|1`
+(`on|off` also accepted); a change applies from the next tick.
+
 ## On-screen notifications
 
 Changing a setting raises a notification in the game's gold border and
