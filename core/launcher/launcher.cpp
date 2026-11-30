@@ -2234,6 +2234,10 @@ int openpete_launcher_handoff(openpete_options_t* opts) {
         opts->native_unavailable = 1;
         return OPENPETE_EXIT_OK;
     }
+    /* The page's last frame left its cursor shape (the hand over the box
+     * clicked); the game applies no shape until imgui's cursor changes
+     * resume, so the hand-off returns the window to the default cursor. */
+    openpete_devui_cursor_reset();
     OPL_INFO_F("launcher", "%s", "window, device and imgui handed to the game");
     return OPENPETE_EXIT_OK;
 }

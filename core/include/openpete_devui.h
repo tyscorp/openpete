@@ -110,6 +110,20 @@ int  openpete_devui_render_frame(struct rhi_device *dev, void (*draw)(void *ud),
 int  openpete_devui_render_frame_under(struct rhi_device *dev, void (*draw)(void *ud), void *ud,
                                        void (*under)(void *under_ud), void *under_ud);
 
+/** @brief Return the window to SDL's default cursor and clear imgui's record of the cursor shape it set.
+ *
+ * For the hand-off of the context from one owner to another (the launcher
+ * to the game): the shape the last frame applied (the launcher's hand over
+ * a box) otherwise stays on the window until a frame with imgui's cursor
+ * changes enabled applies another, and the backend would skip
+ * SDL_SetCursor for a shape equal to its stale record. Restarts imgui's
+ * SDL3 platform backend (openpete_devui_create's settings), sets imgui's
+ * requested shape to the arrow and makes SDL's default cursor current.
+ * Visibility is untouched. A backend that fails to restart leaves imgui in
+ * openpete_devui_shutdown's state. Runs on the thread that owns the window,
+ * with no frame in flight. No-op before openpete_devui_create. */
+void openpete_devui_cursor_reset(void);
+
 /** @brief Destroy the imgui backends and context and return the overlay to its uninitialised state.
  *
  * Clears the open and boot-reveal state and the stored device. No-op before

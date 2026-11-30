@@ -216,6 +216,26 @@ static void devui_load_ini(void)
     ImGui::LoadIniSettingsFromDisk(s_ini_path);
 }
 
+/** @brief Start imgui's SDL3 platform backend on a window with the overlay's settings.
+ *
+ * The backend's automatic gamepad modes call SDL_OpenGamepad and read the
+ * pad from the thread that renders the frame, while the pump thread owns
+ * every gamepad handle: manual mode with an empty list opens and reads
+ * none, so imgui sees no gamepad. The backend's IME hook calls
+ * SDL_StartTextInput from the thread that renders the frame, which is not
+ * the thread that owns the window; openpete_devui_pump_text_input does it
+ * on the pump thread instead, so the hook is cleared and the backend's
+ * per-NewFrame IME update makes no SDL call that changes state.
+ * @param win The window.
+ * @return true when the backend started. */
+static bool devui_platform_init(SDL_Window *win)
+{
+    if (!ImGui_ImplSDL3_InitForVulkan(win)) return false;
+    ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, nullptr, 0);
+    ImGui::GetPlatformIO().Platform_SetImeDataFn = nullptr;
+    return true;
+}
+
 int openpete_devui_create(struct rhi_device *dev, struct SDL_Window *win)
 {
     if (s_ctx) return dev == s_dev ? 1 : 0;
@@ -236,21 +256,10 @@ int openpete_devui_create(struct rhi_device *dev, struct SDL_Window *win)
     ImGui::StyleColorsDark();
     ImGui::GetStyle().Alpha = 0.96f;
 
-    if (!ImGui_ImplSDL3_InitForVulkan(win)) {
+    if (!devui_platform_init(win)) {
         ImGui::DestroyContext();
         return 0;
     }
-    /* The backend's automatic gamepad modes call SDL_OpenGamepad and read the
-     * pad from the thread that renders the frame, while the pump thread owns
-     * every gamepad handle. Manual mode with an empty list opens and reads
-     * none; imgui then sees no gamepad. */
-    ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, nullptr, 0);
-    /* The backend's IME hook calls SDL_StartTextInput from the thread that
-     * renders the frame, which is not the thread that owns the window;
-     * openpete_devui_pump_text_input does it on the pump thread instead. The
-     * backend's per-NewFrame IME update then sees no request and makes no
-     * SDL call that changes state. */
-    ImGui::GetPlatformIO().Platform_SetImeDataFn = nullptr;
 
     ImGui_ImplVulkan_InitInfo ii = {};
     ii.ApiVersion         = info.api_version;
@@ -303,13 +312,16 @@ int openpete_devui_init(struct rhi_device *dev, struct SDL_Window *win,
     return 1;
 }
 
-void openpete_devui_shutdown(void)
+/** @brief Save the ini, destroy the imgui backends and context, and return the overlay to its uninitialised state.
+ *
+ * @param platform_up Whether the SDL3 platform backend is running and is
+ *        shut down too (false after it failed to restart). */
+static void devui_teardown(bool platform_up)
 {
-    if (!s_ctx) return;
     devui_save_ini(true);
     s_ini_path[0] = '\0';
     ImGui_ImplVulkan_Shutdown();
-    ImGui_ImplSDL3_Shutdown();
+    if (platform_up) ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
     s_ctx    = false;
     s_inited = false;
@@ -317,6 +329,31 @@ void openpete_devui_shutdown(void)
     s_boot_reveal = false;
     s_dev    = nullptr;
     s_win    = nullptr;
+}
+
+void openpete_devui_shutdown(void)
+{
+    if (s_ctx) devui_teardown(true);
+}
+
+/* Documented at the declaration in openpete_devui.h. */
+void openpete_devui_cursor_reset(void)
+{
+    if (!s_ctx) return;
+    /* The backend applies the shape imgui last asked for and skips
+     * SDL_SetCursor while that shape equals its own record of the cursor it
+     * set, a record only a restart clears. The restart destroys the
+     * backend's cursors (SDL falls back to its default cursor when the
+     * current one is destroyed) and starts with no record, so the next
+     * frame that applies a shape calls SDL_SetCursor whatever the shape. */
+    ImGui::SetMouseCursor(ImGuiMouseCursor_Arrow);
+    ImGui_ImplSDL3_Shutdown();
+    SDL_SetCursor(SDL_GetDefaultCursor());
+    if (!devui_platform_init(s_win)) {
+        OPL_ERROR_F("devui", "%s", "imgui's SDL3 backend did not restart; imgui is shut down "
+                    "until the next openpete_devui_create");
+        devui_teardown(false);
+    }
 }
 
 int  openpete_devui_available(void) { return s_inited; }
