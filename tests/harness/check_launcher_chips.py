@@ -61,6 +61,12 @@ Cases:
             no request; a third with --update-check-interval launch requests again. The positive control
             of the no-request assertion every other launcher run carries (check_launcher.assert_offline).
 
+  update-config-env  a launcher-read variable from a config file: --config naming a file whose [env] sets
+            OPENPETE_UPDATE_CHECK_FAKE=uptodate, the variable absent from the environment, logs
+            "update chip: uptodate v0.0.0 (OPENPETE_UPDATE_CHECK_FAKE)" on the game page (the pinned state
+            makes no request); the control, the same run with --no-config, logs an update chip line and
+            not that one.
+
 Usage: tests/harness/check_launcher_chips.py CASE [--build-dir DIR] [--out DIR]
 Exit 0 PASS, 1 FAIL, 3 VACUOUS, 64 SKIP (binary, xvfb-run, a disc image or the first-boot pipeline
 missing; progress also on a loaded host).
@@ -501,8 +507,30 @@ def case_update_roundtrip(a):
                    vacuous=not srv.agents)
 
 
+def case_update_config_env(a):
+    """Check that the launcher reads an [env] variable of the config file's global scope."""
+    d = cl.case_dir(a.out, "update-config-env")
+    cfg = os.path.join(d, "openpete.toml")
+    with open(cfg, "w") as f:
+        f.write('[env]\nOPENPETE_UPDATE_CHECK_FAKE = "uptodate"\n')
+    want = "update chip: uptodate v0.0.0 (OPENPETE_UPDATE_CHECK_FAKE)"
+    bad = []
+    _, log = cl.launch(a.binary, d, "config", ["--launcher-window", "1280x800", "--config", cfg],
+                       {"OPENPETE_LAUNCHER_INPUT": "1500:quit"}, unset=("OPENPETE_UPDATE_CHECK_FAKE",))
+    if want not in log:
+        got = re.findall(r"update chip: [^\n]*", log)
+        bad.append(f"config run: no log line {want!r}; update chip lines {got}")
+    _, ctl = cl.launch(a.binary, d, "control", ["--launcher-window", "1280x800"],
+                       {"OPENPETE_LAUNCHER_INPUT": "1500:quit"}, unset=("OPENPETE_UPDATE_CHECK_FAKE",))
+    engaged = "update chip: " in ctl
+    if want in ctl:
+        bad.append("control run (--no-config): the pinned line appeared without the file")
+    return verdict("update-config-env", bad, "config [env] pin read by the launcher", vacuous=not engaged)
+
+
 CASES = {"corner": case_corner, "progress": case_progress, "chips": case_chips, "update": case_update,
-         "update-input": case_update_input, "update-roundtrip": case_update_roundtrip}
+         "update-input": case_update_input, "update-roundtrip": case_update_roundtrip,
+         "update-config-env": case_update_config_env}
 
 
 def main():

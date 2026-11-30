@@ -2571,8 +2571,8 @@ if(OPENPETE_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/CMake
         # shapes' corner profile (tests/harness/check_launcher_chips.py): the
         # corner profile on a flat clear, the bar over a first boot (a *-launcher build; SKIP
         # otherwise), the chips' places, texts and the level chip's click, and the update
-        # chip's pinned states, commands and loopback round trip.
-        foreach(_launcher_case corner progress chips update update-input update-roundtrip)
+        # chip's pinned states, commands and loopback round trip, and its pin read from a config file's [env].
+        foreach(_launcher_case corner progress chips update update-input update-roundtrip update-config-env)
             add_test(NAME launcher_chips_${_launcher_case}
                      COMMAND ${Python3_EXECUTABLE}
                              ${CMAKE_CURRENT_SOURCE_DIR}/tests/harness/check_launcher_chips.py

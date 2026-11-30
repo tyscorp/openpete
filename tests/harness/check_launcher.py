@@ -399,13 +399,14 @@ def assert_offline(e, tag, text):
         raise NetworkReached(f"{tag}: the launcher made an update request without a loopback endpoint")
 
 
-def launch(binary, d, tag, args, env=None, timeout=120, screen=SCREEN, panel=0, card=None):
+def launch(binary, d, tag, args, env=None, timeout=120, screen=SCREEN, panel=0, card=None, unset=()):
     """One windowed run under a fresh virtual display and the window manager; returns (rc, log text).
 
     The window manager reserves a bottom panel of `panel` pixels in the work area. The run starts once
     the manager has advertised itself (its ready file), so the window maps under it. With `card` (a
     directory) the run uses memory cards there (OPENPETE_CARD_DIR, OPENPETE_CARD_GUARD) instead of
-    --no-card."""
+    --no-card. The variables named in `unset` are removed from the run's environment after `env` is
+    applied, so a config file's [env] value for one of them is not beaten by the real environment."""
     if not shutil.which("xvfb-run"):
         raise Skip("xvfb-run not found")
     wm = WM or os.path.join(os.path.dirname(binary), "openpete_xvfb_wm")
@@ -421,6 +422,8 @@ def launch(binary, d, tag, args, env=None, timeout=120, screen=SCREEN, panel=0, 
     if card:
         e.update({"OPENPETE_CARD_DIR": card, "OPENPETE_CARD_GUARD": "1"})
     e.update(env or {})
+    for k in unset:
+        e.pop(k, None)
     ready = os.path.join(d, tag + ".wm-ready")
     config = [] if "--config" in args else ["--no-config"]
     cards = [] if card else ["--no-card"]
