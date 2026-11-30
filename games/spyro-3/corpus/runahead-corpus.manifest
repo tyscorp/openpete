@@ -23,3 +23,13 @@ sunrise-spring-sunny-villa-portal-entry.bk2 | 2285 | 2
 # skips the re-extract pair: the camera pans across 3760..3764, and the
 # presented camera rides the committed timeline under runahead.
 s3-options-save-exit.bk2 | 3760 | 2 | | card-v6-blank.mcd | -
+#
+# crystal-islands-flame at 1649: the gem and egg counters slide in at the top
+# of the screen at level start, so the on-screen 2D changes every tick of the
+# 2N window while the world holds still (every 3D category's scene-pos hash is
+# equal across 1649 and 1653). A led present that shows the committed tick's
+# 2D draws the counters N ticks behind the slide. Its rex field is 2d: the
+# re-extract pair also differs in the ACTOR layer (one moby's position hash,
+# about 50 pixels at x 66-79, y 178-183), a runahead latch outside the 2D layer
+# that this row does not measure.
+crystal-islands-flame.bk2 | 1649 | 2 | | | 2d

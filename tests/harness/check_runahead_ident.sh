@@ -54,7 +54,21 @@
 # The presented camera rides the committed timeline under runahead, so the
 # re-extract pair is exact only where the camera holds across the 2N window;
 # a row whose sixth manifest field (rex) is `-` skips the pair
-# (rex_diffpx=-), and its comment names the reason.
+# (rex_diffpx=-), and its comment names the reason. A rex field of `2d` runs
+# the pair and judges only its 2D hashes (rex_hud_eq, below): rex_diffpx is
+# printed, not judged, for a row whose re-extract differs outside the 2D
+# layer through a defect the row's comment names.
+#
+# 2D layer: every leg runs with OPENPETE_SCENE_POS_SIG=1, and the HUD,
+# HUD_PANEL and OVERLAY position hashes of the captured scene (the last
+# `[scene-pos]` line of the leg's own kind: CANON for the canonical pair, inter
+# for the re-extract pair) must be equal between the runahead and the
+# unaccelerated leg. The 2D layer is fed from the game's ordering-table
+# primitives rather than re-extracted, so a led present that keeps the
+# committed tick's 2D shows it N ticks late; where those primitives draw off
+# screen the pixel statistics cannot see it, the hashes can. Statistic:
+# hud_eq (and rex_hud_eq), 1 when equal; pass criterion 1. A leg with no
+# `[scene-pos]` line is VACUOUS.
 #
 # Deferral: the runahead leg's `deferred to a final yield:` line is printed
 # per row; its `runahead:` part counts the speculation snapshots owed to a
@@ -75,7 +89,8 @@
 #
 # Verdict line, one per row:
 #   [runahead-ident] game=<g> row=<bk2>@<vbl> depth=<n> diffpx=<n>
-#                    maxabs=<n> rex_diffpx=<n> checked=<n>
+#                    maxabs=<n> rex_diffpx=<n> hud_eq=<0|1>
+#                    rex_hud_eq=<0|1|-> checked=<n>
 #                    ra_deferred=<owed>/<rollbacks> verdict=PASS|FAIL|VACUOUS
 #
 # Usage: tests/harness/check_runahead_ident.sh [--game SLUG] [--filter SUBSTR]
@@ -134,6 +149,13 @@ print(n, mx)
 PYEOF
 }
 
+# hud_pos LOG LEG: prints the HUD, HUD_PANEL and OVERLAY fields of the log's
+# last [scene-pos] line labelled LEG (CANON or inter), or nothing without one.
+hud_pos() {
+    grep "^\[scene-pos\] .* leg=$2 " "$1" | tail -1 |
+        grep -o ' \(HUD\|HUD_PANEL\|OVERLAY\)=[0-9a-f]*/[0-9]*' | tr -d '\n'
+}
+
 # scene_sig LOG: prints the A= and P= counts of the log's last [scene-sig]
 # line, or "0 0" without one.
 scene_sig() {
@@ -179,7 +201,7 @@ while IFS='|' read -r bk2 vbl depth want_def card rex; do
     saved_run_args=("${PG_RUN_ARGS[@]}")
     PG_RUN_ARGS=("${local_run_args[@]}")
 
-    PG_CAPTURE_ENV=(OPENPETE_RA_PREDICT_CHECK=1)
+    PG_CAPTURE_ENV=(OPENPETE_RA_PREDICT_CHECK=1 OPENPETE_SCENE_POS_SIG=1)
     PG_CAPTURE_TIMEOUT=900
     pg_capture "$RA_LOG" "$RA_PNG" -- \
         --renderer vk --mute 1 --aspect 4:3 --lod original --vsync 0 \
@@ -189,7 +211,7 @@ while IFS='|' read -r bk2 vbl depth want_def card rex; do
         --frame-limit $((led + 30)) \
         || { echo "[runahead-ident] game=$GAME row=$bk2@$vbl FAIL (runahead run, see $RA_LOG)"; fail=1; PG_RUN_ARGS=("${saved_run_args[@]}"); continue; }
 
-    PG_CAPTURE_ENV=()
+    PG_CAPTURE_ENV=(OPENPETE_SCENE_POS_SIG=1)
     pg_capture "$CN_LOG" "$CN_PNG" -- \
         --renderer vk --mute 1 --aspect 4:3 --lod original --vsync 0 \
         --bk2 "$MOVIE" "${CN_CARD_ARGS[@]}" \
@@ -211,7 +233,7 @@ while IFS='|' read -r bk2 vbl depth want_def card rex; do
             RA_CARD_ARGS=(--card1 "$OUT/$tag-ra-rex.mcr" --no-card2)
             CN_CARD_ARGS=(--card1 "$OUT/$tag-canon-rex.mcr" --no-card2)
         fi
-        PG_CAPTURE_ENV=(OPENPETE_SCENE_SIG=1 OPENPETE_INTERMEDIATE_ALPHA=0.5)
+        PG_CAPTURE_ENV=(OPENPETE_SCENE_SIG=1 OPENPETE_SCENE_POS_SIG=1 OPENPETE_INTERMEDIATE_ALPHA=0.5)
         pg_capture "$RXR_LOG" "$RXR_PNG" -- \
             --renderer vk --mute 1 --aspect 4:3 --lod original --vsync 0 \
             --bk2 "$MOVIE" --runahead "$depth" "${RA_CARD_ARGS[@]}" \
@@ -239,13 +261,20 @@ while IFS='|' read -r bk2 vbl depth want_def card rex; do
     [[ -n "$checked" ]] || checked=0
 
     read -r diffpx maxabs < <(png_diff "$CN_PNG" "$RA_PNG")
-    rex_diffpx=0; rex_eng=1
+    hud_ra="$(hud_pos "$RA_LOG" CANON)"; hud_cn="$(hud_pos "$CN_LOG" CANON)"
+    hud_eng=1; hud_eq=1
+    [[ -n "$hud_ra" && -n "$hud_cn" ]] || hud_eng=0
+    [[ "$hud_ra" == "$hud_cn" ]] || hud_eq=0
+    rex_diffpx=0; rex_eng=1; rex_hud_eq=-
     if [[ "$rex" != - ]]; then
         read -r rex_diffpx _ < <(png_diff "$RXC_PNG" "$RXR_PNG")
         grep -q 'wrote intermediate .*bracketed=1' "$RXR_LOG" || rex_eng=0
         grep -q 'wrote intermediate .*bracketed=1' "$RXC_LOG" || rex_eng=0
         read -r rxc_a rxc_p < <(scene_sig "$RXC_LOG")
         read -r rxr_a rxr_p < <(scene_sig "$RXR_LOG")
+        rhud_ra="$(hud_pos "$RXR_LOG" inter)"; rhud_cn="$(hud_pos "$RXC_LOG" inter)"
+        [[ -n "$rhud_ra" && -n "$rhud_cn" ]] || rex_eng=0
+        rex_hud_eq=1; [[ "$rhud_ra" == "$rhud_cn" ]] || rex_hud_eq=0
         [[ "$rxc_a" -gt 0 && "$rxc_p" -gt 0 ]] || rex_eng=0
         echo "[runahead-ident] game=$GAME row=$bk2@$vbl re-extract scene census:" \
              "runahead A=$rxr_a P=$rxr_p canonical A=$rxc_a P=$rxc_p engaged=$rex_eng"
@@ -269,9 +298,10 @@ while IFS='|' read -r bk2 vbl depth want_def card rex; do
     fi
 
     verdict=PASS
-    if [[ $armed -eq 0 || "$checked" -eq 0 || $adopted -eq 1 || $card_eng -eq 0 || $rex_eng -eq 0 ]]; then
+    if [[ $armed -eq 0 || "$checked" -eq 0 || $adopted -eq 1 || $card_eng -eq 0 || $rex_eng -eq 0 || $hud_eng -eq 0 ]]; then
         verdict=VACUOUS; fail=1
-    elif [[ "$diffpx" -ne 0 || ( "$rex_diffpx" != - && "$rex_diffpx" -ne 0 ) || $card_ok -eq 0 ]]; then
+    elif [[ "$diffpx" -ne 0 || ( "$rex" != 2d && "$rex_diffpx" != - && "$rex_diffpx" -ne 0 ) || $card_ok -eq 0 ||
+            $hud_eq -eq 0 || "$rex_hud_eq" == 0 ]]; then
         verdict=FAIL; fail=1
     elif [[ -z "$ra_owed" || -z "$ra_rb" ]]; then
         verdict=FAIL; fail=1
@@ -281,8 +311,10 @@ while IFS='|' read -r bk2 vbl depth want_def card rex; do
         echo "[runahead-ident]   deferral field >0, runahead deferred nothing"
     fi
     echo "[runahead-ident] game=$GAME row=$bk2@$vbl depth=$depth diffpx=$diffpx" \
-         "maxabs=$maxabs rex_diffpx=$rex_diffpx checked=$checked ra_deferred=${ra_owed:-?}/${ra_rb:-?} verdict=$verdict"
-    [[ "$verdict" == VACUOUS ]] && echo "[runahead-ident]   armed=$armed adopted=$adopted checked=$checked ($RA_LOG)"
+         "maxabs=$maxabs rex_diffpx=$rex_diffpx hud_eq=$hud_eq rex_hud_eq=$rex_hud_eq checked=$checked ra_deferred=${ra_owed:-?}/${ra_rb:-?} verdict=$verdict"
+    [[ "$verdict" == VACUOUS ]] && echo "[runahead-ident]   armed=$armed adopted=$adopted checked=$checked hud_engaged=$hud_eng ($RA_LOG)"
+    [[ $hud_eq -eq 0 ]] && echo "[runahead-ident]   2D canonical: runahead$hud_ra vs$hud_cn"
+    [[ "$rex_hud_eq" == 0 ]] && echo "[runahead-ident]   2D re-extract: runahead$rhud_ra vs$rhud_cn"
     [[ "$verdict" == FAIL ]] && echo "[runahead-ident]   led $RA_PNG vs $CN_PNG; re-extract $RXR_PNG vs $RXC_PNG"
 done < "$MANIFEST"
 
