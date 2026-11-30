@@ -74,6 +74,9 @@ Cases:
             library's page): key up and the d-pad up reach it, down and right return to the box, left and
             up on it do nothing; Enter, South and a click each open the mods folder the loader reads
             (OPENPETE_LAUNCHER_OPEN_URL_STUB=1 logs the path and opens nothing), which is created.
+  cursor-handoff  A click on a box (click=@box.spyro-1.frame) starts Spyro 1 with the pointer over the box,
+            where the page shows the hand cursor; the game's first host pass logs SDL's current cursor, which
+            must be SDL's default cursor (SDL_GetDefaultCursor), exit 0.
   unsupported-mark  An entry whose meta.toml records a disc build other than supported (disc_build) marks its
             box with an "Unsupported disc" chip below the serial's (box.<game>.unsupported); a supported
             entry's box has none.
@@ -2294,6 +2297,25 @@ def case_mods_chip(a):
     return verdict("mods-chip", bad, ", ".join(f"{k} (presses, ups, backs) {v}" for k, v in counts.items()))
 
 
+def case_cursor_handoff(a):
+    """A click on a box starts its game, whose first host pass finds SDL's default cursor current, not the
+    hand the page set while the pointer was over the box."""
+    d = cl.case_dir(a.out, "cursor-handoff")
+    seed_entry(d, "spyro-1", 2)
+    seed_entry(d, "spyro-2", 1)
+    rc, log = input_run(a, d, "click", inputs("click=@box.spyro-1.frame", start=2500),
+                        extra={"OPENPETE_LAUNCHER_MANIFEST": os.path.join(d, "m")},
+                        args=["--frame-limit", "60"], timeout=600)
+    bad = ordered(log, r"scripted input: click=@box\.spyro-1\.frame", r"game picked: spyro-1",
+                  r"window, device and imgui handed to the game", r"cursor at the first host pass: ")
+    shape = re.findall(r"cursor at the first host pass: ([^\n]+)", log)
+    if shape != ["SDL's default cursor"]:
+        bad.append(f"cursor at the game's first host pass {shape}, want SDL's default cursor once")
+    if rc != 0:
+        bad.append(f"exit {rc}")
+    return verdict("cursor-handoff", bad, f"cursor {shape}")
+
+
 def case_unsupported_mark(a):
     """The game page marks the box of an entry whose recorded disc build is not supported: a chip below the
     serial's (box.<game>.unsupported in the manifest), clear of the disc hint, at three window sizes; a
@@ -3127,7 +3149,7 @@ CASES = {"startup": case_startup, "resolution": case_resolution, "multi-install"
          "mods-chip": case_mods_chip, "unsupported-mark": case_unsupported_mark,
          "quit-page-sigterm": case_quit_page_sigterm, "error-refuse": case_error_refuse,
          "error-staged": case_error_staged, "error-build": case_error_build, "ingest-retry": case_ingest_retry,
-         "error-link": case_error_link}
+         "error-link": case_error_link, "cursor-handoff": case_cursor_handoff}
 
 
 def main():
