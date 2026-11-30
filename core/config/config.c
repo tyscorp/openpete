@@ -132,14 +132,14 @@ static char s_scope_game[64];
 static char s_scope_serial[64];
 static char s_scope_sha[80];
 
-/* Both stages keep their [env] winners here and write nothing to the
- * process environment. The game-neutral stage (openpete_config_apply_neutral)
- * resolves the tiers that hold no [game.*] or [disc.*] scope; its winners
- * are read through openpete_config_env, and its winners outside OPENPETE_*
- * are exported once, at boot (openpete_config_export_env). The full stage
- * (openpete_config_apply) runs after the game is identified, when the
- * launcher's window, device and threads may exist, and publishes its
- * winners in the variable store (op_envrow_publish). */
+/* Both stages keep their [env] winners here, publish them in the variable
+ * store (op_envrow_publish) and write nothing to the process environment.
+ * The game-neutral stage (openpete_config_apply_neutral) resolves the tiers
+ * that hold no [game.*] or [disc.*] scope, before the launcher runs; its
+ * winners outside OPENPETE_* are also exported once, at boot
+ * (openpete_config_export_env). The full stage (openpete_config_apply) runs
+ * after the game is identified, when the launcher's window, device and
+ * threads may exist, and its winners replace the game-neutral stage's. */
 static int  s_neutral;
 #define CFG_MAX_PENDING_ENV 128
 typedef struct { char key[CFG_KEY_MAX]; char value[CFG_VALUE_MAX]; } pending_env_t;
@@ -1330,14 +1330,18 @@ static void release_unset_slot(const char *name, const char *value, void *ctx) {
     if (!pending_has(name)) op_envrow_release(name);
 }
 
-/** @brief Publish the full stage's winners in the variable store, releasing every slot it does not set.
+/** @brief Publish the stage's winners in the variable store, releasing every slot it does not set.
  *
- * The full stage runs before openpete_run seeds the live registry rows, so
- * every slot that exists when it runs came from an earlier full stage or
- * the option parse after it, which publishes its flag variables again.
- * The store (op_envrow_publish) is read on every thread through
- * op_envrow_get; the process environment is not written. When the stage
- * publishes any variable, one stderr line lists each as NAME=value. */
+ * Both stages run before openpete_run seeds the live registry rows, so
+ * every slot that exists when one runs came from an earlier stage or the
+ * full option parse, which publishes its flag variables again after the
+ * full stage. A released slot reads the process environment again: a
+ * variable the game-neutral stage published and the full stage does not
+ * set (a game or disc scope turned it off) takes the value the program
+ * was started with, as it would had no stage set it. The store
+ * (op_envrow_publish) is read on every thread through op_envrow_get; the
+ * process environment is not written. When the stage publishes any
+ * variable, one stderr line lists each as NAME=value. */
 static void publish_env(void) {
     op_envrow_each(release_unset_slot, NULL);
     char list[1024];
@@ -1484,9 +1488,9 @@ static void record_decision(const contrib_t *win) {
  * mutex-blocked flags. A bare key of an env-only knob is set as its
  * variable, and a false bool is left unset because some consumers test
  * presence only. A variable the environment already carries is never
- * replaced. The variables go to the pending table (cfg_setenv); the full
- * stage then publishes them (publish_env), and the process environment is
- * not written. */
+ * replaced. The variables go to the pending table (cfg_setenv); the stage
+ * then publishes them (publish_env), and the process environment is not
+ * written. */
 static void materialize(void) {
     for (int i = 0; i < s_contrib_n; i++) {
         contrib_t *c = &s_contrib[i];
@@ -1757,8 +1761,9 @@ static int harvest_launch_and_global(int argc, char **argv, int typed_argc) {
 
     /* The environment as the user actually exported it - captured before a
      * single [env] line is applied, so tier 8 can be told apart from the
-     * file's own variables. The game-neutral stage writes nothing, so the
-     * full stage captures the same environment. */
+     * file's own variables. scan_real_env reads getenv, which no stage
+     * writes (the stages publish in the variable store), so the full stage
+     * captures the same environment as the game-neutral one. */
     scan_real_env();
 
     /* argv already carries the bk2 sidecar (spliced by the caller), whose
@@ -1810,8 +1815,9 @@ static int harvest_identified_scopes(void) {
  *
  * The game-neutral stage (s_neutral) harvests the launch tiers, the global
  * scopes and [saved]; the full stage adds the identified game's and disc's
- * scopes, drops the scoped values it may not apply, resolves the keymap,
- * and publishes its [env] winners in the variable store (publish_env);
+ * scopes, drops the scoped values it may not apply and resolves the keymap.
+ * Each stage publishes its [env] winners in the variable store
+ * (publish_env), the full stage's replacing the game-neutral stage's;
  * neither stage writes the process environment.
  * @return As openpete_config_apply. */
 static int resolve_stage(int argc, char **argv, int typed_argc,
@@ -1859,10 +1865,8 @@ static int resolve_stage(int argc, char **argv, int typed_argc,
     }
 
     materialize();
-    if (!s_neutral) {
-        publish_env();
-        s_materializations++;
-    }
+    publish_env();
+    if (!s_neutral) s_materializations++;
 
     if (s_token_n == 0) return 0;
 

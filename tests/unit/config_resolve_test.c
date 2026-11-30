@@ -997,18 +997,22 @@ static void case_sandbox_layout(void) {
     rmdir_quiet(base);
 }
 
-/* The game-neutral stage publishes nothing: its [env] winners are readable
- * through openpete_config_env and absent from the store and the process,
- * and the game scope is not read. The full stage after it publishes them
- * in the variable store once and writes nothing to the process. */
+/* The game-neutral stage publishes its [env] winners in the variable store
+ * and writes nothing to the process; the game scope is not read. The full
+ * stage after it publishes every winner over them: a game-scope value
+ * replaces the global one for the same variable, and a variable the
+ * game-neutral stage published that a game scope turns off is released. */
 static void case_neutral_stage(void) {
-    clear_env("OPENPETE_NOTEX");
-    clear_env("OPENPETE_TEXPACK_DIR");
+    static const char *const vars[] = { "OPENPETE_NOTEX", "OPENPETE_TEXPACK_DIR",
+                                        "OPENPETE_STORE_SCOPED", "OPENPETE_CAMLOCK", NULL };
+    for (int i = 0; vars[i]; i++) clear_env(vars[i]);
     const char *body =
-        "[env]\nOPENPETE_NOTEX = \"1\"\n"
-        "[game.spyro-1]\nfov = 75\n"
-        "[game.spyro-1.env]\nOPENPETE_TEXPACK_DIR = \"packs\"\n";
-    g_case = "neutral stage writes nothing";
+        "[env]\nOPENPETE_NOTEX = \"1\"\nOPENPETE_STORE_SCOPED = \"global\"\n"
+        "OPENPETE_CAMLOCK = \"1\"\n"
+        "[game.spyro-1]\nfov = 75\ncamlock = false\n"
+        "[game.spyro-1.env]\nOPENPETE_TEXPACK_DIR = \"packs\"\n"
+        "OPENPETE_STORE_SCOPED = \"game\"\n";
+    g_case = "neutral stage publishes the global scope";
     openpete_config_reset();
     write_toml(body);
     char *argv[] = { (char *)"openpete", (char *)"--config", g_toml_path, NULL };
@@ -1019,10 +1023,15 @@ static void case_neutral_stage(void) {
     run_t r = { 3, argv, rc };
     if (rc == 1) { r.argc = oc; r.argv = ov; }
     CHECK(rc >= 0, "the neutral stage must resolve");
-    expect_env_unset("OPENPETE_NOTEX");
+    expect_env("OPENPETE_NOTEX", "1");
+    expect_env("OPENPETE_STORE_SCOPED", "global");
+    expect_env("OPENPETE_CAMLOCK", "1");
     const char *pending = openpete_config_env("OPENPETE_NOTEX");
-    CHECK(pending && !strcmp(pending, "1"), "openpete_config_env should see the pending [env] winner");
+    CHECK(pending && !strcmp(pending, "1"), "openpete_config_env should see the [env] winner");
+    CHECK(!getenv("OPENPETE_NOTEX") && !getenv("OPENPETE_STORE_SCOPED"),
+          "the neutral stage must not write the process environment");
     expect_no_flag(&r, "--fov");
+    expect_env_unset("OPENPETE_TEXPACK_DIR");
     CHECK(!openpete_config_env("OPENPETE_TEXPACK_DIR"), "the game scope must not be read");
     CHECK(openpete_config_materializations() == 0, "the neutral stage is not a materialization");
 
@@ -1032,13 +1041,14 @@ static void case_neutral_stage(void) {
     if (rc == 1) { r.argc = oc; r.argv = ov; }
     expect_env("OPENPETE_NOTEX", "1");
     expect_env("OPENPETE_TEXPACK_DIR", "packs");
+    expect_env("OPENPETE_STORE_SCOPED", "game");
+    expect_env_unset("OPENPETE_CAMLOCK");
     CHECK(!getenv("OPENPETE_NOTEX") && !getenv("OPENPETE_TEXPACK_DIR"),
           "the full stage must not write the process environment");
     expect_flag_value(&r, "--fov", "75");
     CHECK(openpete_config_materializations() == 1, "one materialization, got %d",
           openpete_config_materializations());
-    clear_env("OPENPETE_NOTEX");
-    clear_env("OPENPETE_TEXPACK_DIR");
+    for (int i = 0; vars[i]; i++) clear_env(vars[i]);
 }
 
 /* The full stage's store: a variable the last full stage published and

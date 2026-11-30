@@ -1051,9 +1051,10 @@ void openpete_options_set_default_renderer(openpete_options_t* opts,
  * The parse that runs before the game is identified: as
  * openpete_options_parse over openpete_config_apply_neutral, so the
  * [game.*], [disc.*] and [keys] tables are not read, the [env] winners are
- * read through openpete_config_env without being set, the flags that stand
- * for an env var (--freecam-pose, --player-pose, --freecam-path) do not set
- * it, and a --bk2-record request is not completed. The caller runs
+ * published in the variable store (the full parse replaces them), the
+ * flags that stand for an env var (--freecam-pose, --player-pose,
+ * --freecam-path) do not set it, and a --bk2-record request is not
+ * completed. The caller runs
  * openpete_options_parse on fresh options after identification.
  * @param opts The options block, initialized by openpete_options_init.
  * @param argc Argument count.

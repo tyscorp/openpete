@@ -50,8 +50,8 @@ extern "C" {
  * disc-serial, disc-sha and [saved] scopes, resolves the keymap, and
  * materializes the winners: `[env]` winners are published in the
  * variable store (op_envrow_publish, read through op_envrow_get; a variable
- * the real environment already carries still wins, and a variable the last
- * full stage published that this one does not set is released), and flag
+ * the real environment already carries still wins, and a variable an
+ * earlier stage published that this one does not set is released), and flag
  * winners are spliced into a new argv after argv[0], left of the caller's
  * arguments, so a typed flag still overrides them. The process environment
  * is not written: the launcher's threads may already run.
@@ -77,10 +77,11 @@ int openpete_config_apply(int argc, char** argv, int typed_argc,
  * same files and launch tiers as openpete_config_apply and harvests the
  * global and [saved] scopes, but not [game.*], [disc.*] or any [keys]
  * table. Flag winners are spliced into a new argv as openpete_config_apply
- * splices them; [env] winners are kept in memory and read back through
- * openpete_config_env, and those outside OPENPETE_* are exported by
- * openpete_config_export_env. openpete_config_apply then runs once, after
- * identification, from every tier.
+ * splices them; [env] winners are published in the variable store, so the
+ * launcher reads them through op_envrow_get, and those outside OPENPETE_*
+ * are also exported by openpete_config_export_env. openpete_config_apply
+ * then runs once, after identification, from every tier, and its winners
+ * replace these.
  * @param argc Argument count, including a bk2 sidecar splice.
  * @param argv Arguments.
  * @param typed_argc Count of the arguments as typed.
@@ -101,12 +102,11 @@ int openpete_config_apply_neutral(int argc, char** argv, int typed_argc,
  * @return The number of variables written. */
 int openpete_config_export_env(void);
 
-/** @brief The value of env var `name`: its slot in the variable store or the process environment, else the game-neutral stage's [env] winner.
+/** @brief The value of env var `name`: its slot in the variable store or the process environment, else the last stage's [env] winner.
  *
- * After openpete_config_apply the store holds every winner, so this is
- * op_envrow_get: a slot's current value (openpete_env_rows.h), else
- * getenv; before it, the game-neutral stage's winners are visible here
- * without having been published.
+ * Each stage publishes its winners in the store, so this is op_envrow_get
+ * (a slot's current value, openpete_env_rows.h, else getenv) for every
+ * winner the store had room for; the pending winner answers otherwise.
  * @param name The variable.
  * @return The value, or NULL when neither holds it. */
 const char* openpete_config_env(const char* name);

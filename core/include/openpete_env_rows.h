@@ -8,7 +8,9 @@
  * environment is therefore written only at boot, before the first thread
  * starts. A variable the program sets after that is a slot here instead:
  * a live knob registry row (core/config/knob_registry.c), seeded once from
- * the environment, and every variable the identified config stage
+ * the environment; every variable the game-neutral config stage
+ * (openpete_config_apply_neutral) sets, published before the launcher
+ * starts; and every variable the identified config stage
  * (openpete_config_apply) or a flag that stands for a variable
  * (--freecam-pose, --freecam-path, --player-pose) sets, published here when
  * the game is known, after the launcher's window, device and threads may
@@ -76,8 +78,8 @@ int op_envrow_set(const char* name, const char* value);
  *
  * The slot's value shadows the process environment from then on: NULL
  * reads as unset even where the environment holds the variable. Called by
- * the identified config stage and the option parser on the main thread,
- * once the game is known; any thread may read concurrently.
+ * the config stages and the option parser on the main thread; any thread
+ * may read concurrently.
  * @param name The variable.
  * @param value The value; NULL unsets it, "" sets it empty.
  * @return 0, or -1 when the name is NULL, every slot is taken or the copy cannot be allocated. */
