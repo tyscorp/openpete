@@ -973,6 +973,15 @@ PY_P7
     p7_stage gallery channel-gallery
     printf 'gallery.rows = "all"\n' > "$WORK/p7-gallery/channel-gallery/config.toml"
     p7_stage late late-pipes
+    # The gallery's row count, read from its g_rows table (one "/* N */ {"
+    # line per row; rows only append), so a row added to the gallery moves
+    # the expected log lines with it.
+    p7_rows="$(awk '/^static row_t g_rows\[\] = \{/ { f = 1; next }
+                    f && /^\};/ { exit }
+                    f && /^ *\/\* *[0-9]+ \*\/ \{/ { n++ }
+                    END { print n + 0 }' \
+               "$MODS_SRC/channel-gallery/src/channel_gallery.c")"
+    [ "$p7_rows" -gt 0 ] || bad "gallery: no rows read from channel_gallery.c"
     p7_base="$WORK/p7-base-$P7_PIN-vk.png"
     p7_shoot base > "$WORK/p7-base.log" 2>&1
     for tag in ctl reshade tint gallery late; do
@@ -990,7 +999,7 @@ PY_P7
                 continue ;;
             reshade) want="declarative-reshade: 3 declarative material row(s)" ;;
             tint)    want="loaded moby-instance-tint " ;;
-            gallery) want="21 selector rows armed, 21 lit" ;;
+            gallery) want="$p7_rows selector rows armed, $p7_rows lit" ;;
             late)    want="late-pipes: registered 3 postfx passes, 2 materials" ;;
         esac
         if ! printf '%s\n' "$out" | grep -q "$want"; then
@@ -1022,7 +1031,7 @@ PY_P7
             "${leg#*:}" > "$WORK/p7-$tag/channel-gallery/config.toml"
         out="$(p7_shoot "$tag")"; rc=$?
         if [ "$rc" -ne 0 ] || [ ! -s "$WORK/p7-$tag-$P7_PIN-vk.png" ] ||
-           ! printf '%s\n' "$out" | grep -q "21 selector rows armed, 1 lit"; then
+           ! printf '%s\n' "$out" | grep -q "$p7_rows selector rows armed, 1 lit"; then
             bad "$tag: no capture (rc=$rc) or the refine row did not light"
             printf '%s\n' "$out" | grep -iE "error|refused|lit" | head -4
             continue
@@ -1035,7 +1044,7 @@ PY_P7
     else
         bad "refine state $P7_STATE: ${p7_refstate:-?} px (want 0 < n < any state ${p7_refall:-?} px), state 250: ${p7_refnone:-?} px (want 0)"
     fi
-    unset p7_refall p7_refstate p7_refnone
+    unset p7_refall p7_refstate p7_refnone p7_rows
 
     say "imgui-panel: the tick arm samples the moby array on $PG_GAME"
     fixture "$WORK/imgui-$PG_GAME" imgui-panel
