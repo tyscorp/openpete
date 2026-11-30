@@ -29,7 +29,8 @@ Notes:
     off the canonical scene markers: cost mean and deviation, the tail bound,
     budget, level and afford distributions, the afford recomputed from the
     recorded budget and costs (a check that the record matches the rule), and
-    the planned rate (scenes planned per span times spans per second), the
+    the planned rate (the scenes per span the plans finished with, re-plan
+    included, times spans per second), the
     cost floor's rate (1 / max(tail, present-thread render + present step)),
     the prediction (the lower of the two) and the measured present and scene
     rates; on free spans (vsync off) the count controller's deficit and the
@@ -107,10 +108,18 @@ def ladder_afford(budget, ema, dev, cap=128):
 
 def plan_afford(c):
     """The afford eager_afford computes from one span's recorded counters:
-    priced on the sum past warmup, on the per-scene tail before it, one per
-    slot before any cost exists; at least 1."""
+    priced on the sum past warmup, on a span the re-plan revisits
+    (eager.replans; in a trace written before the counter, a free or fill
+    span) against the budget less one mean cost (op_eager_span_afford, the
+    produce guard's unspent remainder in the span's second window) and on
+    an even span against the whole budget (op_eager_plan_afford), on the
+    per-scene tail before warmup, one per slot before any cost exists; at
+    least 1."""
     if c["eager.warm"] and c["eager.cost_ema_ns"] > 0:
-        a = ladder_afford(c["eager.budget_ns"], c["eager.cost_ema_ns"], c["eager.cost_dev_ns"])
+        ema = c["eager.cost_ema_ns"]
+        replans = c["eager.replans"] if c.get("eager.replans") is not None else c["eager.free"] or c["eager.fill"]
+        a = ladder_afford(max(0, c["eager.budget_ns"] - ema) if replans else c["eager.budget_ns"], ema,
+                          c["eager.cost_dev_ns"])
     elif c["eager.tail_ns"] > 0:
         a = c["eager.budget_ns"] // c["eager.tail_ns"]
     else:
@@ -123,8 +132,8 @@ def scheduler(markers, present_cadence, scene_cadence):
     canonical scene markers that carry them: the cost estimate, the tail and
     the budget, the level and afford distributions, the afford recomputed
     from the recorded budget and costs against the recorded one, and the
-    predicted rate (the lower of the planned rate, scenes planned per span
-    times spans per second, and the cost floor's rate) against the measured
+    predicted rate (the lower of the planned rate, the scenes per span the
+    plans finished with times spans per second, and the cost floor's rate) against the measured
     present and scene rates. None when no marker
     carries the counters (eager production did not run)."""
     plans = [p for p in markers if "eager.afford" in p.counts]
@@ -134,8 +143,10 @@ def scheduler(markers, present_cadence, scene_cadence):
             "eager.afford", "eager.slots", "eager.planned", "eager.level", "eager.std_level",
             "eager.period_ns", "eager.grid_period_ns", "eager.free", "eager.lattice",
             "eager.warm", "eager.vbl_ema_ns", "eager.tick_late_ns", "eager.lag_ns",
-            "pt.render_ema_ns", "pt.present_ema_ns", "eager.prev_capacity", "eager.prev_planned")
-    rows = [{k: p.counts.get(k, 0) for k in keys} for p in plans]
+            "pt.render_ema_ns", "pt.present_ema_ns", "eager.prev_capacity", "eager.prev_planned", "eager.fill")
+    # eager.replans stays None in a trace written before the counter (plan_afford falls back).
+    rows = [dict({k: p.counts.get(k, 0) for k in keys}, **{"eager.replans": p.counts.get("eager.replans")})
+            for p in plans]
 
     def q(k, f=0.5, scale=1e-3):
         return round(pct(sorted(r[k] for r in rows), f) * scale, 1)
@@ -148,6 +159,7 @@ def scheduler(markers, present_cadence, scene_cadence):
     span_s = (t[-1] - t[0]) / 1e6 if len(t) > 1 else 0.0
     spans_per_s = (len(t) - 1) / span_s if span_s > 0 else 0.0
     planned = sum(r["eager.planned"] for r in rows) / len(rows)
+    final = final_planned(rows, planned)
     warm = [r for r in rows if r["eager.warm"]]
     match = sum(1 for r in rows if plan_afford(r) == r["eager.afford"])
     pt_cost = sorted(r["pt.render_ema_ns"] + r["pt.present_ema_ns"] for r in rows)
@@ -167,18 +179,19 @@ def scheduler(markers, present_cadence, scene_cadence):
         "pt_render_p50_us": q("pt.render_ema_ns"), "pt_present_p50_us": q("pt.present_ema_ns"),
         "slots_mean": round(sum(r["eager.slots"] for r in rows) / len(rows), 2),
         "planned_mean": round(planned, 2),
+        "final_planned_mean": round(final, 2),
         "level_dist": dist("eager.level"),
         "std_level_dist": dist("eager.std_level"),
         "afford_dist": dist("eager.afford"),
         "afford_recomputed_match_pct": round(100.0 * match / len(rows), 1),
         "spans_per_s": round(spans_per_s, 2),
-        "predicted_scenes_per_s": round(planned * spans_per_s, 1),
+        "predicted_scenes_per_s": round(final * spans_per_s, 1),
         "cost_floor_per_s": round(1e9 / floor_ns, 1) if floor_ns > 0 else 0.0,
         # A span plans at least its canonical scene, so the plan alone cannot
         # show a present thread slower than one present per tick; the
         # prediction is the lower of the plan's rate and the cost floor's.
-        "predicted_presents_per_s": round(min(planned * spans_per_s, 1e9 / floor_ns), 1)
-        if floor_ns > 0 else round(planned * spans_per_s, 1),
+        "predicted_presents_per_s": round(min(final * spans_per_s, 1e9 / floor_ns), 1)
+        if floor_ns > 0 else round(final * spans_per_s, 1),
         "measured_presents_per_s": round(present_cadence["intervals"] * 1e6 / present_cadence["span_us"], 1)
         if present_cadence.get("span_us") else 0.0,
         "measured_scenes_per_s": round(scene_cadence["intervals"] * 1e6 / scene_cadence["span_us"], 1)
@@ -186,6 +199,16 @@ def scheduler(markers, present_cadence, scene_cadence):
         "deficit_ms_per_present": deficit_ms,
         "slack_ms_per_present": slack_ms,
     }
+
+
+def final_planned(rows, seed_mean):
+    """The mean scenes per span the plans finished with: each span's
+    eager.prev_planned, carried on the next span's marker, counts the free
+    span's re-plan after the update VBL (eager_replan), which the plan-time
+    eager.planned does not. The seed mean when the trace predates the
+    counter (no row carries it)."""
+    final = [r["eager.prev_planned"] for r in rows if r["eager.prev_planned"] > 0]
+    return sum(final) / len(final) if final else seed_mean
 
 
 def per_present_gaps(rows, spans_per_s):
@@ -957,7 +980,7 @@ def render_text(s):
             return " ".join("%s:%.0f%%" % kv for kv in d.items())
         L.append("[scheduler] spans=%d (warm %d, free %.0f%%, lattice %.0f%%)  cost_ema p50/p99 %.1f/%.1f us  "
                  "cost_dev %.1f/%.1f us  tail %.1f/%.1f us  budget p50 %.1f p1 %.1f us  pt render/present "
-                 "p50 %.1f/%.1f us  period p50 %.1f us (grid %.1f)  slots %.2f planned %.2f per span  "
+                 "p50 %.1f/%.1f us  period p50 %.1f us (grid %.1f)  slots %.2f planned %.2f (final %.2f) per span  "
                  "level %s  std %s  afford %s  afford recomputed %.1f%%  planned %.1f/s (%.2f spans/s), "
                  "cost floor %.1f/s, predicted %.1f/s, measured presents %.1f/s scenes %.1f/s, "
                  "free-span deficit %s slack %s ms per present"
@@ -966,7 +989,7 @@ def render_text(s):
                     sch["cost_dev_p99_us"], sch["tail_p50_us"], sch["tail_p99_us"],
                     sch["budget_p50_us"], sch["budget_p01_us"], sch["pt_render_p50_us"],
                     sch["pt_present_p50_us"], sch["period_p50_us"], sch["grid_period_p50_us"],
-                    sch["slots_mean"], sch["planned_mean"], dist(sch["level_dist"]),
+                    sch["slots_mean"], sch["planned_mean"], sch["final_planned_mean"], dist(sch["level_dist"]),
                     dist(sch["std_level_dist"]), dist(sch["afford_dist"]),
                     sch["afford_recomputed_match_pct"], sch["predicted_scenes_per_s"],
                     sch["spans_per_s"], sch["cost_floor_per_s"], sch["predicted_presents_per_s"],

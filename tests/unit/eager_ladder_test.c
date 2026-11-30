@@ -35,7 +35,16 @@
  * the negative control: it carries the transition's shortfall into the
  * level and plans one scene per span there. The vsync rows are
  * spans of the vsync-on runs with that price that it planned below the
- * slot count, where the sum price stays at or above it.
+ * slot count, where the sum price stays at or above it. An even span has
+ * no re-plan, so its afford (op_eager_plan_afford) is the sum price there,
+ * with the second window's reserve as the control that drops a row below
+ * its slots.
+ *
+ * The guard rows are spans of two of those vsync-off runs with the sum
+ * price: budget, cost mean and deviation, and the capacity the produce
+ * guard measured. The span price, which reserves one mean cost for the
+ * guard's remainder in the span's second window, must match the capacity;
+ * the sum price of the whole budget is the control, which overcounts it.
  *
  * The spread rows are the fill cadence's slot placement
  * (op_eager_grid_spread) over consecutive spans: k scenes of ns slots for the
@@ -667,6 +676,84 @@ static int count_span(const op_eager_count_t *c, int afford, int64_t len)
     return n;
 }
 
+/* Guard rows: 48 consecutive warm free spans each of two Windows runs (vsync
+ * off, 2560x1440, extended LOD; Spyro 2 Skelos Badlands and the Spyro 1
+ * ctls1 movie): the span's budget, cost mean and deviation in us, and its
+ * capacity, the scenes the produce guard started plus its room at the end of
+ * the span's second window. */
+static const struct { int budget_us, ema_us, dev_us, cap; } k_guard[] = {
+/* skelos-off-1 */
+    { 26988, 1626, 205, 15 }, { 26758, 1562, 177, 13 }, { 27104, 1658, 188, 15 }, { 26775, 1616, 174, 15 },
+    { 26100, 1663, 156, 13 }, { 26894, 1760, 176, 13 }, { 26906, 1705, 184, 12 }, { 26693, 1765, 195, 12 },
+    { 26829, 1873, 187, 13 }, { 26972, 1728, 205, 14 }, { 25920, 1651, 194, 13 }, { 27188, 1624, 207, 15 },
+    { 27111, 1590, 189, 15 }, { 25580, 1570, 190, 12 }, { 27202, 1662, 201, 15 }, { 27197, 1616, 186, 14 },
+    { 27259, 1662, 167, 14 }, { 26745, 1672, 168, 14 }, { 27336, 1624, 172, 14 }, { 26865, 1692, 208, 15 },
+    { 26707, 1582, 185, 14 }, { 26982, 1647, 196, 13 }, { 26604, 1775, 190, 12 }, { 27228, 1840, 202, 14 },
+    { 27163, 1647, 204, 13 }, { 27021, 1717, 196, 15 }, { 27101, 1649, 185, 15 }, { 27016, 1608, 178, 14 },
+    { 26741, 1643, 180, 13 }, { 26557, 1675, 169, 13 }, { 27301, 1720, 193, 15 }, { 26803, 1651, 168, 13 },
+    { 27252, 1655, 171, 14 }, { 27087, 1627, 181, 15 }, { 27099, 1572, 163, 15 }, { 27041, 1606, 151, 15 },
+    { 26954, 1591, 158, 14 }, { 27039, 1654, 185, 15 }, { 25848, 1613, 169, 14 }, { 27218, 1633, 155, 15 },
+    { 27196, 1656, 151, 15 }, { 27027, 1641, 156, 15 }, { 26997, 1617, 176, 15 }, { 27159, 1600, 169, 13 },
+    { 26600, 1770, 194, 14 }, { 26580, 1635, 198, 13 }, { 26934, 1735, 177, 12 }, { 26124, 1865, 200, 11 },
+/* ctls1-off-1 */
+    { 29981, 1220, 95, 23 }, { 29944, 1202, 96, 23 }, { 29856, 1243, 110, 22 }, { 29787, 1214, 117, 22 },
+    { 29960, 1224, 110, 24 }, { 29905, 1174, 104, 22 }, { 30006, 1251, 97, 22 }, { 29876, 1211, 87, 22 },
+    { 30006, 1266, 112, 22 }, { 30045, 1260, 148, 20 }, { 29865, 1294, 166, 22 }, { 29806, 1195, 133, 22 },
+    { 29992, 1208, 129, 22 }, { 29524, 1255, 116, 22 }, { 29928, 1203, 134, 23 }, { 29865, 1251, 118, 22 },
+    { 29944, 1228, 109, 23 }, { 29869, 1194, 90, 23 }, { 29856, 1239, 103, 24 }, { 29861, 1158, 81, 22 },
+    { 29884, 1220, 97, 22 }, { 29054, 1196, 98, 19 }, { 29834, 1375, 125, 20 }, { 29600, 1322, 135, 21 },
+    { 29424, 1333, 126, 21 }, { 29944, 1207, 132, 23 }, { 29840, 1168, 117, 23 }, { 29977, 1212, 87, 22 },
+    { 29677, 1232, 107, 22 }, { 29772, 1205, 96, 23 }, { 29979, 1159, 94, 22 }, { 29710, 1229, 111, 22 },
+    { 29824, 1245, 118, 22 }, { 29820, 1252, 102, 21 }, { 29651, 1263, 117, 21 }, { 29462, 1294, 122, 21 },
+    { 29917, 1214, 118, 23 }, { 29788, 1231, 109, 22 }, { 29961, 1248, 108, 22 }, { 29738, 1256, 119, 21 },
+    { 29533, 1355, 120, 20 }, { 29788, 1376, 141, 22 }, { 29816, 1228, 120, 22 }, { 29992, 1257, 110, 22 },
+    { 29337, 1223, 133, 21 }, { 29303, 1244, 145, 19 }, { 29874, 1302, 178, 18 }, { 28546, 1609, 218, 15 }
+};
+#define GUARD_SPANS ((int)(sizeof k_guard / sizeof k_guard[0]))
+
+/** @brief Price the guard rows with and without the second window's reserved mean cost against the guard's capacity.
+ *
+ * The span price (op_eager_span_afford) must sit within a quarter scene of
+ * the capacity on average and overcount it on at most 40% of the spans;
+ * the sum price of the whole budget (op_eager_ladder_afford), the control,
+ * overcounts it by at least 0.6 scenes on average. Replayed through the
+ * count controller with a deadline cut wherever the plan passes the
+ * capacity, the span price cuts on at most 4% of the spans and loses at
+ * most half a scene per span against the control.
+ * @param print Nonzero to print the totals. */
+static void test_guard_price(int print)
+{
+    int over_n = 0, over_o = 0, cut_n = 0, cut_o = 0, made_n = 0, made_o = 0;
+    long bias_n = 0, bias_o = 0;
+    op_eager_count_t cn, co;
+    memset(&cn, 0, sizeof cn);
+    memset(&co, 0, sizeof co);
+    for (int q = 0; q < GUARD_SPANS; q++) {
+        const int64_t b = (int64_t)k_guard[q].budget_us * 1000, e = (int64_t)k_guard[q].ema_us * 1000;
+        const int64_t d = (int64_t)k_guard[q].dev_us * 1000;
+        const int cap = k_guard[q].cap;
+        const int an = op_eager_span_afford(b, e, d), ao = op_eager_ladder_afford(b, e, d);
+        bias_n += an - cap; bias_o += ao - cap;
+        over_n += an > cap; over_o += ao > cap;
+        const int pn = op_eager_count_plan(&cn, an), po = op_eager_count_plan(&co, ao);
+        cut_n += pn > cap; made_n += pn < cap ? pn : cap;
+        cut_o += po > cap; made_o += po < cap ? po : cap;
+        if (pn > cap) count_cut(&cn, OP_EAGER_CUT_DEADLINE, an, cap, 0); else count_clean(&cn, an, cap - pn);
+        if (po > cap) count_cut(&co, OP_EAGER_CUT_DEADLINE, ao, cap, 0); else count_clean(&co, ao, cap - po);
+    }
+    if (print) printf("guard: bias %.3f/%.3f over %d/%d cut %d/%d made %d/%d of %d spans (span/control)\n",
+                      (double)bias_n / GUARD_SPANS, (double)bias_o / GUARD_SPANS, over_n, over_o,
+                      cut_n, cut_o, made_n, made_o, GUARD_SPANS);
+    check(bias_n * 4 <= GUARD_SPANS && -bias_n * 4 <= GUARD_SPANS, "guard: the span price within 0.25 scenes of capacity");
+    check(over_n * 5 <= GUARD_SPANS * 2, "guard: the span price overcounts at most 40% of spans");
+    check(bias_o * 5 >= GUARD_SPANS * 3, "control: the whole-budget price overcounts by 0.6 scenes or more");
+    check(cut_n * 25 <= GUARD_SPANS, "guard: the controller on the span price cuts at most 4% of spans");
+    check(made_n * 2 >= made_o * 2 - GUARD_SPANS, "guard: at most half a scene per span below the control");
+    check(op_eager_span_afford(0, 1 * MS, 0) == 1, "span price: floor 1");
+    check(op_eager_span_afford(5 * MS, 0, 0) == OP_EAGER_LADDER_MAX_AFFORD, "span price: no cost yet");
+    check(op_eager_span_afford(17 * MS, 1 * MS, 0) == 16, "span price: one mean reserved");
+}
+
 /** @brief Replay the transition rows into gameplay: the controller plans the level within one scene of its steady count at once and never one scene; the previous controller strands at one.
  *
  * The present thread's drain is the recorded scene count per transition
@@ -807,6 +894,41 @@ static void test_vsync(void)
         snprintf(what, sizeof what, "control %s: the guard-window price %d was below %d slots", k_vsync[i].level, k_vsync[i].win, k_vsync[i].slots);
         check(k_vsync[i].win < k_vsync[i].slots, what);
     }
+}
+
+/** @brief Check that afford on an even span (no re-plan) is the whole-budget sum price, unchanged by the second window's reserve, on the vsync rows and a sweep.
+ *
+ * op_eager_plan_afford with replans 0 must equal op_eager_ladder_afford on
+ * every vsync row, keep each row's slots at need 1, and equal it over a
+ * sweep of budgets, costs and deviations. The control prices the same rows
+ * with the reserve (replans 1, op_eager_span_afford): it must put at least
+ * one row below its slot count, the level 2 the reserve would plan on an
+ * even span with no re-plan to restore the scene. */
+static void test_even_afford(void)
+{
+    int below = 0;
+    for (size_t i = 0; i < sizeof k_vsync / sizeof k_vsync[0]; i++) {
+        const int a = op_eager_plan_afford(k_vsync[i].budget, k_vsync[i].ema, k_vsync[i].dev, 0);
+        const int r = op_eager_plan_afford(k_vsync[i].budget, k_vsync[i].ema, k_vsync[i].dev, 1);
+        op_eager_ladder_t s = fresh();
+        char what[112];
+        snprintf(what, sizeof what, "even %s: afford %d equals the sum price", k_vsync[i].level, a);
+        check(a == op_eager_ladder_afford(k_vsync[i].budget, k_vsync[i].ema, k_vsync[i].dev), what);
+        snprintf(what, sizeof what, "even %s: afford %d keeps %d slots at need 1", k_vsync[i].level, a, k_vsync[i].slots);
+        check(op_eager_ladder_step(&s, k_vsync[i].slots, a, 0, WINDOW) == 1, what);
+        check(r == op_eager_span_afford(k_vsync[i].budget, k_vsync[i].ema, k_vsync[i].dev), "replans: the span price");
+        below += r < k_vsync[i].slots;
+    }
+    char what[96];
+    snprintf(what, sizeof what, "control: the reserve puts %d vsync row(s) below their slots", below);
+    check(below >= 1, what);
+    int diff = 0;
+    for (int64_t b = 0; b <= 40 * MS; b += MS / 4)
+        for (int64_t e = MS / 8; e <= 8 * MS; e += MS / 8)
+            for (int64_t d = 0; d <= e / 2; d += e / 8 + 1)
+                diff += op_eager_plan_afford(b, e, d, 0) != op_eager_ladder_afford(b, e, d);
+    snprintf(what, sizeof what, "even sweep: %d priced away from the sum price", diff);
+    check(diff == 0, what);
 }
 
 /* The stall rows: 110 consecutive spans of a windowed Xvfb run (--vsync 1,
@@ -1286,6 +1408,74 @@ static void test_even_place(void)
     check(ctl_differs > 0, what);
 }
 
+/** @brief Return 1 when the grid re-plan of k scenes of ns slots, i produced and room m, keeps the produced prefix and re-spreads the rest evenly up to the next span's first scene.
+ * @param ns The span's slot count.
+ * @param k The scenes planned.
+ * @param ph_in The phase the span is planned at.
+ * @param i The scenes produced.
+ * @param m The room left, in scenes.
+ * @return 1 when every property holds or the case does not arise (i above the planned count), else 0. */
+static int grid_replan_ok(int ns, int k, int ph_in, int i, int m)
+{
+    int base[OP_EAGER_LADDER_MAX_AFFORD], slot[OP_EAGER_LADDER_MAX_AFFORD], phase = ph_in;
+    const int kk = op_eager_grid_spread(ns, ns, k, &phase, base);
+    if (i > kk) return 1;
+    memcpy(slot, base, sizeof(int) * (size_t)kk);
+    const int n = op_eager_grid_replan(slot, i, kk, m, ns, phase);
+    if (n < i || (n == i && i < kk) || n > i + m || slot[n - 1] >= ns || memcmp(slot, base, sizeof(int) * (size_t)i) != 0)
+        return 0;
+    int lo = ns * 2, hi = 0;
+    for (int q = i; q <= n; q++) {
+        const int d = (q < n ? slot[q] : ns + phase) - slot[q - 1];
+        lo = d < lo ? d : lo;
+        hi = d > hi ? d : hi;
+    }
+    return lo >= 1 && hi - lo <= 1;
+}
+
+/** @brief Count the failing grid re-plan cases of k scenes of ns slots at one phase over every produced count and room.
+ * @param ns The span's slot count.
+ * @param k The scenes planned.
+ * @param ph_in The phase the span is planned at.
+ * @param first_m Receives the room of the first failing case.
+ * @return The number of failing cases. */
+static int grid_replan_bad(int ns, int k, int ph_in, int *first_m)
+{
+    int bad = 0;
+    for (int i = 1; i <= k; i++)
+        for (int m = 1; m <= ns; m++)
+            if (!grid_replan_ok(ns, k, ph_in, i, m) && !bad++) *first_m = m;
+    return bad;
+}
+
+/** @brief Check the grid re-plan (op_eager_grid_replan): the named 2 of 5 and 1 of 4 cases, the unchanged cases, and every k, produced count (the whole plan included) and room of every ns up to 32 over every carried phase. */
+static void test_grid_replan(void)
+{
+    int slot[OP_EAGER_LADDER_MAX_AFFORD] = { 0, 2 };
+    /* 2 of 5 with room for two more after slot 0: 0, 2, 4, then the next span's 5. */
+    const int n = op_eager_grid_replan(slot, 1, 2, 2, 5, 0);
+    check(n == 3 && slot[1] == 2 && slot[2] == 4, "replan: 2 of 5, room 2 after slot 0 gives slots 0 2 4");
+    slot[1] = 2;
+    check(op_eager_grid_replan(slot, 1, 2, 0, 5, 0) == 2 && slot[1] == 2, "replan: no room leaves the plan");
+    check(op_eager_grid_replan(slot, 3, 2, 3, 5, 0) == 2, "replan: a produced count past the plan leaves it");
+    /* 1 of 4 produced whole, room 1: one scene added at slot 2, halfway to the next span's 4. */
+    slot[0] = 0;
+    check(op_eager_grid_replan(slot, 1, 1, 1, 4, 0) == 2 && slot[1] == 2, "replan: a produced plan of 1 of 4, room 1, adds slot 2");
+    int bad = 0, first_ns = 0, first_k = 0, first_m = 0;
+    for (int ns = 1; ns <= 32; ns++)
+        for (int k = 2; k <= ns; k++)
+            for (int ph_in = 0; ph_in < 4; ph_in++) {
+                int fm = 0;
+                const int b = grid_replan_bad(ns, k, ph_in, &fm);
+                if (b && !bad) { first_ns = ns; first_k = k; first_m = fm; }
+                bad += b;
+            }
+    char what[160];
+    snprintf(what, sizeof what, "replan: every k, produced count and room of every ns up to 32 (%d bad; first ns %d k %d m %d)",
+             bad, first_ns, first_k, first_m);
+    check(bad == 0, what);
+}
+
 /** @brief Run a stall through a grid fill controller and return the spans from the stall's end until the plan is full again.
  *
  * ns 16 slots. Ten spans of the stall afford 2 and are cut each time; then
@@ -1701,12 +1891,15 @@ int main(int argc, char **argv)
     test_count(argc > 1 && !strcmp(argv[1], "replay"));
     test_count_transition(argc > 1 && !strcmp(argv[1], "replay"));
     test_count_bound();
+    test_guard_price(argc > 1 && !strcmp(argv[1], "replay"));
     test_vsync();
+    test_even_afford();
     test_stall();
     test_cost_ema(argc > 1 && !strcmp(argv[1], "replay"));
     test_spread();
     test_spread_fractional(argc > 1 && !strcmp(argv[1], "replay"));
     test_even_place();
+    test_grid_replan();
     test_fill_count();
     test_fill_recovery();
     test_fill_cut_causes();

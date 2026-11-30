@@ -49,6 +49,46 @@ static inline int op_eager_ladder_afford(int64_t budget, int64_t ema, int64_t de
     return n < 1 ? 1 : n;
 }
 
+/** @brief Return how many scenes a span's production budget affords once one mean cost is reserved for the produce guard's second window.
+ *
+ * A span produces in two windows, before and after the update VBL, and the
+ * produce guard closes each one: it starts no scene whose tail cost (mean
+ * plus three deviations) would pass the window's deadline, so each window
+ * leaves a remainder of up to one tail unspent. op_eager_ladder_afford
+ * prices the budget as one window and floors it once, which covers one
+ * remainder; the other is reserved here as one mean cost, the remainder's
+ * expected size (the tail less the mean, plus half a mean on average). The
+ * budget less ema, floored at 0, is priced by op_eager_ladder_afford.
+ * @param budget The span's production budget in nanoseconds.
+ * @param ema The per-scene production cost mean in nanoseconds.
+ * @param dev The per-scene production cost mean absolute deviation in nanoseconds.
+ * @return The number of scenes afforded, at least 1. */
+static inline int op_eager_span_afford(int64_t budget, int64_t ema, int64_t dev)
+{
+    const int64_t priced = ema > 0 && budget > ema ? budget - ema : ema > 0 ? 0 : budget;
+    return op_eager_ladder_afford(priced, ema, dev);
+}
+
+/** @brief Return the scenes a span's budget affords: the second window's reserve (op_eager_span_afford) on a span the re-plan revisits, else op_eager_ladder_afford.
+ *
+ * A free span and a fill cadence span are re-planned after the update VBL
+ * from the room the produce guard measures then, which adds back a scene
+ * the reserve withheld when it fits; the reserve there trades a deadline
+ * cut for a scene deferred to that decision. An even cadence span on a
+ * display grid is never re-planned, and its afford sets the divisor
+ * ladder's level for the whole span: a withheld scene there can raise the
+ * level (afford ns - 1 of ns slots needs level 2) with no later step to
+ * undo it, so it is priced by op_eager_ladder_afford alone.
+ * @param budget The span's production budget in nanoseconds.
+ * @param ema The per-scene production cost mean in nanoseconds.
+ * @param dev The per-scene production cost mean absolute deviation in nanoseconds.
+ * @param replans Nonzero when the re-plan after the update VBL runs on the span.
+ * @return The number of scenes afforded, at least 1. */
+static inline int op_eager_plan_afford(int64_t budget, int64_t ema, int64_t dev, int replans)
+{
+    return replans ? op_eager_span_afford(budget, ema, dev) : op_eager_ladder_afford(budget, ema, dev);
+}
+
 /** @brief Move the ladder for a span of ns slots of which afford scenes fit, and return the level that span plans at.
  *
  * A shortfall is a span whose estimate needs a higher level than the
@@ -405,6 +445,36 @@ static inline int op_eager_grid_spread(int ns, int num, int den, int *phase, int
         if (s >= ns) { *phase = s - ns; return k; }
         slot[k++] = s;
     }
+}
+
+/** @brief Re-spread a grid span's unproduced scenes to m, evenly from its last produced slot to the next span's first scene, and return the new count.
+ *
+ * slot[0 .. i-1] are produced and stay; with i = n the plan is produced
+ * whole and the m scenes are added after it. The run from s0 = slot[i-1] to the
+ * next span's first scene, at slot ns + phase_next (op_eager_grid_spread's
+ * carried phase, which this does not move), is d = ns + phase_next - s0
+ * slots; r scenes take slots s0 + ceil(j * d / (r + 1)) for j = 1 .. r, so
+ * the r + 1 intervals from s0 to the next span's first scene differ by at
+ * most one slot. r is m, lowered to the slots left after s0 and until the
+ * last of them lies below ns. With nothing produced (i < 1), i past n, m
+ * below 1 (the guard stops before another scene and the plan is cut as
+ * planned) or no r of at least 1, the plan is unchanged.
+ * @param slot The span's scene slots, room for ns; entries i .. return value - 1 are rewritten.
+ * @param i The number of scenes produced.
+ * @param n The number of scenes planned.
+ * @param m The scenes the room left affords (op_eager_guard_room).
+ * @param ns The span's slot count.
+ * @param phase_next The next span's first scene, in slots past the span's last slot plus one.
+ * @return The number of scenes planned after the re-plan. */
+static inline int op_eager_grid_replan(int *slot, int i, int n, int m, int ns, int phase_next)
+{
+    if (i < 1 || i > n || m < 1) return n;
+    const int s0 = slot[i - 1], d = ns + phase_next - s0;
+    int r = m < ns - 1 - s0 ? m : ns - 1 - s0;
+    while (r > 0 && s0 + (int)(((int64_t)r * d + r) / (r + 1)) >= ns) r--;
+    if (r < 1) return n;
+    for (int j = 1; j <= r; j++) slot[i - 1 + j] = s0 + (int)(((int64_t)j * d + r) / (r + 1));
+    return i + r;
 }
 
 /** @brief Place a grid span's scenes and return their count: fill_k scenes on the carried scene grid, or every level-th slot from slot 0.

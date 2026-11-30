@@ -223,8 +223,14 @@ the next drawing VBL and `produce_end` that of the non-drawing VBL between
 3. Budget and afford (`eager_afford`, `eager.c:452-477`):
    `budget = prod_end - (now - tick_late) - vbl_ema - 1 ms`, floored at 0.
    After warmup, afford is the largest N in 1..128 with
-   `N * cost_ema + 2 * sqrt(N) * cost_dev <= budget`
-   (`op_eager_ladder_afford`, `core/include/openpete_eager_ladder.h:40-50`);
+   `N * cost_ema + 2 * sqrt(N) * cost_dev <= budget - cost_ema` on a span
+   the re-plan revisits (a free or fill span, `eager_span_replans`), and
+   `<= budget` on an even span (`op_eager_plan_afford` over
+   `op_eager_span_afford` and `op_eager_ladder_afford`,
+   `core/include/openpete_eager_ladder.h`); the reserved `cost_ema` is the
+   produce guard's unspent remainder in the span's second window (below),
+   which the re-plan adds back when it fits; an even span has no re-plan
+   and its afford sets the level, so it keeps the whole budget;
    before it, `budget / tail` when the tail is known, else the slot count.
    `OPENPETE_EAGER_AFFORD` overrides it.
 4. Level, vsync on (the divisor ladder, `op_eager_ladder_step`,
@@ -256,8 +262,10 @@ slot or less, or when `now + tail` passes the deadline. The deadline is
 `produce_end - 0.5 ms` at the plan (now when the world is not live,
 `eager.c:994`), then the next pacer deadline less 0.5 ms on each idle
 iteration (`host_present.c:796-799`). The budget's 1 ms margin is the sum
-of those two guards; the up-to-one tail the guard leaves unused in each
-window is not in the budget.
+of those two guards. The guard leaves up to one tail unused in each
+window; the sum price floors the budget once, which covers one window's
+remainder, and on a free or fill span afford reserves one `cost_ema` for
+the other.
 
 A span whose targets were not all produced is a cut span, closed at the
 next plan (`eager_close_span`, `eager.c:257-270`): its cause is late (planned
@@ -288,11 +296,15 @@ counters on the canonical scene's marker: `eager.cost_ema_ns`,
 `eager.slots`, `eager.planned`, `eager.level`, `eager.std_level`,
 `eager.period_ns`, `eager.grid_period_ns`, `eager.free`, `eager.lattice`,
 `eager.warm`, `eager.vbl_ema_ns`, `eager.tick_late_ns`, `eager.lag_ns`,
-`pt.render_ema_ns`, `pt.present_ema_ns`. `scripts/profile-summary.py`
+`pt.render_ema_ns`, `pt.present_ema_ns`, `eager.fill`,
+`eager.prev_capacity`, `eager.prev_planned`, `eager.replans`.
+`scripts/profile-summary.py`
 prints them as one `[scheduler]` line (cost, deviation and tail
 percentiles, the level and afford distributions, the afford recomputed
-from the recorded budget and costs, the planned rate (scenes planned per
-span times spans per second), the cost floor's rate, and the predicted
+from the recorded budget and costs, the planned rate (the scenes per span
+the plans finished with, including the free span's re-plan, from the next
+span's `eager.prev_planned`, times spans per second), the cost floor's
+rate, and the predicted
 rate, the lower of the two, beside the measured present and scene rates); `tests/harness/bench-corpus.py` prints one `[scheduler]` row per
 movie. The pace log's `EAGER_PLAN` record carries the budget, tail,
 afford, slots, planned scenes, both levels and the grid period
