@@ -3,7 +3,10 @@
  * certificate store. Linux: the host's libcurl, loaded with dlopen at each
  * request (libcurl.so.4, then libcurl-gnutls.so.4, which Debian and Ubuntu
  * desktops often carry alone; the same curl_easy ABI), its option values
- * vendored below since the release container has no curl headers. Other
+ * vendored below since the release container has no curl headers. Every
+ * option used exists from libcurl 7.22 (Steam's scout runtime, which a
+ * launch from Steam may put first on the library path); the abort hook and
+ * the protocol restriction pick their spelling by curl_version_info. Other
  * platforms have no backend. One request at a time: libcurl's implicit
  * global init in curl_easy_init is not thread-safe. */
 #if defined(__linux__) && !defined(_GNU_SOURCE)
@@ -204,7 +207,8 @@ enum {
     kOptUserAgent = kOptObject + 18,
     kOptNoProgress = kOptLong + 43,
     kOptFollowLocation = kOptLong + 52,
-    kOptXferInfoData = kOptObject + 57,
+    kOptXferInfoData = kOptObject + 57,       /* the same slot as CURLOPT_PROGRESSDATA */
+    kOptProgressFunction = kOptFunction + 56,
     kOptMaxRedirs = kOptLong + 68,
     kOptNoSignal = kOptLong + 99,
     kOptTimeoutMs = kOptLong + 155,
@@ -219,6 +223,7 @@ enum {
     kProtoHttps = 1 << 1,
     kVersionFirst = 0,
     kVersionProtocolsStr = 0x075500, /* 7.85.0 */
+    kVersionXferInfo = 0x072000,     /* 7.32.0 */
     kWriteError = 23,
 };
 
@@ -313,6 +318,28 @@ static int curl_progress(void* ud, int64_t dt, int64_t dn, int64_t ut, int64_t u
     return c->req->aborted && c->req->aborted(c->req->abort_ud) ? 1 : 0;
 }
 
+/** @brief libcurl's progress callback before 7.32 (CURLOPT_PROGRESSFUNCTION, double arguments): stop the transfer when the caller sets the abort flag.
+ *
+ * @param ud The curl_ctx.
+ * @return Non-zero to stop. */
+static int curl_progress_old(void* ud, double dt, double dn, double ut, double un) {
+    (void)dt, (void)dn, (void)ut, (void)un;
+    return curl_progress(ud, 0, 0, 0, 0);
+}
+
+/** @brief Install the abort hook: CURLOPT_XFERINFOFUNCTION from 7.32.0, CURLOPT_PROGRESSFUNCTION before it (Steam's scout runtime ships 7.22), both reading the same data pointer.
+ *
+ * @param api The library.
+ * @param e The easy handle.
+ * @param ctx The callbacks' state.
+ * @return libcurl's code for the first failing option, 0 when all held. */
+static int curl_abort_hook(const curl_api* api, void* e, curl_ctx* ctx) {
+    const curl_version_head* v = api->version_info(kVersionFirst);
+    const int rc = v && v->version_num >= kVersionXferInfo ? api->easy_setopt(e, kOptXferInfoFunction, curl_progress)
+                                                          : api->easy_setopt(e, kOptProgressFunction, curl_progress_old);
+    return rc ? rc : api->easy_setopt(e, kOptXferInfoData, ctx);
+}
+
 /** @brief Restrict the request and its redirects to HTTPS (or HTTP and HTTPS in loopback mode), through the string options from 7.85.0 and the bitmask before.
  *
  * @param api The library.
@@ -350,8 +377,7 @@ static int curl_options(const curl_api* api, void* e, const op_http_request* req
     if (!rc) rc = api->easy_setopt(e, kOptMaxRedirs, (long)req->max_redirects);
     if (!rc) rc = api->easy_setopt(e, kOptWriteFunction, curl_write);
     if (!rc) rc = api->easy_setopt(e, kOptWriteData, ctx);
-    if (!rc) rc = api->easy_setopt(e, kOptXferInfoFunction, curl_progress);
-    if (!rc) rc = api->easy_setopt(e, kOptXferInfoData, ctx);
+    if (!rc) rc = curl_abort_hook(api, e, ctx);
     if (!rc) rc = api->easy_setopt(e, kOptNoProgress, 0L);
     return rc;
 }

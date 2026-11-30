@@ -3,7 +3,11 @@
  * body, a 404, a stalled response past the timeout, a body over the cap, a
  * preset abort, a missing libcurl, and the URL admission rules (plain HTTP
  * only to exactly 127.0.0.1 and only when allowed). Skips (exit 77) when the
- * host has no libcurl; refuses success when no request reached the server. */
+ * host has no libcurl; refuses success when no request reached the server.
+ * Against the stand-in libcurl (fake_curl.c) at 7.22, 7.81 and 7.85 it
+ * checks the abort hook and the protocol restriction each version accepts:
+ * the progress function and the bitmask on Steam's scout runtime (7.22),
+ * the xferinfo function from 7.32, the string options from 7.85. */
 #include "openpete_http_get.h"
 
 #include <arpa/inet.h>
@@ -145,6 +149,27 @@ static void test_server(int port) {
     check(get(port, "/slow", 1000, NULL, &r) == -1 && r.status == 0, "stalled response times out");
 }
 
+/** @brief The option spellings op_http_get picks by libcurl version, read back from the stand-in libcurl. */
+static void test_versions(void) {
+#ifdef FAKE_CURL_PATH
+    static const struct { const char* ver; const char* want; } k[] = {
+        {"071600", "progress mask"}, {"075100", "xferinfo mask"}, {"075500", "xferinfo str"}};
+    for (size_t i = 0; i < sizeof k / sizeof k[0]; ++i) {
+        setenv("FAKE_CURL_VERSION", k[i].ver, 1);
+        op_http_response r;
+        const op_http_request req = {"https://127.0.0.1:1/x", "t", 500, 500, 0, false, NULL, NULL, FAKE_CURL_PATH};
+        const int rc = op_http_get(&req, &r);
+        char what[512];
+        snprintf(what, sizeof what, "libcurl %s: body '%s' (%s), want '%s'", k[i].ver, r.body, r.error, k[i].want);
+        check(rc == 0 && r.status == 200 && strcmp(r.body, k[i].want) == 0, what);
+        const op_http_request stop = {"https://127.0.0.1:1/x", "t", 500, 500, 0, false, always_abort, NULL, FAKE_CURL_PATH};
+        snprintf(what, sizeof what, "libcurl %s: the abort hook stops the transfer", k[i].ver);
+        check(op_http_get(&stop, &r) == -1, what);
+    }
+    unsetenv("FAKE_CURL_VERSION");
+#endif
+}
+
 /** @brief Run every case.
  *
  * @return 0 when every case passed, 77 without a host libcurl. */
@@ -157,6 +182,7 @@ int main(void) {
         return 77;
     }
     test_admission();
+    test_versions();
     int port = 0;
     const pid_t srv = start_server(&port);
     check(srv > 0, "server started");

@@ -1681,7 +1681,8 @@ endif()
 
 # http_get_test - the Linux HTTP client over the host's libcurl against a
 # loopback server it forks: tag, HTML, 404, timeout, body over the cap,
-# abort, missing libcurl, and the URL admission rules. Skips (77) without a
+# abort, missing libcurl, and the URL admission rules; and, against a
+# stand-in libcurl, the option spellings it picks at 7.22, 7.81 and 7.85. Skips (77) without a
 # host libcurl.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(http_get_test
@@ -1690,6 +1691,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_include_directories(http_get_test PRIVATE ${CMAKE_SOURCE_DIR}/core/include)
     target_link_libraries(http_get_test PRIVATE ${CMAKE_DL_LIBS})
     set_target_properties(http_get_test PROPERTIES C_STANDARD 11)
+    # The stand-in libcurl the version cases load through the soname list.
+    add_library(fake_curl SHARED fake_curl.c)
+    set_target_properties(fake_curl PROPERTIES C_STANDARD 11)
+    add_dependencies(http_get_test fake_curl)
+    target_compile_definitions(http_get_test PRIVATE FAKE_CURL_PATH="$<TARGET_FILE:fake_curl>")
     add_test(NAME http_get_test COMMAND http_get_test)
     set_tests_properties(http_get_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
 endif()
