@@ -1247,7 +1247,10 @@ int portal_s23_sky_planes(CPUState* cpu, const ngte_view* v, openpete_portal_sky
     if (!render_path_enabled(RP_PORTAL)) return 0;
     if (s_pick == CUT_HELD_EMPTY) return 0;
     if (!s_curr.valid || s_curr.n == 0 || max <= 0) return 0;
-    if (s_pick < 0 && openpete_frame - s_curr.frame > 3u) return 0;
+    /* Signed age: under runahead the capture is the led tick's while
+     * openpete_frame is the committed frame after the rollback, so a capture
+     * newer than the frame counts as current rather than wrapping to stale. */
+    if (s_pick < 0 && (int32_t)(openpete_frame - s_curr.frame) > 3) return 0;
     const float offx = (float)(v->ofx - P3_CX), offy = (float)(v->ofy - P3_CY);
     int n = 0;
     for (int i = 0; i < s_curr.n && n < max; i++) {

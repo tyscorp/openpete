@@ -4577,7 +4577,6 @@ games/common/renderer/ui_sprite.c	-	s_claim_frame	static	-
 games/common/renderer/ui_sprite.c	-	s_claim_late	static	-	
 games/common/renderer/ui_sprite.c	-	s_claim_lost	static	-	
 games/common/renderer/ui_sprite.c	-	s_claim_n	static	-	
-games/common/renderer/ui_sprite.c	-	s_claim_spec_refused	static	-	
 games/common/renderer/ui_sprite.c	-	s_claim_v	static	-	owed: declared with no form and no row before the new-global refusal
 games/common/renderer/ui_sprite.c	-	s_cls_n	static	-	
 games/common/renderer/ui_sprite.c	-	s_cpu	static	-	

@@ -214,7 +214,10 @@ int runahead_kept_rows_emit(FILE* fp) OP_REQUIRES(sim);
 
 /** @brief Roll an RA_SPECULATED lead back to the committed tick and recapture the committed interp regions from it.
  *
- * Runs after the interp captures, before anything else reads RAM. A no-op
- * for every other outcome.
+ * Runs after the interp captures, before anything else reads RAM. Any lead
+ * that speculated first runs the led-head callback
+ * (openpete_native_scene_led_head), with 1 for RA_SPECULATED and 0 for an
+ * adopted or left speculation; the rollback is a no-op for every outcome
+ * but RA_SPECULATED.
  * @param r The lead's verdict. */
 void runahead_settle(runahead_lead_t r) OP_REQUIRES(sim);

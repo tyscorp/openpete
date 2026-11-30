@@ -2115,6 +2115,19 @@ int openpete_native_scene_collect_2d_prims(uint32_t* out, int max) OP_REQUIRES_S
  * @return The number of triangles held back; 0 when @p later is NULL. */
 int openpete_native_scene_defer_2d(int (*later)(uint32_t prim)) OP_REQUIRES(sim);
 
+/** @brief Remove the live scene's and the carry accumulation's triangles decoded from any of a set of primitives.
+ *
+ * Each fresh 2D triangle (the kind the carry accumulates: an overlay or
+ * HUD-panel triangle, or one fed with carry 1) whose nonzero primitive
+ * address is in @p sorted is dropped from both, which keep their order. The
+ * 2D feeder calls it at the runahead led head to take the committed tick's
+ * 2D out before it feeds the led tick's, so the capture commits one tick's
+ * 2D layer.
+ * @param sorted The primitive addresses, ascending.
+ * @param n Their count.
+ * @return The number of triangles dropped from the scene and the accumulation together. */
+int openpete_native_scene_drop_2d(const uint32_t* sorted, int n) OP_REQUIRES(sim);
+
 /** @brief Append every held-back 2D triangle to the live scene and the carry accumulation, in the order they were held back.
  *
  * No-op when none is held. */
@@ -3524,6 +3537,21 @@ void openpete_native_scene_front_end(void) OP_REQUIRES(sim);
  * a later call replaces it.
  * @param fn Callback, or NULL. */
 void openpete_native_scene_register_overlay_precapture(void (*fn)(void) OP_SLOT(sim));
+/** @brief Register the callback run when a runahead speculation ends, before the guest is rolled back.
+ *
+ * The callback runs with guest RAM at the led head, the last moment the
+ * speculated ticks' primitives can be read. Its argument is 1 when RAM is
+ * still the led head and the interp captures took it (the speculation is
+ * rolled back next), 0 when the led state is not presented (the
+ * speculation left gameplay or was adopted). One callback; a later call
+ * replaces it.
+ * @param fn Callback, or NULL. */
+void openpete_native_scene_register_led_head(void (*fn)(int release) OP_SLOT(sim)) OP_REQUIRES(sim);
+/** @brief Run the led-head callback, if one is registered.
+ *
+ * Called by the runahead settle once per speculation, before the rollback.
+ * @param release 1 when guest RAM is the presented led head, 0 when the led state is discarded. */
+void openpete_native_scene_led_head(int release) OP_REQUIRES(sim);
 /** @brief Roll the fade and freeze-backdrop carries to the tick just rendered.
  *
  * Call on each canonical present, before the re-extract, so apply_overlay

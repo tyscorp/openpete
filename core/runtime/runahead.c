@@ -25,6 +25,7 @@
 #include "openpete_host_trace.h"
 #include "openpete_interp.h"
 #include "openpete_interp_objs.h"
+#include "openpete_native_render.h"   /* openpete_native_scene_led_head */
 #include "openpete_pace_log.h"
 #include "bk2_feed.h"
 #ifdef OPENPETE_HAS_PSYCROSS
@@ -627,6 +628,11 @@ runahead_lead_t runahead_lead(void) OP_REQUIRES(sim)
 
 void runahead_settle(runahead_lead_t r) OP_REQUIRES(sim)
 {
+    /* The led head's last reader goes first: a feeder that holds primitive
+     * addresses claimed during the speculation reads them now, while RAM
+     * still holds the led tick's words, or drops them when the led state
+     * is not presented. */
+    if (r.outcome != RA_NONE) openpete_native_scene_led_head(r.outcome == RA_SPECULATED);
     /* Captures done at the led head - roll back to the committed tick
      * before anything else observes RAM. */
     if (r.outcome != RA_SPECULATED) return;

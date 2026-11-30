@@ -1095,9 +1095,25 @@ static uint32_t* scene_2d_prims(mod_fvec* v, int spare, int* n) OP_REQUIRES_SHAR
     }
 }
 static unsigned s_verify_n, s_verify_stale;
-static unsigned s_claim_spec_refused; /* claims and glyph feeds refused because the tick was
-                                       * speculative: the engagement counter for that guard
-                                       * (0 under --runahead means it never engaged) */
+/* The led batch: the claims of a runahead speculation's latest claiming VBL,
+ * the led tick's 2D. Its words are read at the led head (on_led_head), before
+ * the rollback restores the committed tick's bytes over the same slots. */
+static mod_fvec s_led_v OP_GUARDED_BY(sim);
+#define s_led ((ui_claim_t*)s_led_v.data)       /* moves on growth: index, never hold */
+static unsigned s_led_n OP_GUARDED_BY(sim);
+static unsigned s_led_frame OP_GUARDED_BY(sim) = 0xFFFFFFFFu;     /* openpete_frame of the led batch's claims */
+/* The primitives of the committed batches released since the last canonical
+ * capture, sorted at the led head: their triangles are the committed tick's
+ * 2D, which the led head drops before it feeds the led batch. */
+static mod_fvec s_rel_v OP_GUARDED_BY(sim);
+#define s_rel ((uint32_t*)s_rel_v.data)
+static unsigned s_rel_n OP_GUARDED_BY(sim);
+static unsigned s_claim_led OP_GUARDED_BY(sim);       /* claims taken into the led batch (0 under --runahead
+                                       * means the speculative path never engaged) */
+static unsigned s_led_released OP_GUARDED_BY(sim);    /* led batches fed at a led head */
+static unsigned s_led_dropped_tris OP_GUARDED_BY(sim);   /* committed 2D triangles a led head took out of the
+                                       * scene and the carry accumulation */
+static unsigned s_led_dropped_pending OP_GUARDED_BY(sim); /* committed claims a led head discarded unreleased */
 static unsigned s_mutated;            /* primitives whose words changed between the claim
                                        * and the flush: the deferral's engagement counter
                                        * (0 means no caller ever rewrites a linked prim
@@ -2011,12 +2027,15 @@ static void release_batch(void) OP_REQUIRES(sim) {
     openpete_native_scene_set_prim(0u);
     rank_scene_2d(cpu);
     if (verify_fits) s_verify_pending += n;
+    if (ui_run_fit(&s_rel_v, sizeof(uint32_t), UI_CLAIM_INIT, "ui.released", UI_CLAIM_WAS, s_rel_n + n))
+        for (unsigned i = 0; i < n; i++) s_rel[s_rel_n++] = s_claim[i].addr;
     if (s_tr)
         fprintf(stderr, "[uifeed f=%u built=%u live=%u] rel=%u mutated=%u lost=%u late=%u cap=%u fed=%u\n",
                 openpete_frame, s_claim_frame, openpete_native_scene_frame(), n,
                 s_mutated, s_claim_lost, s_claim_late, s_claim_at_capture, s_fed_prims);
     if (s_tr)
-        fprintf(stderr, "[uispec f=%u] refused=%u\n", openpete_frame, s_claim_spec_refused);
+        fprintf(stderr, "[uispec f=%u] led=%u released=%u dropped_tris=%u dropped_pending=%u\n",
+                openpete_frame, s_claim_led, s_led_released, s_led_dropped_tris, s_led_dropped_pending);
 }
 
 /* Releases every claimed primitive still pending. */
@@ -2058,6 +2077,7 @@ static void on_overlay_precapture(void) OP_REQUIRES(sim) {
      * which puts the bar 2 PSX rows out on every tick of the slide. */
     if (s_claim_n) { s_claim_at_capture++; release_batch(); }
     else if (openpete_native_scene_enabled() && render_path_enabled(RP_UI)) mark_unranked_under_player();
+    s_rel_n = 0;   /* the capture commits the accumulation the released batches fed */
     s_cap_frame = pending ? built : 0xFFFFFFFFu;
     s_presented_scene = openpete_native_scene_frame();
 }
@@ -2090,10 +2110,44 @@ void ui_sprite_ot_verify(void) OP_REQUIRES(sim) {
 
 static void feed_one_claim(CPUState* cpu, uint32_t prim, int kind, uint32_t aux) OP_REQUIRES(sim);
 
+/** @brief Fills one claim record: the primitive's address, a checksum of its words, its kind, auxiliary word and xy0 as linked.
+ * @param c The record.
+ * @param cpu The guest CPU state.
+ * @param prim The primitive's guest address.
+ * @param kind A QK_* kind.
+ * @param aux An extra word stored with the claim. */
+static void claim_fill(ui_claim_t* c, CPUState* cpu, uint32_t prim, int kind, uint32_t aux) {
+    c->addr = prim;
+    c->sum  = claim_sum(cpu, prim);
+    c->seq  = 0;                       /* the traversal walk ranks it at the release */
+    c->aux  = aux;
+    c->xy_link = cpu->read_word(prim + 0x08u);   /* xy0 as the game linked it */
+    c->kind = (uint8_t)kind;
+}
+
+/** @brief Records a claim made during a runahead speculation in the led batch, which keeps the latest claiming VBL's claims only.
+ *
+ * A claim in a VBL other than the batch's starts the batch over: a batch never
+ * spans VBLs, and the last one the speculation builds is the led tick's 2D. A
+ * claim past the run's growth is counted in s_claim_lost and dropped.
+ * @param cpu The guest CPU state.
+ * @param prim The primitive's guest address.
+ * @param kind A QK_* kind.
+ * @param aux An extra word stored with the claim. */
+static void led_claim(CPUState* cpu, uint32_t prim, int kind, uint32_t aux) OP_REQUIRES(sim) {
+    if (openpete_frame != s_led_frame) { s_led_n = 0; s_led_frame = openpete_frame; }
+    if (!ui_run_fit(&s_led_v, sizeof(ui_claim_t), UI_CLAIM_INIT, "ui.led", UI_CLAIM_WAS, s_led_n + 1)) {
+        s_claim_lost++;
+        return;
+    }
+    claim_fill(&s_led[s_led_n++], cpu, prim, kind, aux);
+    s_claim_led++;
+}
+
 /** @brief Records a 2D primitive's address, kind and link-time words in the batch fed at the ordering-table walk.
  *
- * Refused (counted in s_claim_spec_refused) unless the canonical capture is
- * open. A claim in a later frame first releases the earlier frame's
+ * A claim made while the canonical capture is closed (a runahead
+ * speculation) goes to the led batch instead (led_claim). A claim in a later frame first releases the earlier frame's
  * batch; the first claim of a batch opens the frame's scene. A claim past
  * the claim run's growth is counted in s_claim_lost, logged and dropped. The record keeps a
  * checksum of the primitive's words and its xy0 word as linked.
@@ -2102,13 +2156,12 @@ static void feed_one_claim(CPUState* cpu, uint32_t prim, int kind, uint32_t aux)
  * @param kind A QK_* kind.
  * @param aux An extra word stored with the claim. */
 static void claim_aux(CPUState* cpu, uint32_t prim, int kind, uint32_t aux) OP_REQUIRES(sim) {
-    /* A claim is a canonical latch: it records an address whose words are read
-     * back at the batch release. A speculative tick's link is rolled back
-     * with the rest of guest RAM, so a claim made there names a slot that holds
-     * another tick's bytes by the time the batch is released, and the deferred
-     * read decodes them as a primitive. The committed tick's link is the one
-     * the release can read. */
-    if (!spyro_native_canon_capture_open()) { s_claim_spec_refused++; return; }
+    /* A claim is a latch: it records an address whose words are read back at
+     * the batch release. A speculative tick's link is rolled back with the
+     * rest of guest RAM, so a claim made there names a slot that holds another
+     * tick's bytes once the rollback has run. Such a claim joins the led
+     * batch, which the led head reads before the rollback. */
+    if (!spyro_native_canon_capture_open()) { led_claim(cpu, prim, kind, aux); return; }
     if (openpete_frame == s_cap_frame) s_post_claim++;
     /* A batch never spans frames: a batch still pending (claimed after its
      * frame's capture) belongs to the frame that built it, and by the first
@@ -2132,13 +2185,54 @@ static void claim_aux(CPUState* cpu, uint32_t prim, int kind, uint32_t aux) OP_R
                     "is not drawn (%u lost since boot)", s_claim_n, prim, openpete_frame, s_claim_lost);
         return;
     }
-    s_claim[s_claim_n].addr = prim;
-    s_claim[s_claim_n].sum  = claim_sum(cpu, prim);
-    s_claim[s_claim_n].seq  = 0;                /* the traversal walk ranks it at the release */
-    s_claim[s_claim_n].aux  = aux;
-    s_claim[s_claim_n].xy_link = cpu->read_word(prim + 0x08u);   /* xy0 as the game linked it */
-    s_claim[s_claim_n].kind = (uint8_t)kind;
-    s_claim_n++;
+    claim_fill(&s_claim[s_claim_n++], cpu, prim, kind, aux);
+}
+
+/** @brief Orders two primitive addresses for qsort.
+ * @param a One address.
+ * @param b The other.
+ * @return Negative, zero or positive as a is below, equal to or above b. */
+static int addr_cmp(const void* a, const void* b) {
+    const uint32_t x = *(const uint32_t*)a, y = *(const uint32_t*)b;
+    return (x > y) - (x < y);
+}
+
+/** @brief Replaces the committed tick's 2D with the led batch at the runahead led head, before the rollback.
+ *
+ * Under runahead every present shows the led tick's 3D, re-extracted from
+ * the interp captures taken at the led head; the 2D layer is decoded from
+ * primitive words, so the led tick's must be read here, while RAM still holds
+ * them. With release set and a led batch held: the committed batch still
+ * pending is discarded (counted in s_led_dropped_pending), the triangles of
+ * the committed batches already released are dropped from the live scene and
+ * the carry accumulation (counted in s_led_dropped_tris), and the led batch is
+ * fed and ranked as release_batch feeds a batch, without the verification
+ * read, whose words the rollback replaces. With release clear (the
+ * speculation was adopted or left gameplay, so its led state is not
+ * presented) or no led batch, the committed 2D stays. The led batch is empty
+ * afterwards either way.
+ * @param release 1 when RAM is the presented led head, else 0. */
+static void on_led_head(int release) OP_REQUIRES(sim) {
+    CPUState* cpu = s_cpu;
+    const unsigned n = s_led_n, frame = s_led_frame;
+    s_led_n = 0;
+    s_led_frame = 0xFFFFFFFFu;
+    if (!release || !n || !cpu || !openpete_native_scene_enabled() || !render_path_enabled(RP_UI)) return;
+    s_led_dropped_pending += s_claim_n;
+    s_claim_n = 0;
+    if (s_rel_n) {
+        qsort(s_rel, s_rel_n, sizeof(uint32_t), addr_cmp);
+        s_led_dropped_tris += (unsigned)openpete_native_scene_drop_2d(s_rel, (int)s_rel_n);
+    }
+    s_rel_n = 0;
+    s_claim_frame = frame;   /* the build VBL a feed reads (gridj_maps) */
+    for (unsigned i = 0; i < n; i++) {
+        openpete_native_scene_set_prim(s_led[i].addr);
+        feed_one_claim(cpu, s_led[i].addr, s_led[i].kind, s_led[i].aux);
+    }
+    openpete_native_scene_set_prim(0u);
+    rank_scene_2d(cpu);
+    s_led_released++;
 }
 /// @brief Claims a primitive with a zero auxiliary word.
 static void claim(CPUState* cpu, uint32_t prim, int kind) OP_REQUIRES(sim) { claim_aux(cpu, prim, kind, 0u); }
@@ -2243,6 +2337,7 @@ static int on_ot_insert(CPUState* cpu, uint32_t addr) {
         s_cpu = cpu;
         openpete_native_scene_register_frame_close(on_scene_frame_close);
         openpete_native_scene_register_overlay_precapture(on_overlay_precapture);
+        openpete_native_scene_register_led_head(on_led_head);
     }
     /* Name the UI texture upload (logo + PRESS START + banner glyphs, one
      * VRAM block) so a pack file of that name replaces the whole block. The

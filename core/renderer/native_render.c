@@ -970,6 +970,16 @@ void openpete_native_scene_register_overlay_precapture(void (*fn)(void) OP_SLOT(
     s_overlay_precapture = fn;
 }
 
+static void (*s_led_head)(int release) OP_SLOT(sim) OP_GUARDED_BY(sim);
+
+void openpete_native_scene_register_led_head(void (*fn)(int release) OP_SLOT(sim)) OP_REQUIRES(sim) {
+    s_led_head = fn;
+}
+
+void openpete_native_scene_led_head(int release) OP_REQUIRES(sim) {
+    if (s_led_head) s_led_head(release);
+}
+
 /* Provenance-tag state. s_tag_split_ext is armed by the material-
  * selector registry; the env flags are the dev instruments. */
 static uint32_t s_cur_tag;        /* sticky, stamped by add_tri */
@@ -3197,6 +3207,51 @@ int openpete_native_scene_defer_2d(int (*later)(uint32_t prim)) OP_REQUIRES(sim)
         fprintf(stderr, "[uidefer f=%u] out=%d held=%d totals out=%u in=%u lost=%u\n",
                 s_scene_frame, moved, s_defer_n, s_defer_out, s_defer_in, s_defer_lost);
     return moved;
+}
+
+static int carry_eligible(const scene_tri_t *q);
+
+/** @brief Orders two primitive addresses for bsearch.
+ * @param a One address.
+ * @param b The other.
+ * @return Negative, zero or positive as a is below, equal to or above b. */
+static int drop_addr_cmp(const void* a, const void* b) {
+    const uint32_t x = *(const uint32_t*)a, y = *(const uint32_t*)b;
+    return (x > y) - (x < y);
+}
+
+/** @brief Report whether a fresh 2D triangle was decoded from a primitive of an ascending address set.
+ * @param q The triangle.
+ * @param set The addresses, ascending.
+ * @param n Their count.
+ * @return 1 when it is fresh 2D and its primitive is in the set, else 0. */
+static int drop_2d_named(const scene_tri_t* q, const uint32_t* set, int n) {
+    /* Fresh 2D only: a 3D triangle's primitive may sit at an address the 2D
+     * batch of another tick used. */
+    return q->prim && carry_eligible(q) &&
+           bsearch(&q->prim, set, (size_t)n, sizeof(uint32_t), drop_addr_cmp) != NULL;
+}
+
+int openpete_native_scene_drop_2d(const uint32_t* sorted, int n) OP_REQUIRES(sim) {
+    if (!sorted || n <= 0) return 0;
+    int w = 0;
+    for (int t = 0; t < s_scene_n; t++) {
+        const scene_tri_t q = s_scene[t];
+        if (drop_2d_named(&q, sorted, n)) { scene_kind_count(q.tag, 0); continue; }
+        s_scene[w++] = q;
+    }
+    int dropped = s_scene_n - w;
+    s_scene_n = w;
+    w = 0;
+    for (int t = 0; t < s_overlay_accum_n; t++) {
+        if (drop_2d_named(&s_overlay_accum[t], sorted, n)) continue;
+        s_overlay_accum[w] = s_overlay_accum[t];
+        s_overlay_accum_epoch[w] = s_overlay_accum_epoch[t];
+        w++;
+    }
+    dropped += s_overlay_accum_n - w;
+    s_overlay_accum_n = w;
+    return dropped;
 }
 
 void openpete_native_scene_undefer_2d(void) OP_REQUIRES(sim) {
