@@ -34,8 +34,11 @@
 #   OPENPETE_TERRAIN_CACHE_FORCE=1 brings the cache up on a software
 #   rasteriser.
 #
-# Pass, per row: 0 canonical presents with tc=0, 0 overwrites of a live
-# state, 0 short canonical presents. Engagement: "eager: engaged", refused
+# Pass, per row: 0 canonical presents with tc=0 of a scene with world
+# geometry, 0 overwrites of a live state, 0 short canonical presents. A
+# canonical present of a scene with no non-2D triangles (world=0, as the
+# empty scene before the level's first geometry) has no terrain to retain,
+# so its tc=0 is not counted. Engagement: "eager: engaged", refused
 # publishes > 0, at least MIN_CANON canonical presents audited; else VACUOUS.
 #
 # Rows (one per game, level 10 of each):
@@ -112,7 +115,9 @@ read -r canon tc0 refused overwrites audited short dups eager <<<"$(awk '
     /eager: engaged/ { eager = 1 }
     /^\[present\] / && / kind=canonical / {
         canon++
-        for (i = 1; i <= NF; i++) if ($i == "tc=0") tc0++
+        t = 0; w = 1
+        for (i = 1; i <= NF; i++) { if ($i == "tc=0") t = 1; if ($i == "world=0") w = 0 }
+        if (t && w) tc0++
     }
     /scene-ring: .* refused \(ring full\)/ {
         for (i = 2; i <= NF; i++) if ($i == "refused") refused = $(i - 1)
