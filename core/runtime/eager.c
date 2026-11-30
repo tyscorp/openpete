@@ -95,7 +95,7 @@ int openpete_get_cadence(void) { return atomic_load(&s_cadence); }
  *
  * The cadence policy (--cadence) chooses the shape on a display grid: even
  * runs the divisor ladder above; fill plans as many scenes as the span
- * affords, spread over the grid's slots (op_eager_spread_slot), its count
+ * affords, spread over the grid's slots (op_eager_span_place), its count
  * kept below afford by a deficit raised one scene per cut and cleared after
  * a clean run (op_eager_fill_step), the ladder's hysteresis in count space.
  *
@@ -176,6 +176,8 @@ static struct {
     unsigned  trimmed;                /* spans whose render-grid slot was pulled back to within a period of now */
     op_time_t anchor_age;             /* now - the span anchor at the last plan: 0 when anchored on now */
     op_time_t last_target;            /* the previous span's final display instant */
+    op_time_t last_slot;              /* the instant the next span continues after: a fill span's last slot, any other span's last target */
+    int       phase;                  /* slots from the next span's first slot to its first scene (op_eager_span_place) */
     int       world_live;             /* canonical presents are flowing (see the inline gate) */
     unsigned  spans, produced, skipped_late, cut, refused, level_up, level_down;
     unsigned  span_held;              /* spans planned above the standing level for an isolated shortfall */
@@ -480,20 +482,25 @@ static void eager_shed_unplanned(op_time_t first, op_time_t span_end,
 typedef struct { int on; int64_t base; double period; } eager_lattice_t;
 /* One span's display instants, as eager_span_slots enumerates them; prev is
  * the old grid's instant one period before first when this span continues
- * the previous span's grid (op_eager_span_continue_in), else 0. */
-typedef struct { op_time_t first, end, prev; int ns; op_time_t slots[EAGER_MAX_TARGETS]; } eager_span_t;
+ * the previous span's grid (op_eager_span_continue_in), else 0; cont is 1
+ * when first is that grid's next instant, so the previous span's scene grid
+ * and its phase run on into this span. */
+typedef struct { op_time_t first, end, prev; int ns, cont; op_time_t slots[EAGER_MAX_TARGETS]; } eager_span_t;
 
 /** @brief Enumerate the display instants of one span from its first render-grid slot.
  *
  * Raises span_end to first, puts first on the vblank lattice (no earlier than
  * EAGER_PUBLISH_LEAD_NS past now) when one is fitted, extends span_end by the
- * lag and, when the previous span's last target plus a period lies past
- * first, continues on the previous span's grid after that target, keeping
+ * lag and, when the previous span's last_slot (a fill span's last
+ * enumerated slot, any other span's last target) plus a period lies past
+ * first, continues on the previous span's grid after that instant, keeping
  * only its phase when it lies past both the extended span_end and a period
  * past first (op_eager_span_continue_in), and records the old grid's
- * instant before first as the span's prev. The
- * slots step period from first through span_end; a span holds at least the
- * slot at first. Reads s_eager.lag and s_eager.last_target and writes
+ * instant before first as the span's prev and whether the grid ran on
+ * unbroken as cont. Consecutive fill spans thus tile the display slots; a
+ * decimated even span's skipped tail slots are enumerated again by the
+ * next span. The slots step period from first through span_end; a span holds at least
+ * the slot at first. Reads s_eager.lag and s_eager.last_slot and writes
  * nothing else.
  * @param now The plan instant.
  * @param first The span's first render-grid slot.
@@ -523,10 +530,11 @@ static void eager_span_slots(op_time_t now, op_time_t first, op_time_t span_end,
      * through the next tick's execution - but it is not time in which to
      * produce them. eager_plan's `prod_end` is that separate quantity. */
     span_end += s_eager.lag;
-    out->prev = 0;
-    if (s_eager.last_target && s_eager.last_target + period > first) {
-        /* the old span's grid after its last target; its phase only once it ran past this span */
-        op_time_t f = op_eager_span_continue_in(s_eager.last_target, first, span_end, period, &out->prev);
+    out->prev = 0; out->cont = 0;
+    if (s_eager.last_slot && s_eager.last_slot + period > first) {
+        /* the old span's grid after its last slot; its phase only once it ran past this span */
+        op_time_t f = op_eager_span_continue_in(s_eager.last_slot, first, span_end, period, &out->prev);
+        out->cont = out->prev == s_eager.last_slot;
         /* re-snapped: the lattice fit moves by microseconds between spans */
         if (lat->on) f = eager_lattice_ceil(f - period / 2, lat->base, lat->period);
         first = f;
@@ -554,8 +562,8 @@ static void eager_span_slots(op_time_t now, op_time_t first, op_time_t span_end,
  * the capture stamp's age, the slot count, the level and the count of spans
  * whose slot was pulled back. 3 or more also writes the slot list beside the
  * one the untrimmed slot and the caller-side span_end clamp enumerate, and
- * whether the two are equal. Runs before the plan stores its targets, so
- * last_target is still the previous span's.
+ * whether the two are equal. Runs after the plan places its targets and
+ * before it sets last_target, so last_target is still the previous span's.
  * @param now The plan instant.
  * @param first_in The render-grid slot eager_plan was called with.
  * @param end_in The span_end eager_plan was called with.
@@ -579,7 +587,7 @@ static void eager_plan_dbg(op_time_t now, op_time_t first_in, op_time_t end_in, 
                 openpete_frame, sp->ns, (double)budget / 1e6, (double)eager_tail_cost() / 1e6, afford,
                 s_eager.level, s_eager.ladder.level,
                 1.0 - (double)s_eager.count.deficit / OP_EAGER_COUNT_ONE, s_eager.span_cut,
-                cause[s_eager.span_cause], s_eager.span_made, s_eager.n, s_eager.spare,
+                cause[s_eager.span_cause], s_eager.span_made, s_eager.closed_n, s_eager.spare,
                 (double)op_eager_count_floor(&s_eager.count) / 1e6, (double)s_eager.lag / 1e6,
                 (double)s_eager.vbl_ema / 1e6, (double)s_eager.tick_late / 1e6,
                 openpete_get_cadence() == OPENPETE_CADENCE_FILL ? "fill" : "even");
@@ -913,7 +921,7 @@ static op_time_t eager_free_span(int afford, op_time_t grid_period, eager_span_t
  * follows a span of another planner starts the controller from zero, since
  * the cuts it counted were of plans of another shape. The span plans
  * op_eager_fill_count scenes at level 1; eager_plan places them on the
- * slots with op_eager_spread_slot.
+ * slots with op_eager_span_place.
  * @param afford The scenes the budget affords, at least 1.
  * @param ns The span's slot count, at least 1. */
 static void eager_fill_span(int afford, int ns)
@@ -956,11 +964,11 @@ static op_time_t eager_span_count(int free_grid, int afford, op_time_t grid_peri
 
 /** @brief Write the EAGER_PLAN pace record of the span just planned: the fields of the OPENPETE_EAGER_DBG plan line, on every span.
  *
- * Runs after the span's planner and before the previous span's books are
- * reset, so the record carries this span's plan (the FILL flag and the fill
- * count when the fill cadence planned it) beside the previous span's cut
- * flags, its published scene count, its spare, its capacity and its final
- * planned count (after any re-plan).
+ * Runs after the span's scenes are placed and before the previous span's
+ * books are reset, so the record carries this span's plan (the FILL flag,
+ * and the scenes placed, s_eager.n) beside the previous span's cut flags, its
+ * published scene count, its spare, its capacity and its final planned
+ * count (after any re-plan).
  * @param now The plan instant.
  * @param sp The planned span.
  * @param period The planned grid period.
@@ -969,10 +977,6 @@ static op_time_t eager_span_count(int free_grid, int afford, op_time_t grid_peri
 static void eager_plan_record(op_time_t now, const eager_span_t *sp, op_time_t period,
                               op_time_t budget, int afford)
 {
-    const int lvl = s_eager.level > 0 ? s_eager.level : 1;
-    const int planned = s_eager.span_fill   ? s_eager.fill_k
-                      : s_eager.policy == 1 ? (afford < sp->ns ? afford : sp->ns)
-                                            : (sp->ns + lvl - 1) / lvl;
     const uint8_t flags = (uint8_t)((s_eager.span_cut ? OP_PACE_EP_CUT : 0u) |
                                     (s_eager.span_cause == OP_EAGER_CUT_RING ? OP_PACE_EP_RING : 0u) |
                                     (s_eager.span_cause == OP_EAGER_CUT_WITHHELD ? OP_PACE_EP_WITHHELD : 0u) |
@@ -983,7 +987,7 @@ static void eager_plan_record(op_time_t now, const eager_span_t *sp, op_time_t p
                                     (openpete_interp_curr_is_dup() ? OP_PACE_EP_HEAD_DUP : 0u));
     const openpete_interp_snapshot_t *head = openpete_interp_curr_snapshot();
     openpete_pace_eager_plan(openpete_frame, now, flags, s_eager.level, s_eager.ladder.level, sp->ns,
-                             afford, planned, s_eager.span_pub, period, budget, eager_tail_cost(), s_eager.lag,
+                             afford, s_eager.n, s_eager.span_pub, period, budget, eager_tail_cost(), s_eager.lag,
                              s_eager.vbl_ema, s_eager.tick_late, s_eager.anchor_age,
                              head ? (int)(openpete_frame - head->tick) : -1,
                              s_eager.closed_spare, s_eager.closed_capacity, s_eager.closed_n,
@@ -1065,10 +1069,13 @@ static void eager_prof_plan(op_time_t budget, int afford, int ns, op_time_t peri
  * shortfall, evenly spaced, at level 1); on a display grid under the fill
  * cadence eager_fill_span's count; otherwise it moves the level
  * (eager_ladder_step). Records whether the span follows a stalled tick
- * start. Stores every level-th slot (policy 0), the fill count's slots
- * spread by op_eager_spread_slot (fill cadence), or afford evenly
- * spaced instants (policy 1) in s_eager.target, sets last_target and the
- * free span's seed count (span_seed; eager_replan may change the count of
+ * start. Stores afford evenly spaced instants (policy 1), or otherwise the
+ * slots op_eager_span_place chooses: under the fill cadence fill_k scenes on
+ * one scene grid that runs on across fill spans, its phase restarted at 0
+ * unless the span continues the previous span's grid; otherwise every
+ * level-th slot from the span's first; in s_eager.target; sets last_target,
+ * last_slot (where the next span continues: a fill span's last slot, any
+ * other span's last target) and the free span's seed count (span_seed; eager_replan may change the count of
  * unproduced instants after the update VBL, never last_target), writes the
  * profiler counters (eager_prof_plan) and counts the span.
  * @param now Current time on the op_now() clock.
@@ -1123,6 +1130,20 @@ static void eager_plan(op_time_t now, op_time_t first, op_time_t period,
     period = eager_span_count(free_grid, afford, grid_period, &sp, period);
     const int ns = sp.ns;
     s_eager.span_free = free_grid;
+    s_eager.n = 0; s_eager.i = 0;
+    op_time_t cont_at = 0;
+    if (s_eager.policy == 1) {
+        int k = afford < ns ? afford : ns;
+        const op_time_t len = sp.end - sp.first;
+        for (int q = 0; q < k; q++) s_eager.target[s_eager.n++] = sp.first + (len * q) / k;
+    } else {
+        int slot[EAGER_MAX_TARGETS], tail = 0;
+        int phase = sp.cont ? s_eager.phase : 0;
+        s_eager.n = op_eager_span_place(ns, s_eager.level, s_eager.span_fill ? s_eager.fill_k : 0, &phase, slot, &tail);
+        for (int q = 0; q < s_eager.n; q++) s_eager.target[q] = sp.slots[slot[q]];
+        s_eager.phase = phase;
+        cont_at = sp.slots[tail];
+    }
     eager_plan_dbg(now, first_in, span_end, period, &lat, &sp, budget, afford);
     eager_plan_record(now, &sp, period, budget, afford);
     s_eager.span_cut = 0;
@@ -1133,19 +1154,9 @@ static void eager_plan(op_time_t now, op_time_t first, op_time_t period,
     s_eager.span_pub = 0;
     s_eager.spare = 0;
     s_eager.stop = OP_EAGER_CUT_NONE;
-
-    s_eager.n = 0; s_eager.i = 0;
-    if (s_eager.policy == 1) {
-        int k = afford < ns ? afford : ns;
-        const op_time_t len = sp.end - sp.first;
-        for (int q = 0; q < k; q++) s_eager.target[s_eager.n++] = sp.first + (len * q) / k;
-    } else if (s_eager.span_fill) {
-        for (int q = 0; q < s_eager.fill_k; q++)
-            s_eager.target[s_eager.n++] = sp.slots[op_eager_spread_slot(q, s_eager.fill_k, ns)];
-    } else {
-        for (int q = 0; q < ns; q += s_eager.level) s_eager.target[s_eager.n++] = sp.slots[q];
-    }
     s_eager.last_target = s_eager.n ? s_eager.target[s_eager.n - 1] : 0;
+    /* A greedy span's instants lie off the grid: the next span continues after its last target. */
+    s_eager.last_slot = s_eager.policy == 1 ? s_eager.last_target : cont_at;
     s_eager.span_seed = s_eager.n;
     s_eager.span_replanned = 0;
     eager_shed_unplanned(sp.first, sp.end, grid_period, period, ns);
@@ -1492,7 +1503,8 @@ static void eager_report(void)
 
 /** @brief Drop the eager scene plan on a guest discontinuity (a savestate load from a file, or a non-quiet in-memory state load).
  *
- * Clears the planned targets, the seed count, the last target and the canonical gap's origin,
+ * Clears the planned targets, the seed count, the last target, the continuation slot, the
+ * scene grid's phase and the canonical gap's origin,
  * and resets the decaying tick-time peak to the tick mean. The scene ring flushes its own pending
  * scenes. Registered with openpete_on_guest_discontinuity. A rewind step (a
  * quiet in-memory load) and a level load do not call it: a level load stops
@@ -1500,7 +1512,7 @@ static void eager_report(void)
  * resume, the first span after it does not continue a last target more than
  * a period in the past, and the world going live opens the re-warm window
  * (eager_note_live). */
-static void eager_on_discontinuity(void) { s_eager.n = s_eager.i = s_eager.span_seed = 0; s_eager.last_target = 0; s_eager.tick_peak = s_eager.tick_ema; s_eager.canon_frame = 0; }
+static void eager_on_discontinuity(void) { s_eager.n = s_eager.i = s_eager.span_seed = 0; s_eager.last_target = 0; s_eager.last_slot = 0; s_eager.phase = 0; s_eager.tick_peak = s_eager.tick_ema; s_eager.canon_frame = 0; }
 
 /* The run's frame-time log, for presents made on the present thread; NULL
  * until eager production starts. */

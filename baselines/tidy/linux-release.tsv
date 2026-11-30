@@ -2,8 +2,8 @@
 # tool: clang-tidy 14.0.0
 # config: .clang-tidy 4f639ef1d031
 # key-columns: 3
-# written-by: baseline
-# head: f638c302f52fcc25f42ce95487ef6aac5be3aa4a
+# written-by: hook
+# head: 751bdb286c2ed2eb58b4fd8985d2b12084c9eb16
 file	check	detail	count	accepted
 core/config/config.c	cert-err33-c	the value returned by this function should be used	1	
 core/config/options.c	clang-analyzer-security.insecureAPI.strcpy	Call to function 'strcpy' is insecure as it does not provide bounding of the memory buffer. Replace unbounded copy functions with analogous functions that support length arguments such as 'strlcpy'. CWE-N	1	
@@ -41,7 +41,6 @@ core/renderer/native_render.c	clang-analyzer-core.NullDereference	Dereference of
 core/renderer/native_render.c	clang-analyzer-core.uninitialized.Assign	Assigned value is garbage or undefined	1	
 core/rhi/rhi_vulkan.c	bugprone-sizeof-expression	suspicious usage of 'sizeof(A*)'; pointer to aggregate	3	
 core/rhi/rhi_vulkan.c	clang-analyzer-core.NonNullParamChecker	Null pointer passed to Nnd parameter expecting 'nonnull'	1	
-core/runtime/eager.c	clang-analyzer-core.uninitialized.Assign	Assigned value is garbage or undefined	1	
 core/runtime/run.c	bugprone-signal-handler	'openpete_launcher_return_cancel' may not be asynchronous-safe; calling it from a signal handler may be dangerous	1	
 core/runtime/run.c	bugprone-signal-handler	'openpete_log_file_crash_fds' may not be asynchronous-safe; calling it from a signal handler may be dangerous	1	
 core/runtime/run.c	clang-analyzer-core.NullDereference	Dereference of null pointer (loaded from variable 'p')	1	
