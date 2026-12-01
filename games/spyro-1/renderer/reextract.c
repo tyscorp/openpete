@@ -23,6 +23,7 @@
 #include "interp_regions.h"   /* game_interp_moby_key */
 #include "renderer/cut_guard.h"        /* the shared camera-cut guard and its census */
 #include "renderer/shadow.h"           /* shadow_reextract, shadow_replay_prev_list */
+#include "renderer/late_switch.h"      /* the late switch: which record set the present draws */
 #include "renderer/flame.h"          /* the shared fire-breath producer + its bracket */
 
 #include <math.h>
@@ -2372,6 +2373,11 @@ static void game_reextract_body(void* cpu_v) {
      * with a moving camera is preserved), and keeps animating when the camera is
      * static. Same per-object-cadence pattern as the HUD icons below. */
     cut_obj_present_begin();
+    /* The late switch: before alpha 1 the moby passes and their shadows show
+     * tick N-1's record set (a moby spawned in tick N absent, one despawned or
+     * reborn in it held at its N-1 state), and tick N's at alpha 1. A held cut
+     * shows tick N-1's set already. */
+    (void)late_switch_present_begin(cam_bracketed, alpha, cam_hold);
     {
         op_time_t now = openpete_interp_present_now();
         uint8_t* base_p = (uint8_t*)openpete_psx_to_host_span(G_LEVELMOBYS, 4u);
@@ -2699,7 +2705,7 @@ static void game_reextract_body(void* cpu_v) {
     if (pt_on) { pt_t1 = openpete_phase_now_us(); openpete_phase_add(OPPT_REX_MOBY, pt_t1 - pt_t0); pt_t0 = pt_t1; }
     shadow_replay_prev_list(cam_hold);
     { OP_PROF_ACCUM_SCOPE("rex.shadow");
-      shadow_reextract(cpu, 0);      /* drop-shadows under mobys; no late switch (Spyro's: the record loop below) */ }
+      shadow_reextract(cpu);         /* drop-shadows under mobys (Spyro's: the record loop below) */ }
     shadow_replay_prev_list(0);
     if (pt_on) { pt_t1 = openpete_phase_now_us(); openpete_phase_add(OPPT_REX_SHADOW, pt_t1 - pt_t0); }
     /* The moby + shadow feeders have now consumed the FULL regular cull records;
@@ -2798,6 +2804,7 @@ static void game_reextract_body(void* cpu_v) {
 
     s_fpos_active = 0;   /* leave the resolver inert for the canonical render path */
     s_body_cam = NULL;
+    late_switch_present_end();
     cut_obj_present_end();
 
     static int dbg = -1;

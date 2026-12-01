@@ -12,6 +12,12 @@
 # moby slides into the newborn's place. The fix holds the pair as a class
 # change (tick N-1's moby until alpha 1).
 #
+# By default (game_layout.moby.alloc_respawn) a changed serial makes the
+# capture a despawn and a spawn, and the late switch draws the pair
+# (tests/harness/check_late_switch_subtick.sh, Spyro 1 rows). The rows here
+# run with OPENPETE_MOBY_REUSE_SPAWN=0, the path that keeps one entry per
+# address and holds the reborn pair.
+#
 # Instrument: OPENPETE_MOBY_SERIAL_CENSUS=1 prints one line per (slot, tick)
 # verdict on a reused slot,
 #   [moby-serial-census] f=<vbl> m=<moby> cls=<class> verdict=lerp|held a=<alpha>
@@ -84,7 +90,7 @@ run_row() {
     local a; a="$(cat "$PG_BK2_DIR/$bk2.bk2.args" 2>/dev/null || true)"
     [[ -n "$a" ]] && { read -ra extra <<<"$a"; in_args+=("${extra[@]}"); }
   fi
-  op_own_run env OPENPETE_MOBY_SERIAL_CENSUS=1 OPENPETE_HEADLESS_REEXTRACT=1 \
+  op_own_run env OPENPETE_MOBY_SERIAL_CENSUS=1 OPENPETE_HEADLESS_REEXTRACT=1 OPENPETE_MOBY_REUSE_SPAWN=0 \
       timeout -k 10 1500 "$PG_BIN" --headless --no-config --disc "$PG_DISC" --disc-cache 0 \
       --renderer vk --mute 1 --aspect 4:3 --lod original --no-card "${PG_RUN_ARGS[@]}" \
       "${in_args[@]}" --frame-limit "$flim" > "$log" 2>&1

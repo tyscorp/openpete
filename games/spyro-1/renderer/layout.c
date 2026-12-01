@@ -313,9 +313,10 @@ const game_layout_t spyro1_game_layout = {
         .state_term   = 0xFFu,
         /* asm/42CC4.s func_800524C4: v0 = the slot g_MobyAllocPtr names; the
          * free (func_80052568) moves the cursor down to the freed slot, so a
-         * slot freed in a tick is the next one allocated. No late switch:
-         * a reused slot keeps its address key (alloc_respawn 0). */
+         * slot freed in a tick is the next one allocated. A reused slot is a
+         * despawn and a spawn (the late switch holds the old record). */
         .alloc        = 0x800524C4u,
+        .alloc_respawn = 1,
         .pos_off      = offsetof(Moby, m_Position),
         .angle_off    = offsetof(Moby, m_Rotation),   /* m_DepthOffset rides +3 */
         .class_off    = offsetof(Moby, m_Class),

@@ -1,0 +1,16 @@
+# late-switch-subtick-corpus.manifest - rows of tests/harness/check_late_switch_subtick.sh.
+#   <bk2> | <lo>-<hi> | kind=part|moby [cls=<hex>] [held=<n>] [deferred=<n>] [reused=<n>]
+#                       [vtol=<px>] [ctol=<px>] [stol=<units>]
+#   bk2   a movie under games/spyro-1/bk2
+#   span  intermediate-capture VBLs, two apart; the row also captures lo - 2
+#
+# Stone Hill, the second chest Spyro breaks: tick 2608 spawns ten debris
+# mobys in the regular pass (classes 0xff, 0x100, 0x101). The row follows
+# class 0x101: six spawn at 2608 and one despawns at 2614. The span ends
+# before 2630, where the cull drops a live 0x101 moby leaving the screen.
+chest-destruction.bk2 | 2606-2628 | kind=moby cls=0x101 held=1 deferred=1 reused=0
+#
+# Dream Weavers, the class 0x4d sparks: the allocator hands the slot a spark
+# frees to the next spark in the same tick (ticks 1750, 1762 and 1774), so
+# the old spark holds its K-1 state and the new one is absent until alpha 1.
+dream-weavers-particle.bk2 | 1750-1776 | kind=moby cls=0x4d held=1 deferred=1 reused=1

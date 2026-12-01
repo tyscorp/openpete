@@ -75,7 +75,12 @@ def identity_leg(idir, cdir, vbls):
     return worst, missing
 
 
-def check_part(lines, lo, hi, opts, msgs):
+def trace_offset(vbls, lo):
+    """VBLs from an intermediate capture at V to its trace lines: 1 where the present runs after the capture VBL's key advances (Spyro 2 and 3), 0 where it does not (Spyro 1)."""
+    return 1 if vbls and min(vbls) > lo - 2 else 0
+
+
+def check_part(lines, lo, hi, opts, msgs, off):
     vtol, stol = float(opts.get('vtol', 0.02)), float(opts.get('stol', 0.002))
     canon, inter = {}, {}
     for m in lines:
@@ -106,7 +111,7 @@ def check_part(lines, lo, hi, opts, msgs):
     fails = 0
     counts = dict(intervals=0, held=0, deferred=0, reused=0, held_drawn=0, lerped=0)
     vmax = 0.0
-    for v in range(lo + 1, hi + 2, 2):
+    for v in range(lo + off, hi + off + 1, 2):
         presents = {a: inter.get((v, a)) for a in (0.0, 0.5, 1.0)}
         if any(p is None for p in presents.values()):
             msgs.append(f'  vbl {v}: missing an intermediate present ({sorted(k for k, p in presents.items() if p is None)})')
@@ -181,7 +186,7 @@ def check_part(lines, lo, hi, opts, msgs):
     return fails, counts
 
 
-def check_moby(lines, lo, hi, opts, msgs):
+def check_moby(lines, lo, hi, opts, msgs, off):
     ctol = float(opts.get('ctol', 0.05))
     want = int(opts['cls'], 16) if 'cls' in opts else None
     # A moby is in the row's scope when any traced present draws it at the
@@ -206,7 +211,7 @@ def check_moby(lines, lo, hi, opts, msgs):
     fails = 0
     counts = dict(intervals=0, held=0, deferred=0, reused=0, held_drawn=0, lerped=0)
     dmax_ghost = dmax_pair = 0.0
-    for v in range(lo + 1, hi + 2, 2):
+    for v in range(lo + off, hi + off + 1, 2):
         need = [(v - 2, 1.0), (v, 0.0), (v, 0.5), (v, 1.0)]
         if any(k not in seen for k in need):
             msgs.append(f'  vbl {v}: missing a present ({[k for k in need if k not in seen]})')
@@ -275,9 +280,13 @@ def main():
     text = Path(log).read_text(errors='replace')
     msgs = []
     if kind == 'part':
-        fails, counts = check_part(list(PART.finditer(text)), lo, hi, opts, msgs)
+        lines = list(PART.finditer(text))
+        off = trace_offset([int(m[1]) for m in lines if m[2] == 'inter'], lo)
+        fails, counts = check_part(lines, lo, hi, opts, msgs, off)
     else:
-        fails, counts = check_moby(list(MOBY.finditer(text)), lo, hi, opts, msgs)
+        lines = list(MOBY.finditer(text))
+        off = trace_offset([int(m[1]) for m in lines], lo)
+        fails, counts = check_moby(lines, lo, hi, opts, msgs, off)
     worst, missing = identity_leg(idir, cdir, list(range(lo - 2, hi + 1, 2)))
     if missing:
         msgs.append(f'  identity leg: captures missing at {missing}')

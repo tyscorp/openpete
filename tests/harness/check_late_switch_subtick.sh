@@ -22,7 +22,8 @@
 # 0.5 (OPENPETE_INTERMEDIATE_PRE_ALPHA) and 1, intermediate captures at
 # lo - 2 .. hi step 2; a second run captures the canonical presents of the
 # same VBLs for the identity leg. The trace VBL of an intermediate capture at
-# V is V + 1.
+# V is V + 1 on Spyro 2 and 3 and V on Spyro 1 (late_switch_check.py reads
+# the offset off the trace).
 #
 # Reference states. Particles: R0 and R1 are the canonical feeds of the sets
 # the newest set's epoch and the one before name (the inter line's new= and

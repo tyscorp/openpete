@@ -3814,7 +3814,6 @@ games/common/renderer/reextract_spyro23.c	-	s_recs_staged	static	-
 games/common/renderer/reextract_spyro23.c	cam_dbg_on	v	local	-	
 games/common/renderer/reextract_spyro23.c	cam_dbg_present	cdbg_region	local	-	
 games/common/renderer/reextract_spyro23.c	cut_desc	d	local	-	
-games/common/renderer/reextract_spyro23.c	late_switch_enabled	v	local	once	= -1, one filler, first reference tests it
 games/common/renderer/reextract_spyro23.c	player_records_replay	ambient	local	-	
 games/common/renderer/reextract_spyro23.c	player_records_replay	sh_ambient	local	-	
 games/common/renderer/reextract_spyro23.c	rx_census_on	s_range	local	-	

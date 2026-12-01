@@ -34,6 +34,7 @@
 #include "renderer/interp_lerp.h"    /* lerp16/32, lerp_matrix, lerp_vec3 */
 #include "renderer/interp_regions_gen.h"
 #include "renderer/cut_guard.h"      /* the shared camera-cut guard and its census */
+#include "renderer/late_switch.h"    /* the late switch: which record set the present draws */
 #include "renderer/reextract_view.h"
 #include "renderer/env_knob.h"
 #include "openpete_interp_objs.h"      /* g_openpete_tick_period_ns */
@@ -587,16 +588,6 @@ static void rx_occl_steer(const cam_bracket_t* br) {
     }
 }
 
-/** @brief Whether a sub-tick present before alpha 1 shows tick N-1's particle and moby sets: OPENPETE_LATE_SWITCH, default on, read once.
- *
- * 0 shows tick N's set at every alpha, for a same-binary A/B.
- * @return Nonzero when the switch applies. */
-static int late_switch_enabled(void) {
-    static int v = -1;
-    if (v < 0) { const char* e = op_envrow_get("OPENPETE_LATE_SWITCH"); v = (e && *e) ? (*e != '0') : 1; }
-    return v;
-}
-
 /** @brief Composes one sub-tick present: brackets the camera between the tick pair, then runs every feeder's re-extract in draw order.
  *
  * @param cpu_v The guest CPUState, as the void pointer game_reextract_view_install's callback takes. */
@@ -629,7 +620,7 @@ static void game_reextract_body(void* cpu_v) {
      * at tick N hold their N-1 state, records new at tick N are absent), and
      * tick N's set at alpha 1, so membership changes where every other channel
      * reaches tick N. A held cut shows tick N-1's sets already. */
-    const int late = bracketed && alpha < 1.0 && !hold && late_switch_enabled();
+    const int late = late_switch_present_begin(bracketed, alpha, hold);
     /* The tick side of the bracket, kept for the moby replay: the cull composed
      * every animated record against this camera, so the replay needs it to turn
      * those records onto the interpolated one. */
@@ -680,9 +671,7 @@ static void game_reextract_body(void* cpu_v) {
          * after the pass so the canonical inline render stays byte-exact. */
         moby_native_set_rot_interp(1);
         moby_native_set_verdict_alpha(alpha, bracketed);
-        moby_native_set_late(late);
         moby_reextract(cpu);        /* the 3D actors, after the terrain they stand on */
-        moby_native_set_late(0);
         moby_native_set_verdict_alpha(1.0, 1);
         moby_native_set_rot_interp(0);
         moby_native_replay_prev_queue(0);
@@ -701,7 +690,7 @@ static void game_reextract_body(void* cpu_v) {
     RX_CENSUS_STEP("player");
     shadow_replay_prev_list(hold);
     { OP_PROF_ACCUM_SCOPE("rex.shadow");
-      shadow_reextract(cpu, late);    /* drop-shadows under mobys */ }
+      shadow_reextract(cpu);          /* drop-shadows under mobys */ }
     shadow_replay_prev_list(0);
     RX_CENSUS_STEP("shadow");
     particles_replay_prev(hold || late);
@@ -737,6 +726,7 @@ static void game_reextract_body(void* cpu_v) {
       openpete_native_scene_apply_overlay(bracketed ? alpha : 0.0); }
     RX_CENSUS_END(bracketed, alpha);
     s_fpos_active = 0;
+    late_switch_present_end();
     cut_obj_present_end();
 }
 

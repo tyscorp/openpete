@@ -37,6 +37,7 @@
 #include "renderer/hook_bracket.h"  /* the shared feeder hook bracket */
 #include "renderer/orchestrator.h"  /* openpete_native_interp_pos */
 #include "renderer/moby.h"        /* the record own-motion offsets */
+#include "renderer/late_switch.h" /* late_switch_active: the late present's verdict */
 
 #include <math.h>
 #include <stdint.h>
@@ -1705,9 +1706,9 @@ static int on_moby_shadows(CPUState* cpu, uint32_t addr) {
 }
 
 /* Sub-tick moby drop-shadow re-extract; see shadow.h. */
-void shadow_reextract(CPUState* cpu, int late) OP_REQUIRES(sim) {
+void shadow_reextract(CPUState* cpu) OP_REQUIRES(sim) {
     if (!hook_reextract_ready_held(RP_MOBY_SHADOW, s_list_held)) return;
-    s_shadow_late = late != 0;
+    s_shadow_late = late_switch_active();
     shadow_moby_feed_native(cpu, NULL);
     s_shadow_late = 0;
 }

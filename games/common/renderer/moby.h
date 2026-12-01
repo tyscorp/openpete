@@ -76,21 +76,16 @@ void moby_native_set_tick_camera(const int16_t mat[9], const int32_t pos[3]);
  * moby_reextract.
  * @param on Nonzero to swap the previous queue in, zero to restore.
  * @return 1 while the previous queue is swapped in, else 0. */
-int moby_native_replay_prev_queue(int on);
+int moby_native_replay_prev_queue(int on) OP_REQUIRES(sim);
 
-/** @brief Make the sub-tick replay show tick N-1's record set (the late switch), or tick N's.
+/** @brief Whether the present in flight shows tick N-1's record set (late_switch_active, outside a held cut).
  *
- * On a present before alpha 1: a record whose moby first appeared in tick N's
+ * moby_reextract reads the late switch's verdict on entry. On a present
+ * before alpha 1: a record whose moby first appeared in tick N's
  * object capture is left out (moby_native_late_spawned), and the previous
  * queue's records whose moby that capture evicted are replayed at the state
- * tick N-1 drew (moby_native_late_ghost_admit). Set by the orchestrator around
- * moby_reextract; a held cut's previous-queue replay already shows tick N-1's
- * set and ignores it.
- * @param on Nonzero on a present before alpha 1 with the switch enabled. */
-void moby_native_set_late(int on);
-
-/** @brief Whether the present in flight shows tick N-1's record set (moby_native_set_late, outside a held cut).
- *
+ * tick N-1 drew (moby_native_late_ghost_admit). A held cut's previous-queue
+ * replay already shows tick N-1's set and reads 0.
  * @return 1 when active, else 0. */
 int moby_native_late_active(void);
 
@@ -130,7 +125,7 @@ void moby_native_late_unstage(void);
  * key lies in the window: the record's source, the slot allocation serial of
  * the state drawn (0 when the blob carries none), its projected vertex count and
  * centroid, and the world position it is drawn at (the position words the view
- * resolves plus the replay's own-motion offset).
+ * resolves, plus the replay's own-motion offset on a game without host reveal).
  * @param cpu The guest CPU state, read only.
  * @param moby The record's moby.
  * @param v Its projected vertices, screen X and Y.

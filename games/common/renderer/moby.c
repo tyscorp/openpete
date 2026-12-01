@@ -35,6 +35,7 @@
 #include "feature_registry.h"
 #include "renderer/orchestrator.h"  /* the canonical-render epoch + producer-camera brackets */
 #include "renderer/moby.h"          /* this feeder's exported entries */
+#include "renderer/late_switch.h"   /* late_switch_active: the late switch's verdict */
 #include "renderer/moby_snap.h"     /* the sunk-pickup contact planes */
 #include "renderer/moby_game.h"     /* per-game decoders, classifications and addresses */
 #include "renderer/moby_serial.h"   /* the moby allocator hook */
@@ -14911,16 +14912,52 @@ int moby_native_canon_ref_ns(op_time_t* out) {
  * whether or not it was usable; read by the cut census. */
 static int s_hold_asked;
 
-int moby_native_replay_prev_queue(int on) {
+/* The scratch queue's bytes rec_scratch_prev_swap replaced, and their length
+ * (0 while no swap is in force). */
+#define REC_SCRATCH_SWAP_MAX 0x1000u
+static uint8_t  s_rec_scratch_saved[REC_SCRATCH_SWAP_MAX] OP_GUARDED_BY(sim);
+static uint32_t s_rec_scratch_saved_len OP_GUARDED_BY(sim);
+
+/** @brief Put a scratch game's retired regular queue in place of the current one through the sub-tick view, or put the current one back.
+ *
+ * A held cut needs none: the game stages tick N-1's scratch itself
+ * (moby_native_held_scratch). Any other caller (the late switch's
+ * despawned-record pass) has the queue at game_layout.moby.rec_base swapped
+ * here, its current bytes kept for the restore.
+ * @param recs The retired queue's bytes, or NULL to restore.
+ * @param len Their length.
+ * @return 1 when the retired queue is in place (or the game staged it), else 0. */
+static int rec_scratch_prev_swap(const uint8_t* recs, uint32_t len) OP_REQUIRES(sim) {
+    const uint32_t base = game_layout.moby.rec_base;
+    if (!recs) {
+        if (s_rec_scratch_saved_len) openpete_subtick_view_poke(base, s_rec_scratch_saved, s_rec_scratch_saved_len);
+        s_rec_scratch_saved_len = 0;
+        return 0;
+    }
+    if (s_held_scratch) return 1;
+    if (!base || !len || len > REC_SCRATCH_SWAP_MAX) return 0;
+    openpete_subtick_view_peek(base, s_rec_scratch_saved, len);
+    if (openpete_subtick_view_poke(base, recs, len) != 0) {
+        openpete_subtick_view_poke(base, s_rec_scratch_saved, len);
+        return 0;
+    }
+    s_rec_scratch_saved_len = len;
+    return 1;
+}
+
+int moby_native_replay_prev_queue(int on) OP_REQUIRES(sim) {
     static int      active;
-    static int      in_scratch;   /* the game staged the queue; only the state rule is armed */
+    static int      in_scratch;   /* the scratch queue is tick N-1's; only the state rule is armed */
     static uint32_t saved_canon;
     s_hold_asked = on ? 1 : 0;
     if (on) {
         if (active || in_scratch) return 1;
         if (!s_rec_snap_words) {
             uint32_t len = 0;
-            if (!spyro_native_canon_prev_recs(&len, &s_rec_ref_ns)) return 0;
+            op_time_t ref = 0;
+            const uint8_t* recs = spyro_native_canon_prev_recs(&len, &ref);
+            if (!recs || !rec_scratch_prev_swap(recs, len)) return 0;
+            s_rec_ref_ns = ref;
             s_rec_ref_prev = 1;
             in_scratch = 1;
             return 1;
@@ -14940,6 +14977,7 @@ int moby_native_replay_prev_queue(int on) {
         return 1;
     }
     if (in_scratch) {
+        rec_scratch_prev_swap(NULL, 0);
         s_rec_ref_prev = 0;
         in_scratch = 0;
     }
@@ -19574,7 +19612,7 @@ static void moby_wbase_trace(CPUState* cpu, uint32_t rec, uint32_t moby, int wba
  * replay reads that state and holds it. Alpha 1 shows tick N's set. A moby the
  * cull merely stopped drawing is a visibility change and stays out of both. */
 static int reextract_record_pass(CPUState* cpu, const char* mat) OP_REQUIRES(sim);
-static int s_late;              /* the present in flight shows tick N-1's set */
+static int s_late;              /* the present in flight shows tick N-1's set (moby_late_begin) */
 static int s_late_ghost_pass;   /* the regular pass replays the despawned records */
 
 /* Staged moby spans of the present's despawned records, restored after their
@@ -19602,7 +19640,7 @@ static unsigned long s_late_presents, s_late_deferred, s_late_ghosts, s_late_ref
 /* Moby drop-shadows a late present left out with their spawned moby, since startup. */
 static unsigned long s_late_shadow_deferred OP_GUARDED_BY(sim);
 /* Late presents whose set differs from tick N's, and the two counts as the
- * present began, which set_late(0) compares against. */
+ * present began, which moby_late_end compares against. */
 static unsigned long s_late_changed, s_late_mark_d, s_late_mark_g;
 
 /** @brief Print the late-switch counts at exit under OPENPETE_LATE_CENSUS. */
@@ -19628,15 +19666,20 @@ static int moby_late_census_on(void) {
     return s;
 }
 
-void moby_native_set_late(int on) {
-    if (s_late && !on && (s_late_deferred != s_late_mark_d || s_late_ghosts != s_late_mark_g)) s_late_changed++;
-    s_late = on ? 1 : 0;
-    if (s_late) {
-        s_late_presents++;
-        s_late_mark_d = s_late_deferred;
-        s_late_mark_g = s_late_ghosts;
-        (void)moby_late_census_on();
-    }
+/** @brief Open the moby passes of a present under the late switch's verdict (late_switch_active), marking the census counts. */
+static void moby_late_begin(void) OP_REQUIRES_SHARED(sim) {
+    s_late = late_switch_active();
+    if (!s_late) return;
+    s_late_presents++;
+    s_late_mark_d = s_late_deferred;
+    s_late_mark_g = s_late_ghosts;
+    (void)moby_late_census_on();
+}
+
+/** @brief Close the moby passes of a present: count it as changed when it deferred or held a record, then clear the verdict. */
+static void moby_late_end(void) {
+    if (s_late && (s_late_deferred != s_late_mark_d || s_late_ghosts != s_late_mark_g)) s_late_changed++;
+    s_late = 0;
 }
 
 int moby_native_late_active(void) { return s_late && !s_rec_ref_prev; }
@@ -19717,8 +19760,7 @@ static int moby_reg_handled(uint32_t m) {
  * @param cpu The guest CPU state, read only.
  * @return The records replayed. */
 static int moby_late_ghost_reextract(CPUState* cpu) OP_REQUIRES(sim) {
-    if (!moby_native_late_active() || !rec_prev_usable()) return 0;
-    if (!moby_native_replay_prev_queue(1)) return 0;
+    if (!moby_native_late_active() || !moby_native_replay_prev_queue(1)) return 0;
     s_late_ghost_pass = 1;
     const int n = reextract_record_pass(cpu, "REG");
     s_late_ghost_pass = 0;
@@ -19755,8 +19797,10 @@ static int moby_late_trace_on(void) {
 static void moby_late_trace_line(CPUState* cpu, uint32_t moby, double cx, double cy, int n,
                                  const char* pass, int ghost) {
     const unsigned k = openpete_feed_key_now();
-    double w[3];
-    moby_replay_world_offset(moby, w);
+    /* A host-reveal game's view stages the interpolated position itself;
+     * a record-replay game's replay adds the own-motion displacement. */
+    double w[3] = {0.0, 0.0, 0.0};
+    if (!moby_game.host_reveal) moby_replay_world_offset(moby, w);
     for (int i = 0; i < 3; i++)
         w[i] += (double)(int32_t)cpu->read_word(moby + game_layout.moby.pos_off + 4u * (uint32_t)i);
     /* The slot serial of the state drawn: the evicted entry's for a replayed
@@ -20693,6 +20737,7 @@ static int moby_census_on(void) {
 
 static void moby_reextract_body(CPUState* cpu) OP_REQUIRES(sim);
 void moby_reextract(CPUState* cpu) OP_REQUIRES(sim) {
+    moby_late_begin();
     s_in_reextract = 1;
     { OP_PROF_ACCUM_SCOPE("mrex.snap_present");
       moby_snap_present(1, s_rc_alpha); }
@@ -20701,6 +20746,7 @@ void moby_reextract(CPUState* cpu) OP_REQUIRES(sim) {
     mst_flush(1);
     moby_snap_present(0, 1.0);
     s_in_reextract = 0;
+    moby_late_end();
 }
 /** @brief Replay each canonical moby pass still fresh under this present's cameras, then push the scene.
  *
