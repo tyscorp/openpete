@@ -153,17 +153,18 @@ cover the whole session.
 | --- | --- | --- |
 | `TICK_SPLIT` (15) | after each VBL whose fiber run raised a present (a drawing VBL) | microseconds since the previous one: sim (every fiber run), extract (re-extracts, as in PRESENT_SPAN), terrain (the canonical terrain build and scene feed, inside sim), moby (the canonical moby native pass after the game's draw, inside sim), snap in sub-tick re-extracts (inside extract) and in the canonical feed (inside terrain and moby), render (scene render and submit on the presenting thread), present (the present thread's staged present: acquire, blit, queue present); the counts of extracts, renders, presents and snap resolves; the drawing VBL's own fiber run |
 | `EAGER_PLAN` (16) | each span eager production plans (one per canonical tick, windowed only) | the `OPENPETE_EAGER_DBG` plan line: slots, budget, per-scene tail cost, afford, the span's level and the standing level, the previous span's cut, lag, non-drawing VBL cost, tick start lateness, planned scenes and the planned grid period |
-| `GPU_FRAME` (17) | each rendered frame's harvested GPU timestamp zones, under `OPENPETE_BUGREPORT_GPU=1` | first zone start to last zone end, the depth-0 zone sum, the zone count and the RHI frame token |
+| `GPU_FRAME` (17) | each rendered frame's harvested GPU timestamp zones, unless `OPENPETE_BUGREPORT_GPU=0` | first zone start to last zone end, the depth-0 zone sum, the zone count and the RHI frame token |
 
 Headless runs write TICK_SPLIT records with the sim, terrain, moby and
 canonical snap slots (and only when the native renderer is up, which
 headless needs a `--screenshot-on-frame` for); eager production, and with
 it EAGER_PLAN and the extract, render and present slots, runs only in a
-window. `OPENPETE_BUGREPORT_GPU` is off by default: its GPU cost on a weak
-GPU is unmeasured. Measure it on the Windows exe with two windowed
-`--pace-log` runs of the same bk2, with and without the variable, and
-compare the present-interval p99 and the fence block times
-(`scripts/pacing/pace.py`).
+window. `OPENPETE_BUGREPORT_GPU` is on by default on a GPU: three interleaved runs
+per arm on an RTX 4090 at 480 Hz and on a Radeon 760M at 120 Hz put
+presents per second and late ticks per 1000 with and without it inside
+run-to-run noise. On a CPU Vulkan device (llvmpipe) it is off unless set
+to 1: a windowed llvmpipe run presented at half the rate with the zones
+armed. `OPENPETE_BUGREPORT_GPU=0` drops the zones and the records.
 
 Sizes: a TICK_SPLIT and an EAGER_PLAN record are 64 B each per tick, 3.8
 KB/s together (115 KB in a 30 s ring); GPU_FRAME is 64 B per rendered frame
@@ -731,7 +732,7 @@ that file alone; an artifact with no `EXE-SHA256SUMS` line is not found.
 | `OPENPETE_BUGREC_DUMP_AT=N`, `OPENPETE_BUGREC_DUMP_DIR=D` | at feed key N, write the recorder's contents to D: `anchor-<i>.state`, `.card<N>.mcr`, `.modsave`, `.seg.bk2` and `.txt` per anchor, `hashes.csv`, `hosttrace.bin`, `pace.bin`, `input-events.csv`, `devices.txt`, `recorder.txt`. The first without the second logs an error and dumps nothing |
 | `OPENPETE_BUGREPORT_THUMBS=0` | turn the thumbnail ring off (default `1`): 20 thumbnails in a 320x180 box, one per 250 ms of present clock |
 | `OPENPETE_BUGREPORT_SUBTICK=0` | turn the sub-tick present ring off (default `1`); the bundle then holds no `subtick.bin` |
-| `OPENPETE_BUGREPORT_GPU=1` | arm the GPU timestamp zones and record a GPU_FRAME per rendered frame (default `0`); read at device creation. `OPENPETE_GPU_TIMERS=1` arms the same zones and also prints the `[gpu-pass]` line |
+| `OPENPETE_BUGREPORT_GPU=0` | disarm the GPU timestamp zones and the GPU_FRAME record per rendered frame (default: armed on a GPU, off on a CPU Vulkan device; `1` arms them anywhere); read at device creation. `OPENPETE_GPU_TIMERS=1` arms the same zones and also prints the `[gpu-pass]` line |
 | `OPENPETE_PACE_RING=0` | no pace ring and no coarse ring; the bundle then holds neither `pace.oppl` nor `pace-coarse.bin`, and no TICK_SPLIT, EAGER_PLAN or GPU_FRAME record is made unless `--pace-log` is open |
 | `OPENPETE_BUGREPORT_REPLAY_DIR`, `OPENPETE_BUGREPORT_REPLAY_SITE_WAIT`, `OPENPETE_BUGREPORT_REPLAY_WINDOWED` | the replay's scratch directory, park-wait cap (above), and a set value runs the replay in a window instead of headless |
 | `OPENPETE_BUGREPORT_REPLAY_ENV=A,B=V,...` | instrument variables the replay keeps: `NAME` keeps the developer's value, `NAME=VALUE` sets one; set after `env.txt`, each printed as `env kept`. Refused (exit 64): a name outside `OPENPETE_*`, a harness trigger the replay drops, an unset name, and a variable whose consumer writes guest RAM, feeds the pad or the CD timing, or loads mods (`OPENPETE_PLAYER_POSE`, `OPENPETE_FREECAM*`, `OPENPETE_CAMLOCK*`, `OPENPETE_CUSTOM_WARP`, `OPENPETE_CUSTOM_MODE`, `OPENPETE_SKIP_*`, `OPENPETE_LOAD_DELAY`, `OPENPETE_INPUT_*`, `OPENPETE_SYNTH_PADS`, `OPENPETE_MOUSE*`, `OPENPETE_DEVUI_INJECT_MOUSE`, `OPENPETE_REWIND_*`, `OPENPETE_MODS`, `OPENPETE_MODS_DIR`, `OPENPETE_MOD_CHANNEL_MASK`, `OPENPETE_MOD_HOT_RELOAD`, the `*_POKE` fault injectors, `OPENPETE_MODSAVE_FAULT_*`). A kept variable not on that list is unverified as neutral; the row and press-state compares report it if it is not |

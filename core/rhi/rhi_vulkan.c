@@ -2936,9 +2936,11 @@ static bool create_sync_and_commands(rhi_device *dev)
     return true;
 }
 
-/** @brief Create the per-slot timestamp query pools for GPU pass zones when OPENPETE_GPU_TIMERS or OPENPETE_BUGREPORT_GPU is set and supported.
+/** @brief Create the per-slot timestamp query pools for GPU pass zones unless both knobs turn them off or timestamps are unsupported.
  *
- * With both OPENPETE_GPU_TIMERS and OPENPETE_BUGREPORT_GPU unset or 0, or with a graphics queue reporting no
+ * OPENPETE_GPU_TIMERS arms the zones when set nonzero. OPENPETE_BUGREPORT_GPU arms them when set nonzero and,
+ * unset, on every device except a CPU implementation (llvmpipe), where a windowed run presents at
+ * half the rate with the zones armed. With neither knob arming them, or with a graphics queue reporting no
  * timestamp valid bits or a zero timestamp period, dev->gpu_timers stays false
  * and every zone call returns at its flag check; the unsupported case logs
  * one line. Otherwise one pool of RHI_GPU_ZONES_MAX * 2 queries is created per
@@ -2950,10 +2952,11 @@ static bool create_gpu_timers(rhi_device *dev)
 {
     const char *e = rhi_knob("OPENPETE_GPU_TIMERS");
     const char *b = rhi_knob("OPENPETE_BUGREPORT_GPU");   /* the bug report's GPU_FRAME records */
-    if (!(e && *e && *e != '0') && !(b && *b && *b != '0')) return true;   /* off: zero cost */
-
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(dev->phys, &props);
+    const bool timers_on = e && *e && *e != '0';
+    const bool records_on = b ? (*b && *b != '0') : props.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU;
+    if (!timers_on && !records_on) return true;   /* off: zero cost */
     uint32_t qn = 0, valid_bits = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(dev->phys, &qn, NULL);
     if (qn > 0) {

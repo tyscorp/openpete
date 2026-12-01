@@ -1727,6 +1727,6 @@ void openpete_pace_gpu_frame(uint64_t token, int64_t frame_ns, int64_t busy_ns, 
 int openpete_pace_gpu_records_wanted(void)
 {
     static int on = -1;
-    if (on < 0) { const char* e = openpete_config_env("OPENPETE_BUGREPORT_GPU"); on = (e && *e && *e != '0'); }
+    if (on < 0) { const char* e = openpete_config_env("OPENPETE_BUGREPORT_GPU"); on = !(e && *e == '0'); }
     return on;
 }

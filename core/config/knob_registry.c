@@ -2945,13 +2945,16 @@ static const knob_desc_t g_builtin_debug[] = {
       "its pairing state and drawn position, the newest 1024 presents held "
       "in memory and written to a bug report as subtick.bin. Set 0 to drop "
       "the ring."),
-    ENVROW_DEVICE("BUGREPORT_GPU", "Debug", "0",
+    ENVROW_DEVICE("BUGREPORT_GPU", "Debug", "1",
       "Arm the GPU timestamp zones and keep one GPU_FRAME record per "
       "rendered frame in the pace ring (the span from the first zone's start "
       "to the last zone's end, and the sum of the top-level zones), written "
-      "to a bug report in pace.oppl and folded into pace-coarse.bin. Off by "
-      "default: the timestamp writes cost GPU time not yet measured on a "
-      "weak GPU. Set 1 to record. Read at device creation."),
+      "to a bug report in pace.oppl and folded into pace-coarse.bin. On by "
+      "default on a GPU (on and off measured within run-to-run noise in "
+      "presents per second and late ticks); off by default on a CPU Vulkan "
+      "device such as llvmpipe, where the zones halve the present rate. Set 0 "
+      "to drop the zones and the records, 1 to arm them on any device. Read "
+      "at device creation."),
     ENVROW_LATCHED("THREAD_SPLIT", "Debug", "1",
       "Run the sim on a worker thread while the main thread owns the window "
       "and the event pump, so dragging or resizing the window cannot stall "

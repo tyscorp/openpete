@@ -755,8 +755,11 @@ void openpete_pace_eager_plan(uint32_t vbl_index, int64_t t_ns, uint8_t flags,
  * @param zones Zone count. */
 void openpete_pace_gpu_frame(uint64_t token, int64_t frame_ns, int64_t busy_ns, int zones);
 
-/** @brief Return nonzero when OPENPETE_BUGREPORT_GPU asks for GPU_FRAME records (read once).
- * @return 1 when set to a nonzero value, else 0. */
+/** @brief Return nonzero unless OPENPETE_BUGREPORT_GPU turns GPU_FRAME records off (read once).
+ *
+ * Records are written only while the device armed its timestamp zones, which an unset variable
+ * leaves off on a CPU Vulkan device.
+ * @return 0 when the variable starts with '0', else 1 (unset included). */
 int  openpete_pace_gpu_records_wanted(void);
 
 #if defined(__GNUC__) || defined(__clang__)
