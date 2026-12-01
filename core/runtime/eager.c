@@ -194,6 +194,8 @@ static struct {
     op_time_t last_slot;              /* the instant the next span continues after: a fill span's last slot, any other span's last target */
     int       phase;                  /* slots from the next span's first slot to its first scene (op_eager_span_place) */
     int       span_ns;                /* the open fill span's slot count */
+    int       span_ns_lo;             /* floor(tick / slot period): the fewest slots a fill span of the tick takes */
+    int       span_ns_hi;             /* ceil(tick / slot period): the most */
     op_time_t span_at[EAGER_MAX_TARGETS];   /* the open fill span's slot instants */
     int       tslot[EAGER_MAX_TARGETS];     /* the open fill span's scene slots, index into span_at */
     int       world_live;             /* canonical presents are flowing (see the inline gate) */
@@ -1215,6 +1217,8 @@ static void eager_plan(op_time_t now, op_time_t first, op_time_t period,
             memcpy(s_eager.tslot, slot, sizeof(int) * (size_t)s_eager.n);
             memcpy(s_eager.span_at, sp.slots, sizeof(op_time_t) * (size_t)ns);
             s_eager.span_ns = ns;
+            s_eager.span_ns_lo = (int)(OP_TICK_PERIOD_NS / period);
+            s_eager.span_ns_hi = s_eager.span_ns_lo + (OP_TICK_PERIOD_NS % period != 0);
         }
     }
     eager_plan_dbg(now, first_in, span_end, period, &lat, &sp, budget, afford);
@@ -1371,14 +1375,16 @@ static void eager_note_spare(op_time_t now, op_time_t deadline, op_time_t tail)
  * after the last produced one are re-spread over the slots up to the next
  * span's first scene (op_eager_grid_replan), which the carried phase keeps
  * where the plan put it, and their targets are rewritten from the span's
- * slot instants. A raise holds every interval of the span within one slot
- * of the new mean, or the plan stands.
+ * slot instants. A raise puts every interval of the span at the floor or
+ * the ceiling of the new mean, and an append after a plan produced whole
+ * does so on both span lengths the tick can take, or the plan stands.
  * @param m The scenes the room left affords.
  * @return The number of scenes planned after the re-plan. */
 static int eager_fill_replan(int m)
 {
     if (m == s_eager.n - s_eager.i) return s_eager.n;
-    const int n = op_eager_grid_replan(s_eager.tslot, s_eager.i, s_eager.n, m, s_eager.span_ns, s_eager.phase);
+    const int n = op_eager_grid_replan(s_eager.tslot, s_eager.i, s_eager.n, m, s_eager.span_ns, s_eager.phase,
+                                       s_eager.span_ns_lo, s_eager.span_ns_hi);
     for (int q = s_eager.i; q < n; q++) s_eager.target[q] = s_eager.span_at[s_eager.tslot[q]];
     return n;
 }
@@ -1392,14 +1398,17 @@ static int eager_fill_replan(int m)
  * warmup, under a deadline at or after produce_end
  * (the window after the update VBL, which ends the span's production), with
  * at least one instant produced and one left (on a fill span, or none
- * left, when the room adds scenes after the plan): the scenes left are the
+ * left, when the room appends scenes after the plan): the scenes left are the
  * produce guard's count for the room (op_eager_guard_room: the tail cost for
  * the last, the mean for each other). A free span's unproduced instants are
  * re-spaced evenly between the last produced instant and the span's last
  * instant, which stays (op_eager_replan), at no less than eager_free_floor;
  * a fill span's are re-spread over its slots up to the next span's first
- * scene (eager_fill_replan). The produced instants, last_slot and the
- * carried phase are unchanged, so the next span continues on the same grid.
+ * scene (eager_fill_replan), and a raise of its count keeps every interval
+ * of the span at the floor or the ceiling of the slots per scene; an append
+ * after a plan produced whole must do so on both span lengths the tick can
+ * take. The produced instants, last_slot and the carried
+ * phase are unchanged, so the next span continues on the same grid.
  * An even-cadence span on a display grid is never re-planned.
  * @param now The scene boundary instant.
  * @param deadline The deadline the produce call runs under.
@@ -1426,8 +1435,8 @@ static void eager_replan(op_time_t now, op_time_t deadline, op_time_t tail)
  * cost of one more scene would pass the deadline, records which in
  * s_eager.stop, and resumes from the same scene on the next call. The checks
  * run between scenes only, after eager_replan has re-spaced a free or fill
- * span's unproduced instants to the room left, or added scenes after a fill
- * span's produced plan, which a call that finds the plan produced also
+ * span's unproduced instants to the room left, or appended scenes after a
+ * fill span's produced plan, which a call that finds the plan produced also
  * offers. Each produced scene counts in
  * span_made. When the plan's last scene finishes, eager_note_spare records
  * the room left.

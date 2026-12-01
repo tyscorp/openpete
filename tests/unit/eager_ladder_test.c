@@ -1438,6 +1438,16 @@ static void test_even_place(void)
     check(ctl_differs > 0, what);
 }
 
+/** @brief Return nonzero when iv is floor(ns / k) or ceil(ns / k), computed by integer division: the oracle of test_grid_replan_oracle.
+ * @param iv The interval in slots.
+ * @param ns The span's slot count.
+ * @param k The span's scene count, at least 1.
+ * @return Nonzero when iv is one of the two. */
+static int oracle_on_mean(int iv, int ns, int k)
+{
+    return iv == ns / k || iv == (ns + k - 1) / k;
+}
+
 /** @brief Return 1 when the grid re-plan of k scenes of ns slots, i produced and room m, keeps the produced prefix and re-spreads the rest evenly up to the next span's first scene.
  * @param ns The span's slot count.
  * @param k The scenes planned.
@@ -1451,7 +1461,7 @@ static int grid_replan_ok(int ns, int k, int ph_in, int i, int m)
     const int kk = op_eager_grid_spread(ns, ns, k, &phase, base);
     if (i > kk) return 1;
     memcpy(slot, base, sizeof(int) * (size_t)kk);
-    const int n = op_eager_grid_replan(slot, i, kk, m, ns, phase);
+    const int n = op_eager_grid_replan(slot, i, kk, m, ns, phase, ns, ns);
     if (n < i || (n == i && i < kk) || n > i + m || slot[n - 1] >= ns || memcmp(slot, base, sizeof(int) * (size_t)i) != 0)
         return 0;
     int lo = ns * 2, hi = 0;
@@ -1460,9 +1470,9 @@ static int grid_replan_ok(int ns, int k, int ph_in, int i, int m)
         lo = d < lo ? d : lo;
         hi = d > hi ? d : hi;
     }
-    if (n > kk)   /* a raise: every interval of the span within one slot of ns / n */
+    if (n > kk)   /* a raise: every interval of the span the floor or the ceiling of ns / n */
         for (int q = 1; q <= n; q++)
-            if (!op_eager_grid_near((q < n ? slot[q] : ns + phase) - slot[q - 1], ns, n)) return 0;
+            if (!oracle_on_mean((q < n ? slot[q] : ns + phase) - slot[q - 1], ns, n)) return 0;
     return lo >= 1 && hi - lo <= 1;
 }
 
@@ -1486,14 +1496,21 @@ static void test_grid_replan(void)
 {
     int slot[OP_EAGER_LADDER_MAX_AFFORD] = { 0, 2 };
     /* 2 of 5 with room for two more after slot 0: 0, 2, 4, then the next span's 5. */
-    const int n = op_eager_grid_replan(slot, 1, 2, 2, 5, 0);
+    const int n = op_eager_grid_replan(slot, 1, 2, 2, 5, 0, 5, 5);
     check(n == 3 && slot[1] == 2 && slot[2] == 4, "replan: 2 of 5, room 2 after slot 0 gives slots 0 2 4");
     slot[1] = 2;
-    check(op_eager_grid_replan(slot, 1, 2, 0, 5, 0) == 2 && slot[1] == 2, "replan: no room leaves the plan");
-    check(op_eager_grid_replan(slot, 3, 2, 3, 5, 0) == 2, "replan: a produced count past the plan leaves it");
-    /* 1 of 4 produced whole, room 1: one scene added at slot 2, halfway to the next span's 4. */
+    check(op_eager_grid_replan(slot, 1, 2, 0, 5, 0, 5, 5) == 2 && slot[1] == 2, "replan: no room leaves the plan");
+    check(op_eager_grid_replan(slot, 3, 2, 3, 5, 0, 5, 5) == 2, "replan: a produced count past the plan leaves it");
+    /* 1 of 4 produced whole at 120 Hz (spans of 4 or 5), room 1: slot 2 (0 3 on a 5-slot span is on 5 / 2 too). */
     slot[0] = 0;
-    check(op_eager_grid_replan(slot, 1, 1, 1, 4, 0) == 2 && slot[1] == 2, "replan: a produced plan of 1 of 4, room 1, adds slot 2");
+    check(op_eager_grid_replan(slot, 1, 1, 1, 4, 0, 4, 5) == 2 && slot[1] == 2,
+          "replan: a produced plan of 1 of 4, spans of 4 or 5, room 1, adds slot 2");
+    /* 0 2 of 4 produced whole at 144 Hz (spans of 4 or 5), room 1: 2 1 1 is on 4 / 3, 3 1 1 on 5 is not, so no append. */
+    slot[1] = 2;
+    check(op_eager_grid_replan(slot, 2, 2, 1, 4, 0, 4, 5) == 2, "replan: 0 2 of 4, spans of 4 or 5, room 1, stands");
+    /* 0, 3, 6 of 8 produced whole, room 1: no scene at 7 (3, 3, 1, 1). */
+    slot[1] = 3; slot[2] = 6;
+    check(op_eager_grid_replan(slot, 3, 3, 1, 8, 0, 8, 9) == 3, "replan: 0 3 6 of 8 produced whole, room 1, stands");
     int bad = 0, first_ns = 0, first_k = 0, first_m = 0;
     for (int ns = 1; ns <= 32; ns++)
         for (int k = 2; k <= ns; k++)
@@ -1509,7 +1526,18 @@ static void test_grid_replan(void)
     check(bad == 0, what);
 }
 
-/** @brief The grid re-plan as it stood before a raise had to keep the span's produced intervals, the control of test_grid_replan_frac.
+/** @brief Return nonzero when 4bf5fda48's raise test accepts an interval: within one slot of ns / k, |iv * k - ns| <= k.
+ * @param iv The interval in slots.
+ * @param ns The span's slot count.
+ * @param k The span's scene count.
+ * @return Nonzero when the interval is within one slot of ns / k. */
+static int control_near(int iv, int ns, int k)
+{
+    const int e = iv * k - ns;
+    return e <= k && e >= -k;
+}
+
+/** @brief The grid re-plan of 4bf5fda48, the control of test_grid_replan_oracle: it adds scenes after a plan produced whole and accepts a raise whose intervals lie within one slot of the new mean.
  * @param slot The span's scene slots; entries i .. return value - 1 are rewritten.
  * @param i The number of scenes produced.
  * @param n The number of scenes planned.
@@ -1523,65 +1551,139 @@ static int grid_replan_control(int *slot, int i, int n, int m, int ns, int phase
     const int s0 = slot[i - 1], d = ns + phase_next - s0;
     int r = m < ns - 1 - s0 ? m : ns - 1 - s0;
     while (r > 0 && s0 + (int)(((int64_t)r * d + r) / (r + 1)) >= ns) r--;
-    if (r < 1) return n;
+    const int raise = r > n - i;
+    for (; r > n - i && r > 0; r--) {
+        int fits = control_near(d / (r + 1), ns, i + r) && control_near((d + r) / (r + 1), ns, i + r);
+        for (int q = 1; q < i && fits; q++) fits = control_near(slot[q] - slot[q - 1], ns, i + r);
+        if (fits) break;
+    }
+    if (r < 1 || (raise && r == n - i)) return n;
     for (int j = 1; j <= r; j++) slot[i - 1 + j] = s0 + (int)(((int64_t)j * d + r) / (r + 1));
     return i + r;
 }
 
-/** @brief Replay 2-scene fill spans at 144 Hz (4- and 5-slot spans) through a re-plan with i produced and room m, and count the intervals off their span's mean.
+/** @brief One fill replay's counts: spans raised, intervals of raised spans off the oracle's pair, the least and most scenes the re-plan added to a span (negative: removed), and scenes. */
+typedef struct {
+    int raised;
+    int off;
+    int add_lo;
+    int add_hi;
+    int scenes;
+} replan_replay_t;
+
+/** @brief Replay fill spans at hz through the re-plan with i scenes produced (0: the plan produced whole) and room m, and judge every raised span with the oracle.
  *
  * Span s holds the slots from floor(s * R) to floor((s + 1) * R), R =
- * 144 * 37609 / 1125000 refreshes per tick. Each span plans 2 scenes on the
- * carried fill grid (op_eager_grid_spread), then the re-plan runs with the
- * first i scenes produced and room for m more. An interval belongs to the
- * span it starts in and is bad when it lies more than one slot from that
- * span's mean, ns / k, k the span's scenes after the re-plan.
- * @param control Nonzero: the re-plan before the raise check (grid_replan_control).
- * @param i The scenes produced when the re-plan runs.
+ * hz * 37609 / 1125000 refreshes per tick. Each span plans k scenes on the
+ * carried fill grid (op_eager_grid_spread), then the re-plan runs. A span
+ * the re-plan raises to k' scenes has k' intervals, from its first scene to
+ * the next span's first scene; each is off when oracle_on_mean rejects it
+ * at ns and k'. The re-plan is told the tick's span lengths, floor(R) and
+ * ceil(R).
+ * @param control Nonzero: 4bf5fda48's re-plan (grid_replan_control).
+ * @param hz The display refresh.
+ * @param k The scenes the fill plan places.
+ * @param i The scenes produced when the re-plan runs, or 0 for the whole plan.
  * @param m The room in scenes.
- * @param raised Receives the spans whose count the re-plan raised.
- * @param scenes Receives the scenes over the replay.
- * @return The number of bad intervals. */
-static int grid_replan_frac_bad(int control, int i, int m, int *raised, int *scenes)
+ * @param out Receives the counts. */
+static void grid_replan_replay(int control, int hz, int k, int i, int m, replan_replay_t *out)
 {
     enum { SPANS = 2000 };
-    const int64_t num = 144 * 37609, den = 1125000;
-    int phase = 0, bad = 0, prev_ns = 0, prev_k = 0, prev_last = -1;
-    *raised = 0; *scenes = 0;
+    const int64_t num = (int64_t)hz * 37609, den = 1125000;
+    const int ns_lo = (int)(num / den), ns_hi = (int)((num + den - 1) / den);
+    int phase = 0;
+    memset(out, 0, sizeof *out);
+    out->add_lo = OP_EAGER_LADDER_MAX_AFFORD;
+    out->add_hi = -OP_EAGER_LADDER_MAX_AFFORD;
     for (int s = 0; s < SPANS; s++) {
         const int ns = (int)(((s + 1) * num) / den - (s * num) / den);
         int slot[OP_EAGER_LADDER_MAX_AFFORD];
-        const int k0 = op_eager_grid_spread(ns, ns, 2, &phase, slot);
-        const int k = control ? grid_replan_control(slot, i, k0, m, ns, phase)
-                              : op_eager_grid_replan(slot, i, k0, m, ns, phase);
-        *raised += k > k0;
-        *scenes += k;
-        if (prev_last >= 0) bad += !op_eager_grid_near(prev_ns + slot[0] - prev_last, prev_ns, prev_k);
-        for (int q = 1; q < k; q++) bad += !op_eager_grid_near(slot[q] - slot[q - 1], ns, k);
-        prev_ns = ns; prev_k = k; prev_last = slot[k - 1];
+        const int k0 = op_eager_grid_spread(ns, ns, k, &phase, slot);
+        const int ii = i < 1 || i > k0 ? k0 : i;
+        const int k1 = control ? grid_replan_control(slot, ii, k0, m, ns, phase)
+                               : op_eager_grid_replan(slot, ii, k0, m, ns, phase, ns_lo, ns_hi);
+        out->scenes += k1;
+        out->add_lo = k1 - k0 < out->add_lo ? k1 - k0 : out->add_lo;
+        out->add_hi = k1 - k0 > out->add_hi ? k1 - k0 : out->add_hi;
+        if (k1 <= k0) continue;
+        out->raised++;
+        for (int q = 1; q <= k1; q++)
+            out->off += !oracle_on_mean((q < k1 ? slot[q] : ns + phase) - slot[q - 1], ns, k1);
     }
-    return bad;
 }
 
-/** @brief Check the fill re-plan at a fractional slot count: 2 scenes raised toward 3 on 4- and 5-slot spans keep every interval within one slot of its span's mean, where the control does not. */
-static void test_grid_replan_frac(void)
+/** @brief Judge one fill replay case with the oracle and return nonzero when the re-plan passes it.
+ *
+ * Every span the re-plan raises must have every interval at the floor or
+ * the ceiling of ns / k'. Produced whole (i 0), it must also add the same
+ * scenes to every span, whichever of the tick's two lengths it has, so the
+ * count per tick does not flap.
+ * The same case of 4bf5fda48's re-plan (the control) is printed beside it.
+ * @param hz The display refresh.
+ * @param k The scenes the fill plan places.
+ * @param i The scenes produced when the re-plan runs, or 0 for the whole plan.
+ * @param m The room in scenes.
+ * @param verbose Nonzero prints the case's row.
+ * @param raised Accumulates the spans the re-plan raised.
+ * @return Nonzero when the case passes. */
+static int grid_replan_oracle_case(int hz, int k, int i, int m, int verbose, int *raised)
 {
+    replan_replay_t fix, ctl;
+    grid_replan_replay(0, hz, k, i, m, &fix);
+    grid_replan_replay(1, hz, k, i, m, &ctl);
+    *raised += fix.raised;
+    const int ok = fix.off == 0 && (i || fix.add_lo == fix.add_hi);
+    if (verbose)
+        printf("oracle %3d Hz k %d i %d m %d: fix raised %4d off %4d added %d..%d scenes %5d | "
+               "control raised %4d off %4d added %d..%d scenes %5d\n",
+               hz, k, i, m, fix.raised, fix.off, fix.add_lo, fix.add_hi, fix.scenes,
+               ctl.raised, ctl.off, ctl.add_lo, ctl.add_hi, ctl.scenes);
+    if (!ok) {
+        char what[200];
+        snprintf(what, sizeof what, "replan oracle: %d Hz k %d, %d produced (0 whole), room %d: %d intervals off, "
+                 "added %d..%d", hz, k, i, m, fix.off, fix.add_lo, fix.add_hi);
+        check(0, what);
+    }
+    return ok;
+}
+
+/** @brief Check the fill re-plan against the floor-or-ceiling oracle at 240, 165, 144 and 120 Hz for k 1 to 6 and room 1 to 8, with the plan produced whole and with its first one or two scenes produced, and that 4bf5fda48's re-plan fails it.
+ *
+ * The control must fail at the produced-whole cases 240 Hz k 3, 165 Hz k 2
+ * and 144 Hz k 2, room 1: off intervals at the first two, and at 144 Hz a
+ * count that flaps between 2 and 3 (2, 1, 1 on a 4-slot span is on the
+ * pair of 4 / 3). It must also fail 240 Hz k 3 with two scenes produced
+ * and room 2: 0 and 3 of 8 produced, a raise to 4 places 5 and 6, whose
+ * produced interval of 3 is within one slot of 8 / 4 but off its pair.
+ * @param verbose Nonzero prints a row per case. */
+static void test_grid_replan_oracle(int verbose)
+{
+    static const int hzs[] = { 240, 165, 144, 120 };
     char what[200];
-    int raised = 0, scenes = 0;
-    /* The plan produced whole (slots 0, 3 of 5; 0, 2 of 4), room for one more. */
-    int bad = grid_replan_frac_bad(0, 2, 1, &raised, &scenes);
-    snprintf(what, sizeof what, "replan frac: 2 of 4/5 produced whole, room 1: %d bad intervals, %d of 2000 spans raised, "
-             "%d scenes", bad, raised, scenes);
-    check(bad == 0 && raised > 0 && raised < 2000, what);
-    const int ctl = grid_replan_frac_bad(1, 2, 1, &raised, &scenes);
-    snprintf(what, sizeof what, "replan frac control: the unchecked raise leaves %d bad intervals (%d spans raised)",
-             ctl, raised);
-    check(ctl > 0 && raised == 2000, what);
-    /* Only the first scene produced, room for two: every span on the grid of 3 (0 2 4 of 5, 0 2 3 of 4). */
-    bad = grid_replan_frac_bad(0, 1, 2, &raised, &scenes);
-    snprintf(what, sizeof what, "replan frac: 2 of 4/5 with the first produced, room 2: %d bad intervals, %d spans raised, "
-             "%d scenes", bad, raised, scenes);
-    check(bad == 0 && raised == 2000 && scenes == 6000, what);
+    int bad = 0, raised[3] = { 0, 0, 0 };
+    for (int h = 0; h < 4; h++)
+        for (int k = 1; k <= 6; k++)
+            for (int m = 1; m <= 8; m++)
+                for (int i = 0; i <= 2; i++) bad += !grid_replan_oracle_case(hzs[h], k, i, m, verbose, &raised[i]);
+    snprintf(what, sizeof what, "replan oracle: %d failing cases; spans raised: %d produced whole, %d with one "
+             "scene produced, %d with two", bad, raised[0], raised[1], raised[2]);
+    check(bad == 0 && raised[0] > 0 && raised[1] > 0 && raised[2] > 0, what);
+    /* 120 Hz k 1 produced whole, room 1: every span gains one (2 2 of 4, 3 2 of 5); 144 Hz k 2: none. */
+    replan_replay_t r120, r144;
+    grid_replan_replay(0, 120, 1, 0, 1, &r120);
+    grid_replan_replay(0, 144, 2, 0, 1, &r144);
+    snprintf(what, sizeof what, "replan oracle: 120 Hz k 1 whole adds %d..%d, 144 Hz k 2 whole adds %d..%d",
+             r120.add_lo, r120.add_hi, r144.add_lo, r144.add_hi);
+    check(r120.add_lo == 1 && r120.add_hi == 1 && r144.add_lo == 0 && r144.add_hi == 0, what);
+    static const int named[][4] = { { 240, 3, 0, 1 }, { 165, 2, 0, 1 }, { 144, 2, 0, 1 }, { 240, 3, 2, 2 } };
+    for (int c = 0; c < 4; c++) {
+        replan_replay_t ctl;
+        grid_replan_replay(1, named[c][0], named[c][1], named[c][2], named[c][3], &ctl);
+        snprintf(what, sizeof what, "replan oracle control: %d Hz k %d, %d produced (0 whole), room %d: %d intervals "
+                 "off, added %d..%d", named[c][0], named[c][1], named[c][2], named[c][3], ctl.off, ctl.add_lo,
+                 ctl.add_hi);
+        check(ctl.off > 0 || (!named[c][2] && ctl.add_lo != ctl.add_hi), what);
+    }
 }
 
 /** @brief Run a stall through a grid fill controller and return the spans from the stall's end until the plan is full again.
@@ -2009,7 +2111,7 @@ int main(int argc, char **argv)
     test_spread_fractional(argc > 1 && !strcmp(argv[1], "replay"));
     test_even_place();
     test_grid_replan();
-    test_grid_replan_frac();
+    test_grid_replan_oracle(argc > 1 && !strcmp(argv[1], "oracle"));
     test_fill_count();
     test_fill_recovery();
     test_fill_cut_causes();

@@ -234,8 +234,11 @@ the next drawing VBL and `produce_end` that of the non-drawing VBL between
    before it, `budget / tail` when the tail is known, else the slot count.
    `OPENPETE_EAGER_AFFORD` overrides it and, like `OPENPETE_EAGER_LEVEL`,
    turns the re-plan off. The fill re-plan raises a span's count only to a
-   count whose mean, `ns / k`, every interval of the span lies within one
-   slot of (`op_eager_grid_replan`); otherwise the plan stands.
+   count `k` at which every interval of the span is `floor(ns / k)` or
+   `ceil(ns / k)`; a scene appended after a plan produced whole must keep
+   that on both span lengths the tick can take, `floor` and `ceil` of the
+   tick over the slot period, so a tick's count never depends on its span's
+   length (`op_eager_grid_replan`); otherwise the plan stands.
 4. Level, vsync on (the divisor ladder, `op_eager_ladder_step`,
    `openpete_eager_ladder.h:71-92`). `need = ceil(slots / afford)`. A
    shortfall is `need` above the standing level, or a previous span cut
