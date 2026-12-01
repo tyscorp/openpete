@@ -3925,7 +3925,7 @@ static void tc_draw_anim(rhi_pipeline *p, int arena, int pass_sel,
  * member. The depth prepass and key slots draw every face. */
 
 void *openpete_tercache_material_pipe(void **pslot, int variant, int slot,
-                                      const uint32_t *frag, size_t frag_words,
+                                      const uint32_t *frag, size_t frag_words, uint64_t frag_hash,
                                       const char *owner, int mat_index, int chain_module,
                                       unsigned generation)
 {
@@ -3944,6 +3944,7 @@ void *openpete_tercache_material_pipe(void **pslot, int variant, int slot,
     d.terrain_cells = (variant >= 3);
     d.tex_ssbo_set2 = true;   /* the stock layout: the cache binds set 2 once per draw */
     d.push_const_size = sizeof(tc_pc);
+    d.frag_words_hash = frag_hash;
     switch (slot) {
         case 1: d.stencil = RHI_STENCIL_MARK; break;
         case 2: d.stencil = RHI_STENCIL_TEST_ZERO; break;
@@ -4000,8 +4001,8 @@ static int tc_bind_material(int bucket, int variant, int slot,
         goto draw_stock;
     rhi_pipe_site_visit(RHI_PIPE_SITE_TERRAIN_MATERIAL, 1);
     if (!openpete_tercache_material_pipe(mg.pipeline_slot, variant, slot, mg.frag_spv,
-                                         mg.frag_words, mg.owner, mg.index, mg.chain_module,
-                                         mg.generation))
+                                         mg.frag_words, mg.frag_hash, mg.owner, mg.index,
+                                         mg.chain_module, mg.generation))
         goto draw_stock;
     {
         if (!openpete_native_material_ubo()) goto draw_stock;   /* no uniform source yet */

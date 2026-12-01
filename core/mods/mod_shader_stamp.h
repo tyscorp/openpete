@@ -56,6 +56,15 @@ int openpete_mod_shader_stamp_write(const char* stamp_path, const char* key,
  * @return 1 when current, 0 otherwise (missing, another key, no deps line, a file changed, read or appeared). */
 int openpete_mod_shader_stamp_current(const char* stamp_path, const char* key);
 
+/** @brief Call a function with the path of every dependency line of a stamp, in file order, without checking any file.
+ *
+ * @param stamp_path The stamp file.
+ * @param fn Called once per dependency path.
+ * @param ud Passed to @p fn.
+ * @return The number of dependency lines, or -1 when the stamp does not read. */
+int openpete_mod_shader_stamp_each_dep(const char* stamp_path, void (*fn)(void* ud, const char* path),
+                                       void* ud);
+
 /** @brief Hash the shader interface a prebuilt module must match: the mod API version and every `.glsl` under `<sdk_dir>/shaders`, name and content, in strcmp order.
  *
  * @param sdk_dir The staged SDK root.

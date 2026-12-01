@@ -23438,7 +23438,8 @@ static unsigned nr_precompile_material(int i, void (*pump)(void*)) {
         if (openpete_mods_material_enum_terrain(i, idx, &tm) != 0) continue;
         openpete_tercache_material_pipe(tm.pipeline_slot, idx / OPENPETE_MATERIAL_TER_SLOTS,
                                         idx % OPENPETE_MATERIAL_TER_SLOTS, tm.frag_spv,
-                                        tm.frag_words, tm.owner, i, -1, tm.generation);
+                                        tm.frag_words, tm.frag_hash, tm.owner, i, -1,
+                                        tm.generation);
         n++;
         if (pump) pump(NULL);
     }
@@ -23479,7 +23480,7 @@ static unsigned nr_precompile_chains(void (*pump)(void*)) {
          idx++, n++) {
         openpete_tercache_material_pipe(tm.pipeline_slot, idx / OPENPETE_MATERIAL_TER_SLOTS,
                                         idx % OPENPETE_MATERIAL_TER_SLOTS, tm.frag_spv, tm.frag_words,
-                                        tm.owner, -1, m, tm.generation);
+                                        tm.frag_hash, tm.owner, -1, m, tm.generation);
         if (pump) pump(NULL);
     }
     return n;

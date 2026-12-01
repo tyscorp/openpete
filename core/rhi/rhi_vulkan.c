@@ -536,6 +536,8 @@ struct rhi_device {
     bool                     cpool_paused; /* rhi_compile_pool_pause: the pool starts paused */
     bool                     cpool_low;    /* rhi_compile_pool_low: the pool starts on its low workers */
     uint64_t                 pipe_serial; /* the last registry serial handed out (registry_link) */
+    struct emb_stage_facts  *emb_facts;  /* per embedded stage: its hash and constant ids
+                                          * (stage_facts); owned, display owner only */
     VkQueue                  gfx_queue;
     char                     device_name[256];
     char                     driver_version[64];
@@ -4722,6 +4724,7 @@ void rhi_destroy(rhi_device *dev)
     swapchain_census_log(dev);
     rhi_compile_pool_stop(dev);   /* no thread may use the cache or the device past here */
     described_free(dev);
+    free(dev->emb_facts);
     rhi_pc_report();
     /* A creation that failed before vkCreateDevice (no surface, no
      * qualifying physical device) has no device-level object to destroy. */
@@ -10222,6 +10225,44 @@ static rhi_compile_job *job_make(const rhi_pipeline_desc *desc,
     return job;
 }
 
+/* The content hash and specialization-constant ids of one embedded stage,
+ * an entry of rhi_device.emb_facts indexed as g_rhi_embedded_shaders: a
+ * blob is static and never changes, so its address names its bytes for the
+ * life of the process and each one is hashed once. Display owner only: its
+ * one reader and writer is rhi_compile_job_new, which the seam checks, and
+ * the compile pool reads only the facts copied into a job. */
+struct emb_stage_facts {
+    uint64_t hash;
+    uint32_t ids;
+    bool     known;
+};
+
+/** @brief Return a stage's content hash (rhi_pc_bytes_hash) and specialization-constant ids, from the device's embedded-stage memo when the bytes are an embedded blob.
+ *
+ * Bytes read from OPENPETE_SHADER_DIR or copied mod words are not in the
+ * table and are hashed on every call. Display owner only.
+ * @param dev Device holding the memo, allocated here on first use.
+ * @param b The stage bytes, or NULL.
+ * @param n Their count.
+ * @param ids Receives the constant ids (rhi_pc_spec_ids).
+ * @return The hash. */
+static uint64_t stage_facts(rhi_device *dev, const void *b, size_t n, uint32_t *ids)
+{
+    unsigned i = 0;
+    while (b && i < g_rhi_embedded_shader_count && (const void *)g_rhi_embedded_shaders[i].data != b) i++;
+    const bool embedded = b && i < g_rhi_embedded_shader_count && n == g_rhi_embedded_shaders[i].size;
+    if (embedded && !dev->emb_facts)
+        dev->emb_facts = calloc(g_rhi_embedded_shader_count, sizeof *dev->emb_facts);
+    if (!embedded || !dev->emb_facts) {
+        *ids = rhi_pc_spec_ids(b, n);
+        return rhi_pc_bytes_hash(b, n);
+    }
+    struct emb_stage_facts *f = &dev->emb_facts[i];
+    if (!f->known) *f = (struct emb_stage_facts){ rhi_pc_bytes_hash(b, n), rhi_pc_spec_ids(b, n), true };
+    *ids = f->ids;
+    return f->hash;
+}
+
 void rhi_compile_job_set_slot_contest(rhi_compile_job *job, int on)
 {
     if (job) job->slot_contest = on ? VK_TRUE : VK_FALSE;
@@ -10238,15 +10279,17 @@ rhi_compile_job *rhi_compile_job_new(rhi_device *dev, const rhi_pipeline_desc *d
     rhi_compile_job *job = job_make(desc, vert_words, vert_n, frag_words, frag_n, variant,
                                     generation, epoch);
     if (!job) return NULL;
-    job->info = (pipe_stage_info){
-        .desc_hash = rhi_pc_desc_hash(&job->desc),
-        .vs_hash = rhi_pc_bytes_hash(job->vb, job->vbn),
-        .fs_hash = rhi_pc_bytes_hash(job->fb, job->fbn),
-        .vs_ids = rhi_pc_spec_ids(job->vb, job->vbn),
-        .fs_ids = rhi_pc_spec_ids(job->fb, job->fbn),
-        .wvs_hash = job->wb ? rhi_pc_bytes_hash(job->wb, job->wbn) : 0u,
-        .wvs_ids = rhi_pc_spec_ids(job->wb, job->wbn),
-    };
+    pipe_stage_info *in = &job->info;
+    in->desc_hash = rhi_pc_desc_hash(&job->desc);
+    in->vs_hash = stage_facts(dev, job->vb, job->vbn, &in->vs_ids);
+    if (frag_words && desc->frag_words_hash) {
+        in->fs_hash = desc->frag_words_hash;
+        in->fs_ids = rhi_pc_spec_ids(job->fb, job->fbn);
+    } else {
+        in->fs_hash = stage_facts(dev, job->fb, job->fbn, &in->fs_ids);
+    }
+    in->wvs_hash = stage_facts(dev, job->wb, job->wbn, &in->wvs_ids);
+    if (!job->wb) in->wvs_hash = 0u;
     return job;
 }
 

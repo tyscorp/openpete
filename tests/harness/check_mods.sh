@@ -1701,8 +1701,8 @@ fi # section games: shaders
 # movie. At tick 150 prep-ok is enabled and prep-cancel is enabled and
 # disabled in the same drain; at 250 prep-bad (its scale.frag broken) is
 # enabled. Pass: the applying line; prep-ok waits on the prepare worker,
-# enters with 0 glslang runs on the sim thread and ENABLEs at or after its
-# request tick; prep-bad's broken rows are skipped with the
+# enters with 0 glslang runs on the sim thread, installs the shader the
+# worker built and parked, and ENABLEs at or after its request tick; prep-bad's broken rows are skipped with the
 # registration-time error and the mod still ENABLEs (a failed [[material]]
 # row never disables a mod); prep-cancel's pending enable is cancelled and
 # it never ENABLEs; the session's count of glslang runs after the first
@@ -1747,6 +1747,11 @@ if grep -q 'live toggle: "prep-ok" waits for its shader compile on the prepare w
     ok "prep-ok waited on the prepare worker and entered on cache hits"
 else
     bad "prep-ok did not enter through the prepare worker with 0 sim-thread compiles (see $WORK/prepare.log)"
+fi
+if grep -q "prep-ok: shader shaders/scale.frag: installed as prepared" "$WORK/prepare.log"; then
+    ok "prep-ok installed the shader the prepare worker built (no cache reload at entry)"
+else
+    bad "prep-ok did not install its prepared shader (see $WORK/prepare.log)"
 fi
 pt=$(sed -n 's/.*live toggle: prep-ok ENABLED (tick \([0-9]*\)).*/\1/p' "$WORK/prepare.log" | head -1)
 if [ -n "$pt" ] && [ "$pt" -ge 150 ]; then ok "prep-ok ENABLED at tick $pt (requested 150)"

@@ -1342,6 +1342,11 @@ typedef struct rhi_pipeline_desc {
                                  * RGBA32_UINT for a target made by
                                  * rhi_create_render_target_format with that
                                  * format (blend must be RHI_BLEND_NONE)      */
+    uint64_t       frag_words_hash; /* rhi_pc_bytes_hash of the fragment words
+                                 * passed beside this desc, computed by their
+                                 * producer; 0 = hash them at job making.
+                                 * Read only with fragment words; not part of
+                                 * rhi_pc_desc_hash.                          */
 } rhi_pipeline_desc;
 
 /** @brief Create a single-instance host-visible vertex buffer, updated by map and memcpy.

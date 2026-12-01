@@ -412,6 +412,7 @@ int openpete_native_lazy_pipe(const struct rhi_pipeline_desc *desc,
  *             3 alpha, 4 add, 5 subtract.
  * @param frag Terrain-profile fragment SPIR-V words.
  * @param frag_words Their count.
+ * @param frag_hash Their rhi_pc_bytes_hash from their producer, or 0 to hash them here.
  * @param owner Owning mod id for the failure log, or NULL.
  * @param mat_index The material's registry index.
  * @param chain_module The combined module whose slot @p pslot is, or -1 for a material's.
@@ -419,7 +420,7 @@ int openpete_native_lazy_pipe(const struct rhi_pipeline_desc *desc,
  * @return The pipeline (an rhi_pipeline*), or NULL when the slot failed,
  *         the build was queued or is pending, or the cache has no device. */
 void *openpete_tercache_material_pipe(void **pslot, int variant, int slot,
-                                      const uint32_t *frag, size_t frag_words,
+                                      const uint32_t *frag, size_t frag_words, uint64_t frag_hash,
                                       const char *owner, int mat_index, int chain_module,
                                       unsigned generation);
 

@@ -2683,6 +2683,7 @@ typedef struct {
     char id[MOD_ID_MAX];          /* its mod, for log lines */
     char dir[MOD_PATH_MAX];       /* its mod's directory */
     char path[160];               /* mod-relative */
+    int  pin;                     /* its mod's api pin */
 } prep_item_t;
 
 /* The shader prepare job's argument, owned by the job. */
@@ -2691,14 +2692,19 @@ typedef struct {
     prep_item_t* items;
 } prep_shaders_t;
 
-/** @brief Append one shader to a prepare list unless it is listed already.
+/** @brief Append one shader to a prepare list, or with @p once only when it is not listed already.
  *
+ * Each listed item parks one built shader for one registration at entry
+ * (openpete_mods_shader_prepare), so a path two [[material]] rows register
+ * is listed twice.
  * @param ps The list.
  * @param mod The shader's mod.
  * @param path Its mod-relative path.
+ * @param once Nonzero to skip a path already listed for this mod.
  * @return 0, or -1 on allocation failure. */
-static int prep_add(prep_shaders_t* ps, const struct openpete_mod* mod, const char* path) {
-    for (int i = 0; i < ps->n; i++)
+static int prep_add(prep_shaders_t* ps, const struct openpete_mod* mod, const char* path,
+                    int once) {
+    for (int i = 0; once && i < ps->n; i++)
         if (strcmp(ps->items[i].path, path) == 0 && strcmp(ps->items[i].dir, mod->dir) == 0)
             return 0;
     if (ps->n == ps->cap) {
@@ -2712,6 +2718,7 @@ static int prep_add(prep_shaders_t* ps, const struct openpete_mod* mod, const ch
     snprintf(it->id, sizeof it->id, "%s", mod->id);
     snprintf(it->dir, sizeof it->dir, "%s", mod->dir);
     snprintf(it->path, sizeof it->path, "%s", path);
+    it->pin = (int)mod->api_pin;
     return 0;
 }
 
@@ -2727,8 +2734,8 @@ static void prep_collect(const struct openpete_mod* mod, prep_shaders_t* ps, int
     if (mod->entered || depth > MOD_PREP_DEPTH) return;
     for (int i = 0; i < mod_mat_count(mod); i++) {
         const mod_material_row_t* r = mod_mat_at(mod, i);
-        if (r->frag[0]) (void)prep_add(ps, mod, r->frag);
-        if (r->vert[0]) (void)prep_add(ps, mod, r->vert);
+        if (r->frag[0]) (void)prep_add(ps, mod, r->frag, 0);
+        if (r->vert[0]) (void)prep_add(ps, mod, r->vert, 0);
     }
     if (mod->dl) {
         char dir[MOD_PATH_MAX + 16], rel[160];
@@ -2737,7 +2744,7 @@ static void prep_collect(const struct openpete_mod* mod, prep_shaders_t* ps, int
         const int n = openpete_mod_shader_list_dir_sorted(dir, ".vert;.frag", names, 64);
         for (int i = 0; i < n; i++) {
             snprintf(rel, sizeof rel, "shaders/%.127s", names[i]);
-            (void)prep_add(ps, mod, rel);
+            (void)prep_add(ps, mod, rel, 1);
         }
     }
     for (int d = 0; d < mod_dep_count(mod); d++) {
@@ -2763,7 +2770,7 @@ static int mod_entry_neutral(const struct openpete_mod* mod, int depth) {
     return 1;
 }
 
-/** @brief Prepare-worker step: warm the compile cache of every listed shader (openpete_mods_shader_prepare).
+/** @brief Prepare-worker step: build and park every listed shader for the entry (openpete_mods_shader_prepare).
  *
  * @param arg The prep_shaders_t.
  * @return The number of shaders that failed to build. */
@@ -2772,7 +2779,7 @@ static int prep_shaders_run(void* arg) {
     int failed = 0;
     for (int i = 0; i < ps->n; i++)
         if (openpete_mods_shader_prepare(ps->items[i].id, ps->items[i].dir,
-                                         ps->items[i].path) != 0)
+                                         ps->items[i].path, ps->items[i].pin) != 0)
             failed++;
     return failed;
 }
@@ -2819,10 +2826,11 @@ static void prep_start(struct openpete_mod* mod) {
  *
  * A neutral entry (mod_entry_neutral) with shaders to compile queues a
  * prepare job on the mod prepare worker and the request stays queued until
- * the job is done; the entry then compiles nothing on this thread, and a
- * compile the worker failed fails again from its memo with the same log
- * lines. A mutative entry runs at once and compiles here, so it lands on
- * the tick its enable was drained on.
+ * the job is done; the entry then installs the shaders the worker built
+ * and parked (openpete_mods_shader_prepare) and compiles nothing on this
+ * thread, and a compile the worker failed fails again from its memo with
+ * the same log lines. A mutative entry runs at once and compiles here, so
+ * it lands on the tick its enable was drained on.
  * @param mod The mod, not yet entered.
  * @param cur The request; its prep_logged gates the wait notice.
  * @return 1 while the prepare runs, 0 when entered, -1 when entry failed. */

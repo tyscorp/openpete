@@ -112,6 +112,22 @@ int openpete_mod_shader_stamp_current(const char* stamp_path, const char* key) {
     return ok && n >= 0 && line_no == n + 2;
 }
 
+int openpete_mod_shader_stamp_each_dep(const char* stamp_path, void (*fn)(void* ud, const char* path),
+                                       void* ud) {
+    char* text = openpete_mod_glsl_read_file(stamp_path, NULL);
+    if (!text) return -1;
+    int n = 0, line_no = 0;
+    for (char* line = text; *line; line_no++) {
+        char* nl = strchr(line, '\n');
+        if (nl) *nl = '\0';
+        const char* sp = line_no >= 2 ? strchr(line, ' ') : NULL;
+        if (sp && sp[1]) { fn(ud, sp + 1); n++; }
+        line = nl ? nl + 1 : line + strlen(line);
+    }
+    free(text);
+    return n;
+}
+
 void openpete_mod_shader_interface_hash(const char* sdk_dir, unsigned api_ver, char out_hex[65]) {
     openpete_sha256_ctx hc;
     openpete_sha256_init(&hc);

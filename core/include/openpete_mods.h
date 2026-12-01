@@ -1811,19 +1811,24 @@ const char* openpete_mods_sdk_dir(void);
  * @return The handle, an index that stays valid until the owner is swept,
  *         or -1 on failure. */
 int openpete_mods_shader_register(openpete_mod_t* self, const char* path);
-/** @brief Warm the compile cache of one shader source off the sim thread: build every module registration would, write the cache, and keep nothing.
+/** @brief Build one shader source off the sim thread for a live enable's entry: every module registration would build, through the same cache files, kept for the entry.
  *
- * Runs on the mod prepare worker before a live enable's entry, which then
- * takes cache hits. Compiles the same modules through the same cache files
- * as openpete_mods_shader_register; a failed compile is logged by the entry
- * and remembered, so the entry fails it without a second glslang run. A
- * source that does not read (a prebuilt) is left to the entry.
+ * Runs on the mod prepare worker before the entry. The built shader is
+ * parked with the size and modification time of its source and of every
+ * file its stamps list, read before the stamps are checked again; the
+ * entry's openpete_mods_shader_register of the same path installs it when
+ * none of those files changed, else builds it from the cache. A shader
+ * whose entry logs a failure or refusal is not parked; a failed compile is
+ * logged by the entry and remembered, so the entry fails it without a
+ * second glslang run. A source that does not read (a prebuilt) is left to
+ * the entry.
  * @param id The owning mod's id, for log lines.
  * @param mod_dir The mod's directory.
  * @param path Shader source path relative to the mod directory.
+ * @param pin The owning mod's api pin (openpete_mods_api_pin_of).
  * @return 0, or -1 when a module failed to build or the path is refused. */
-int openpete_mods_shader_prepare(const char* id, const char* mod_dir, const char* path);
-/** @brief Drop the prepare worker's remembered compile failures under a mod directory, after the entry they served.
+int openpete_mods_shader_prepare(const char* id, const char* mod_dir, const char* path, int pin);
+/** @brief Drop the prepare worker's remembered compile failures and unused parked shaders under a mod directory, after the entry they served.
  *
  * @param mod_dir The mod's directory. */
 void openpete_mods_shader_prepare_forget(const char* mod_dir);
@@ -2532,6 +2537,7 @@ int  openpete_mods_material_terrain_pass_mask(int pass, uint32_t mask[8]);
 typedef struct {
     const uint32_t* frag_spv;    /* the OP_PROFILE_TERRAIN module          */
     size_t          frag_words;
+    uint64_t        frag_hash;   /* FNV-1a 64 of its bytes (rhi_pc_bytes_hash), 0 = not known */
     void**          pipeline_slot; /* cached rhi_pipeline* for this variant */
     openpete_mod_cdata_t frag_cdata; /* the terrain module's moved tables     */
     const char*     owner;
