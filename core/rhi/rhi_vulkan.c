@@ -1596,6 +1596,27 @@ static rhi_pipe_features query_pipe_features(VkPhysicalDevice phys, bool cc, boo
     return out;
 }
 
+/** @brief Whether library-linked pipelines also get a link-time-optimized link on this device.
+ *
+ * OPENPETE_PIPELINE_LTO starting with 0 declines and any other set value
+ * takes the link; unset or "auto" declines on the AMD proprietary driver,
+ * whose optimized link of the terrain pipelines faults on an RDNA2
+ * integrated GPU whatever the shader while its fast link runs, and takes
+ * the link on every other driver.
+ * @param phys The physical device whose driver id is read.
+ * @return true when the optimized link is taken. */
+static bool pipeline_lto_wanted(VkPhysicalDevice phys)
+{
+    const char *e = rhi_knob("OPENPETE_PIPELINE_LTO");
+    if (e && *e && strcmp(e, "auto") != 0) return *e != '0';
+    VkPhysicalDeviceDriverProperties drv = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
+    VkPhysicalDeviceProperties2 props2 = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &drv };
+    vkGetPhysicalDeviceProperties2(phys, &props2);
+    return drv.driverID != VK_DRIVER_ID_AMD_PROPRIETARY;
+}
+
 /** @brief Select the pipeline extensions a device offers, record them, and log the pipeline feature report.
  *
  * VK_EXT_pipeline_creation_feedback is enabled when listed (it adds a
@@ -1610,8 +1631,8 @@ static rhi_pipe_features query_pipe_features(VkPhysicalDevice phys, bool cc, boo
  * OPENPETE_PIPELINE_LIBRARY starting with 0 declines the pair, so every
  * pipeline is created whole, for an A/B against the library path. With the
  * library path on, its pipelines are also linked with link-time
- * optimization (rhi_pipeline_lto_step) unless OPENPETE_PIPELINE_LTO starts
- * with 0, which keeps the fast links for an A/B. The report line also names
+ * optimization (rhi_pipeline_lto_step) as pipeline_lto_wanted decides. The
+ * report line also names
  * extendedDynamicState3PolygonMode, queried only.
  * @param dev Device whose phys is read and has_creation_feedback,
  *            has_cache_control, has_gpl and has_lto are written.
@@ -1639,8 +1660,7 @@ static uint32_t pipeline_exts_select(rhi_device *dev, const VkExtensionPropertie
     dev->has_creation_feedback = fb_listed && !declined;
     dev->has_cache_control = cc_ext && f.cache_control && !declined;
     dev->has_gpl = gpl && f.gpl && f.gpl_fast_link && !gpl_declined;
-    const char *o_env = rhi_knob("OPENPETE_PIPELINE_LTO");
-    dev->has_lto = dev->has_gpl && !(o_env && *o_env == '0');
+    dev->has_lto = dev->has_gpl && pipeline_lto_wanted(dev->phys);
     if (dev->has_creation_feedback) out[k++] = k_fb;
     if (dev->has_cache_control) out[k++] = k_cc;
     if (dev->has_gpl) { out[k++] = k_pl; out[k++] = k_gpl; }
