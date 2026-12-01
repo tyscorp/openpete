@@ -73,6 +73,7 @@
  * `eager_ladder_test replay` prints the per-row table. */
 
 #include "openpete_eager_ladder.h"
+#include "openpete_time.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -1686,6 +1687,175 @@ static void test_grid_replan_oracle(int verbose)
     }
 }
 
+/** @brief A grid re-plan under test, with op_eager_grid_replan's parameters. */
+typedef int (*grid_replan_fn)(int *slot, int i, int n, int m, int ns, int phase_next, int ns_lo, int ns_hi);
+
+/** @brief Run 4bf5fda48's re-plan (grid_replan_control) with op_eager_grid_replan's parameters; it ignores the tick's span lengths.
+ * @param slot The span's scene slots; entries i .. return value - 1 are rewritten.
+ * @param i The number of scenes produced.
+ * @param n The number of scenes planned.
+ * @param m The scenes the room left affords.
+ * @param ns The span's slot count.
+ * @param phase_next The next span's first scene, in slots past the span's last slot plus one.
+ * @param ns_lo The fewest slots a span of the tick takes; unread.
+ * @param ns_hi The most slots a span of the tick takes; unread.
+ * @return The number of scenes planned after the re-plan. */
+static int grid_replan_control_spans(int *slot, int i, int n, int m, int ns, int phase_next, int ns_lo, int ns_hi)
+{
+    (void)ns_lo;
+    (void)ns_hi;
+    return grid_replan_control(slot, i, n, m, ns, phase_next);
+}
+
+/** @brief One re-plan case: a fill plan of k scenes on a span of ns slots at phase ph, i produced, room m, the tick's span lengths ns_lo and ns_hi. */
+typedef struct {
+    int ns;
+    int k;
+    int ph;
+    int i;
+    int m;
+    int ns_lo;
+    int ns_hi;
+} replan_case_t;
+
+/** @brief Run one re-plan case and return the scenes it adds to the plan (negative: removes), or a value below -OP_EAGER_LADDER_MAX_AFFORD when the case breaks a property.
+ *
+ * The plan is op_eager_grid_spread's k scenes at phase ph, and the next
+ * span's first scene lies at ns + its carried phase. With nothing produced
+ * (i 0) the plan must stand unchanged. Otherwise the produced prefix stays,
+ * the count lies from i (i + 1 when scenes are left) to i + m, the slots
+ * ascend below ns, the run from the last produced scene to the next span's
+ * first scene is split into intervals that differ by at most one slot, and
+ * a count at or above the plan's puts every interval of the span, the last
+ * one (to the next span's first scene) included, at the floor or the
+ * ceiling of ns over the count (oracle_on_mean).
+ * @param fn The re-plan under test.
+ * @param c The case.
+ * @return The scenes added, or a value below -OP_EAGER_LADDER_MAX_AFFORD on a failure. */
+static int replan_case_run(grid_replan_fn fn, const replan_case_t *c)
+{
+    enum { BAD = -2 * OP_EAGER_LADDER_MAX_AFFORD };
+    int base[OP_EAGER_LADDER_MAX_AFFORD], slot[OP_EAGER_LADDER_MAX_AFFORD], phase = c->ph;
+    const int kk = op_eager_grid_spread(c->ns, c->ns, c->k, &phase, base);
+    memcpy(slot, base, sizeof(int) * (size_t)kk);
+    const int n = fn(slot, c->i, kk, c->m, c->ns, phase, c->ns_lo, c->ns_hi);
+    if (c->i < 1) return n == kk && memcmp(slot, base, sizeof(int) * (size_t)kk) == 0 ? 0 : BAD;
+    if (n < c->i || (n == c->i && c->i < kk) || n > c->i + c->m || slot[n - 1] >= c->ns ||
+        memcmp(slot, base, sizeof(int) * (size_t)c->i) != 0)
+        return BAD;
+    int lo = 2 * c->ns, hi = 0;
+    for (int q = c->i; q <= n; q++) {
+        const int d = (q < n ? slot[q] : c->ns + phase) - slot[q - 1];
+        lo = d < lo ? d : lo;
+        hi = d > hi ? d : hi;
+    }
+    if (lo < 1 || hi - lo > 1) return BAD;
+    for (int q = 1; q <= n && n >= kk; q++)
+        if (!oracle_on_mean((q < n ? slot[q] : c->ns + phase) - slot[q - 1], c->ns, n)) return BAD;
+    return n - kk;
+}
+
+/** @brief Return nonzero when a case of a plan produced whole on a span of ns_lo slots adds the same scenes as the same case on a span of ns_hi slots, at a phase neither length clamps.
+ *
+ * Whether a tick gains a scene must not depend on which of its two span
+ * lengths it has, or the count per tick alternates. A phase above
+ * floor(ns / k) - 1 of either length is clamped by op_eager_grid_spread and
+ * plans a different grid on the two lengths, and is skipped.
+ * @param fn The re-plan under test.
+ * @param c The case; c->ns is ns_lo and c->i is the plan's count.
+ * @param added The scenes the case added on the ns_lo span.
+ * @return Nonzero when the ns_hi span adds as many, or the case does not apply. */
+static int replan_case_steady(grid_replan_fn fn, const replan_case_t *c, int added)
+{
+    if (c->ns_hi == c->ns_lo || c->ph > c->ns_lo / c->k - 1 || c->ph > c->ns_hi / c->k - 1) return 1;
+    replan_case_t h = *c;
+    h.ns = c->ns_hi;
+    return replan_case_run(fn, &h) == added;
+}
+
+/** @brief The extended oracle's counts for one rate: cases run, cases failed, spans raised by produced count (0 none, 1 the plan in part, 2 whole), and the first failing case. */
+typedef struct {
+    int cases;
+    int bad;
+    int raised[2];
+    replan_case_t first;
+} replan_tally_t;
+
+/** @brief Run every produced count 0 to the plan's count and room 1 to 17 of one plan (ns, k, ph) through the re-plan and tally the failures.
+ *
+ * A case of a plan produced whole on an ns_lo span is also checked against
+ * the ns_hi span (replan_case_steady).
+ * @param fn The re-plan under test.
+ * @param c The case; ns, k, ph, ns_lo and ns_hi are read, i and m are set.
+ * @param t Accumulates the counts. */
+static void replan_plan_cases(grid_replan_fn fn, replan_case_t *c, replan_tally_t *t)
+{
+    int base[OP_EAGER_LADDER_MAX_AFFORD], phase = c->ph;
+    const int kk = op_eager_grid_spread(c->ns, c->ns, c->k, &phase, base);
+    for (c->i = 0; c->i <= kk; c->i++)
+        for (c->m = 1; c->m <= 17; c->m++) {
+            const int added = replan_case_run(fn, c);
+            int ok = added >= -OP_EAGER_LADDER_MAX_AFFORD;
+            if (ok && c->i == kk && c->ns == c->ns_lo) ok = replan_case_steady(fn, c, added);
+            if (ok && added > 0) t->raised[c->i == kk]++;
+            if (!ok && !t->bad++) t->first = *c;
+            t->cases++;
+        }
+}
+
+/** @brief Run the extended re-plan oracle at one display rate: span lengths ns_lo - 1 to ns_hi + 1, every k up to the span, every phase up to one past the largest unclamped one, every produced count and room 1 to 17.
+ *
+ * ns_lo and ns_hi are derived as the runtime derives them: the tick period
+ * over the floored display period, floor and ceiling. Runtime spans are
+ * measured on the display's lattice and can be a slot shorter or longer
+ * than either, so the span's own ns covers ns_lo - 1 to ns_hi + 1 with the
+ * same ns_lo and ns_hi passed.
+ * @param fn The re-plan under test.
+ * @param hz The display refresh.
+ * @param t Receives the counts. */
+static void replan_rate_cases(grid_replan_fn fn, int hz, replan_tally_t *t)
+{
+    const int64_t period = 1000000000 / hz;
+    replan_case_t c;
+    memset(t, 0, sizeof *t);
+    memset(&c, 0, sizeof c);
+    c.ns_lo = (int)(OP_TICK_PERIOD_NS / period);
+    c.ns_hi = c.ns_lo + (OP_TICK_PERIOD_NS % period != 0);
+    for (c.ns = c.ns_lo > 1 ? c.ns_lo - 1 : 1; c.ns <= c.ns_hi + 1; c.ns++)
+        for (c.k = 1; c.k <= c.ns; c.k++)
+            for (c.ph = 0; c.ph <= (c.ns_hi + 1) / c.k; c.ph++) replan_plan_cases(fn, &c, t);
+}
+
+/** @brief Check the fill re-plan against the floor-or-ceiling oracle over every case at 120, 144, 165, 240, 360 and 480 Hz, the last interval of each span included, and that 4bf5fda48's re-plan fails it.
+ *
+ * Each rate runs replan_rate_cases: span lengths one below the tick's
+ * shortest to one above its longest, every k, phase, produced count 0 to
+ * the plan's and room 1 to 17. The current re-plan must fail no case and
+ * raise spans both in part produced and produced whole at every rate;
+ * 4bf5fda48's must fail at least one case.
+ * @param verbose Nonzero prints a row per rate. */
+static void test_grid_replan_spans(int verbose)
+{
+    static const int hzs[] = { 120, 144, 165, 240, 360, 480 };
+    char what[240];
+    int ctl_bad = 0;
+    for (int h = 0; h < 6; h++) {
+        replan_tally_t t, ctl;
+        replan_rate_cases(op_eager_grid_replan, hzs[h], &t);
+        replan_rate_cases(grid_replan_control_spans, hzs[h], &ctl);
+        ctl_bad += ctl.bad;
+        if (verbose)
+            printf("spans %3d Hz: %6d cases, %d bad, raised %d in part %d whole | control %d bad\n", hzs[h],
+                   t.cases, t.bad, t.raised[0], t.raised[1], ctl.bad);
+        snprintf(what, sizeof what, "replan spans: %d Hz, %d cases, %d bad (first ns %d of %d..%d, k %d, phase %d, "
+                 "%d produced, room %d), raised %d in part, %d whole", hzs[h], t.cases, t.bad, t.first.ns,
+                 t.first.ns_lo, t.first.ns_hi, t.first.k, t.first.ph, t.first.i, t.first.m, t.raised[0], t.raised[1]);
+        check(t.bad == 0 && t.raised[0] > 0 && t.raised[1] > 0, what);
+    }
+    snprintf(what, sizeof what, "replan spans control: 4bf5fda48's re-plan fails %d cases", ctl_bad);
+    check(ctl_bad > 0, what);
+}
+
 /** @brief Run a stall through a grid fill controller and return the spans from the stall's end until the plan is full again.
  *
  * ns 16 slots. Ten spans of the stall afford 2 and are cut each time; then
@@ -2112,6 +2282,7 @@ int main(int argc, char **argv)
     test_even_place();
     test_grid_replan();
     test_grid_replan_oracle(argc > 1 && !strcmp(argv[1], "oracle"));
+    test_grid_replan_spans(argc > 1 && !strcmp(argv[1], "oracle"));
     test_fill_count();
     test_fill_recovery();
     test_fill_cut_causes();
