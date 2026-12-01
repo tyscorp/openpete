@@ -1460,6 +1460,9 @@ static int grid_replan_ok(int ns, int k, int ph_in, int i, int m)
         lo = d < lo ? d : lo;
         hi = d > hi ? d : hi;
     }
+    if (n > kk)   /* a raise: every interval of the span within one slot of ns / n */
+        for (int q = 1; q <= n; q++)
+            if (!op_eager_grid_near((q < n ? slot[q] : ns + phase) - slot[q - 1], ns, n)) return 0;
     return lo >= 1 && hi - lo <= 1;
 }
 
@@ -1504,6 +1507,81 @@ static void test_grid_replan(void)
     snprintf(what, sizeof what, "replan: every k, produced count and room of every ns up to 32 (%d bad; first ns %d k %d m %d)",
              bad, first_ns, first_k, first_m);
     check(bad == 0, what);
+}
+
+/** @brief The grid re-plan as it stood before a raise had to keep the span's produced intervals, the control of test_grid_replan_frac.
+ * @param slot The span's scene slots; entries i .. return value - 1 are rewritten.
+ * @param i The number of scenes produced.
+ * @param n The number of scenes planned.
+ * @param m The scenes the room left affords.
+ * @param ns The span's slot count.
+ * @param phase_next The next span's first scene, in slots past the span's last slot plus one.
+ * @return The number of scenes planned after the re-plan. */
+static int grid_replan_control(int *slot, int i, int n, int m, int ns, int phase_next)
+{
+    if (i < 1 || i > n || m < 1) return n;
+    const int s0 = slot[i - 1], d = ns + phase_next - s0;
+    int r = m < ns - 1 - s0 ? m : ns - 1 - s0;
+    while (r > 0 && s0 + (int)(((int64_t)r * d + r) / (r + 1)) >= ns) r--;
+    if (r < 1) return n;
+    for (int j = 1; j <= r; j++) slot[i - 1 + j] = s0 + (int)(((int64_t)j * d + r) / (r + 1));
+    return i + r;
+}
+
+/** @brief Replay 2-scene fill spans at 144 Hz (4- and 5-slot spans) through a re-plan with i produced and room m, and count the intervals off their span's mean.
+ *
+ * Span s holds the slots from floor(s * R) to floor((s + 1) * R), R =
+ * 144 * 37609 / 1125000 refreshes per tick. Each span plans 2 scenes on the
+ * carried fill grid (op_eager_grid_spread), then the re-plan runs with the
+ * first i scenes produced and room for m more. An interval belongs to the
+ * span it starts in and is bad when it lies more than one slot from that
+ * span's mean, ns / k, k the span's scenes after the re-plan.
+ * @param control Nonzero: the re-plan before the raise check (grid_replan_control).
+ * @param i The scenes produced when the re-plan runs.
+ * @param m The room in scenes.
+ * @param raised Receives the spans whose count the re-plan raised.
+ * @param scenes Receives the scenes over the replay.
+ * @return The number of bad intervals. */
+static int grid_replan_frac_bad(int control, int i, int m, int *raised, int *scenes)
+{
+    enum { SPANS = 2000 };
+    const int64_t num = 144 * 37609, den = 1125000;
+    int phase = 0, bad = 0, prev_ns = 0, prev_k = 0, prev_last = -1;
+    *raised = 0; *scenes = 0;
+    for (int s = 0; s < SPANS; s++) {
+        const int ns = (int)(((s + 1) * num) / den - (s * num) / den);
+        int slot[OP_EAGER_LADDER_MAX_AFFORD];
+        const int k0 = op_eager_grid_spread(ns, ns, 2, &phase, slot);
+        const int k = control ? grid_replan_control(slot, i, k0, m, ns, phase)
+                              : op_eager_grid_replan(slot, i, k0, m, ns, phase);
+        *raised += k > k0;
+        *scenes += k;
+        if (prev_last >= 0) bad += !op_eager_grid_near(prev_ns + slot[0] - prev_last, prev_ns, prev_k);
+        for (int q = 1; q < k; q++) bad += !op_eager_grid_near(slot[q] - slot[q - 1], ns, k);
+        prev_ns = ns; prev_k = k; prev_last = slot[k - 1];
+    }
+    return bad;
+}
+
+/** @brief Check the fill re-plan at a fractional slot count: 2 scenes raised toward 3 on 4- and 5-slot spans keep every interval within one slot of its span's mean, where the control does not. */
+static void test_grid_replan_frac(void)
+{
+    char what[200];
+    int raised = 0, scenes = 0;
+    /* The plan produced whole (slots 0, 3 of 5; 0, 2 of 4), room for one more. */
+    int bad = grid_replan_frac_bad(0, 2, 1, &raised, &scenes);
+    snprintf(what, sizeof what, "replan frac: 2 of 4/5 produced whole, room 1: %d bad intervals, %d of 2000 spans raised, "
+             "%d scenes", bad, raised, scenes);
+    check(bad == 0 && raised > 0 && raised < 2000, what);
+    const int ctl = grid_replan_frac_bad(1, 2, 1, &raised, &scenes);
+    snprintf(what, sizeof what, "replan frac control: the unchecked raise leaves %d bad intervals (%d spans raised)",
+             ctl, raised);
+    check(ctl > 0 && raised == 2000, what);
+    /* Only the first scene produced, room for two: every span on the grid of 3 (0 2 4 of 5, 0 2 3 of 4). */
+    bad = grid_replan_frac_bad(0, 1, 2, &raised, &scenes);
+    snprintf(what, sizeof what, "replan frac: 2 of 4/5 with the first produced, room 2: %d bad intervals, %d spans raised, "
+             "%d scenes", bad, raised, scenes);
+    check(bad == 0 && raised == 2000 && scenes == 6000, what);
 }
 
 /** @brief Run a stall through a grid fill controller and return the spans from the stall's end until the plan is full again.
@@ -1931,6 +2009,7 @@ int main(int argc, char **argv)
     test_spread_fractional(argc > 1 && !strcmp(argv[1], "replay"));
     test_even_place();
     test_grid_replan();
+    test_grid_replan_frac();
     test_fill_count();
     test_fill_recovery();
     test_fill_cut_causes();

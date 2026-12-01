@@ -325,8 +325,9 @@ int eager_hold_done(void)
  * OPENPETE_EAGER_COUNT_RUNS (spans, default EAGER_COUNT_RUNS) the free
  * span's clean run that gives back one scene. OPENPETE_EAGER_REWARM=0
  * turns off the re-warm window at the world going live (eager_note_live).
- * OPENPETE_EAGER_REPLAN=0 turns off the free span's re-plan after its
- * update VBL (eager_replan). Later calls do nothing. */
+ * OPENPETE_EAGER_REPLAN=0 turns off the free and fill span's re-plan after
+ * its update VBL (eager_replan), which either pin also turns off. Later
+ * calls do nothing. */
 static void eager_init(void) OP_REQUIRES(sim)
 {
     static int inited;
@@ -646,9 +647,10 @@ static int eager_span_is_fill(int free_grid)
            openpete_get_cadence() == OPENPETE_CADENCE_FILL;
 }
 
-/** @brief Return nonzero when eager_replan revisits a span after its update VBL: a free or fill span, divisor policy, level not pinned, OPENPETE_EAGER_REPLAN not 0.
+/** @brief Return nonzero when eager_replan revisits a span after its update VBL: a free or fill span, divisor policy, no pin, OPENPETE_EAGER_REPLAN not 0.
  *
- * eager_afford reserves the second window's remainder on exactly these
+ * A pin is OPENPETE_EAGER_LEVEL or OPENPETE_EAGER_AFFORD: a re-plan would
+ * change the count the pin holds the span at. eager_afford reserves the second window's remainder on exactly these
  * spans and eager_replan runs on exactly these, so the reserve never
  * applies to a span with no re-plan to restore a withheld scene.
  * @param free_grid Nonzero for a free span.
@@ -656,7 +658,7 @@ static int eager_span_is_fill(int free_grid)
  * @return Nonzero when the span is re-planned. */
 static int eager_span_replans(int free_grid, int fill)
 {
-    return (free_grid || fill) && s_eager.replan_on && s_eager.policy == 0 && !s_eager.pinned;
+    return (free_grid || fill) && s_eager.replan_on && s_eager.policy == 0 && !s_eager.pinned && !s_eager.afford_pin;
 }
 
 /** @brief Return how many scenes the span's production budget affords.
@@ -1369,7 +1371,8 @@ static void eager_note_spare(op_time_t now, op_time_t deadline, op_time_t tail)
  * after the last produced one are re-spread over the slots up to the next
  * span's first scene (op_eager_grid_replan), which the carried phase keeps
  * where the plan put it, and their targets are rewritten from the span's
- * slot instants.
+ * slot instants. A raise holds every interval of the span within one slot
+ * of the new mean, or the plan stands.
  * @param m The scenes the room left affords.
  * @return The number of scenes planned after the re-plan. */
 static int eager_fill_replan(int m)
@@ -1384,7 +1387,8 @@ static int eager_fill_replan(int m)
  *
  * Runs between scenes. On a free span planned by the count controller
  * (no display grid) or a fill cadence span, under the divisor policy with
- * the level not pinned and OPENPETE_EAGER_REPLAN not 0, past the cost
+ * neither the level nor the afford pinned and OPENPETE_EAGER_REPLAN not 0,
+ * past the cost
  * warmup, under a deadline at or after produce_end
  * (the window after the update VBL, which ends the span's production), with
  * at least one instant produced and one left (on a fill span, or none

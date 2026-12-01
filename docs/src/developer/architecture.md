@@ -232,7 +232,10 @@ the next drawing VBL and `produce_end` that of the non-drawing VBL between
    which the re-plan adds back when it fits; an even span has no re-plan
    and its afford sets the level, so it keeps the whole budget;
    before it, `budget / tail` when the tail is known, else the slot count.
-   `OPENPETE_EAGER_AFFORD` overrides it.
+   `OPENPETE_EAGER_AFFORD` overrides it and, like `OPENPETE_EAGER_LEVEL`,
+   turns the re-plan off. The fill re-plan raises a span's count only to a
+   count whose mean, `ns / k`, every interval of the span lies within one
+   slot of (`op_eager_grid_replan`); otherwise the plan stands.
 4. Level, vsync on (the divisor ladder, `op_eager_ladder_step`,
    `openpete_eager_ladder.h:71-92`). `need = ceil(slots / afford)`. A
    shortfall is `need` above the standing level, or a previous span cut

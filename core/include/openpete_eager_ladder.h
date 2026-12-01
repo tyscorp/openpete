@@ -485,6 +485,37 @@ static inline int op_eager_grid_spread(int ns, int num, int den, int *phase, int
     }
 }
 
+/** @brief Return nonzero when an interval of iv slots lies within one slot of the mean ns / k: |iv * k - ns| <= k.
+ * @param iv The interval in slots.
+ * @param ns The span's slot count.
+ * @param k The span's scene count, at least 1.
+ * @return Nonzero when the interval is within one slot of ns / k. */
+static inline int op_eager_grid_near(int iv, int ns, int k)
+{
+    const int e = iv * k - ns;
+    return e <= k && e >= -k;
+}
+
+/** @brief Return nonzero when a grid span raised to i + r scenes keeps every interval within one slot of ns / (i + r).
+ *
+ * The intervals are those between the i produced scenes, slot[0 .. i-1],
+ * and the r + 1 pieces of the run of d slots from slot[i-1] to the next
+ * span's first scene, which op_eager_grid_replan splits evenly: each piece
+ * is the floor or the ceiling of d / (r + 1).
+ * @param slot The span's scene slots; entries 0 .. i-1 are read.
+ * @param i The number of scenes produced, at least 1.
+ * @param r The scenes placed after slot[i-1], at least 1.
+ * @param d The slots from slot[i-1] to the next span's first scene.
+ * @param ns The span's slot count.
+ * @return Nonzero when every interval is within one slot of the new mean. */
+static inline int op_eager_grid_raise_fits(const int *slot, int i, int r, int d, int ns)
+{
+    const int k = i + r;
+    for (int q = 1; q < i; q++)
+        if (!op_eager_grid_near(slot[q] - slot[q - 1], ns, k)) return 0;
+    return op_eager_grid_near(d / (r + 1), ns, k) && op_eager_grid_near((d + r) / (r + 1), ns, k);
+}
+
 /** @brief Re-spread a grid span's unproduced scenes to m, evenly from its last produced slot to the next span's first scene, and return the new count.
  *
  * slot[0 .. i-1] are produced and stay; with i = n the plan is produced
@@ -493,8 +524,18 @@ static inline int op_eager_grid_spread(int ns, int num, int den, int *phase, int
  * carried phase, which this does not move), is d = ns + phase_next - s0
  * slots; r scenes take slots s0 + ceil(j * d / (r + 1)) for j = 1 .. r, so
  * the r + 1 intervals from s0 to the next span's first scene differ by at
- * most one slot. r is m, lowered to the slots left after s0 and until the
- * last of them lies below ns. With nothing produced (i < 1), i past n, m
+ * most one slot. With only the first scene produced (i = 1, s0 the phase,
+ * phase_next equal to it) these are op_eager_grid_spread's slots for 1 + r
+ * scenes at that phase, unless its clamp lowers the phase, and the next
+ * span continues that grid. r is
+ * m, lowered to the slots left after s0 and until the last of them lies
+ * below ns. A raise (i + r above n) must also keep every interval of the
+ * span, the produced ones included, within one slot of the new mean
+ * ns / (i + r) (op_eager_grid_raise_fits): a produced interval longer than
+ * that sits off the new grid, and filling the run after it would leave
+ * one-slot intervals beside it (2 of 5 produced at 0 and 3 plus one gives
+ * 3, 1, 1). r is lowered until the raise fits; a raise that fits at no r
+ * leaves the plan unchanged. With nothing produced (i < 1), i past n, m
  * below 1 (the guard stops before another scene and the plan is cut as
  * planned) or no r of at least 1, the plan is unchanged.
  * @param slot The span's scene slots, room for ns; entries i .. return value - 1 are rewritten.
@@ -510,7 +551,9 @@ static inline int op_eager_grid_replan(int *slot, int i, int n, int m, int ns, i
     const int s0 = slot[i - 1], d = ns + phase_next - s0;
     int r = m < ns - 1 - s0 ? m : ns - 1 - s0;
     while (r > 0 && s0 + (int)(((int64_t)r * d + r) / (r + 1)) >= ns) r--;
-    if (r < 1) return n;
+    const int raise = r > n - i;
+    while (r > n - i && !op_eager_grid_raise_fits(slot, i, r, d, ns)) r--;
+    if (r < 1 || (raise && r == n - i)) return n;
     for (int j = 1; j <= r; j++) slot[i - 1 + j] = s0 + (int)(((int64_t)j * d + r) / (r + 1));
     return i + r;
 }
