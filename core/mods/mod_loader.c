@@ -45,6 +45,8 @@
 #include "mod_vec.h"
 #include "mod_bus.h"          /* bus table, snapshot, key table */
 #include "mod_host_control.h"  /* host-control entries, host hooks, restore */
+#include "mod_prepare.h"       /* the off-thread prepare of a live enable */
+#include "mod_shader_stamp.h"  /* openpete_mod_shader_list_dir_sorted */
 #include "openpete_osd.h"
 #include "../host/texture_pack.h"   /* texpack_fog_shift */
 #include "openpete_input_log.h"
@@ -385,6 +387,9 @@ struct openpete_mod {
      * next compose (openpete_mods_take_entered), which queues the mod's
      * pipelines. */
     _Atomic int late_entered;
+    /* The off-thread prepare a live enable waits on (toggle_enter), or
+     * NULL; sim thread only. */
+    mod_prep_job_t* prep;
     /* Atomic for the same reason as enabled, plus hot reload: the swap
      * happens on the sim thread while the compose thread may be about to
      * call through the pointer. The old object stays resident, so a body
@@ -2272,6 +2277,8 @@ typedef struct {
     char id[MOD_ID_MAX];
     int  on;
     int  defer_logged; /* one deferral notice per request, not per tick */
+    int  seen;         /* the applying line is logged; once per request */
+    int  prep_logged;  /* one prepare-wait notice per request */
 } toggle_req_t;
 /* Requests the queue allocates up front; it grows past this. */
 #define TOGGLE_Q_INIT 16
@@ -2667,14 +2674,240 @@ static struct openpete_mod* mod_by_id(const char* id) {
     return NULL;
 }
 
+/* Dependency depth the prepare walks follow; a deeper chain is entered
+ * without a prepare. */
+#define MOD_PREP_DEPTH 16
+
+/* One shader the prepare worker warms. */
+typedef struct {
+    char id[MOD_ID_MAX];          /* its mod, for log lines */
+    char dir[MOD_PATH_MAX];       /* its mod's directory */
+    char path[160];               /* mod-relative */
+} prep_item_t;
+
+/* The shader prepare job's argument, owned by the job. */
+typedef struct {
+    int          n, cap;
+    prep_item_t* items;
+} prep_shaders_t;
+
+/** @brief Append one shader to a prepare list unless it is listed already.
+ *
+ * @param ps The list.
+ * @param mod The shader's mod.
+ * @param path Its mod-relative path.
+ * @return 0, or -1 on allocation failure. */
+static int prep_add(prep_shaders_t* ps, const struct openpete_mod* mod, const char* path) {
+    for (int i = 0; i < ps->n; i++)
+        if (strcmp(ps->items[i].path, path) == 0 && strcmp(ps->items[i].dir, mod->dir) == 0)
+            return 0;
+    if (ps->n == ps->cap) {
+        const int cap = ps->cap ? ps->cap * 2 : 8;
+        prep_item_t* grown = (prep_item_t*)realloc(ps->items, (size_t)cap * sizeof *grown);
+        if (!grown) return -1;
+        ps->items = grown;
+        ps->cap = cap;
+    }
+    prep_item_t* it = &ps->items[ps->n++];
+    snprintf(it->id, sizeof it->id, "%s", mod->id);
+    snprintf(it->dir, sizeof it->dir, "%s", mod->dir);
+    snprintf(it->path, sizeof it->path, "%s", path);
+    return 0;
+}
+
+/** @brief List the shaders a mod's deferred entry compiles: its [[material]] rows, every `.vert` and `.frag` in `shaders/` of a mod with a code object, and the same for each dependency not yet entered.
+ *
+ * A code object registers shaders by path from its entry, which has not
+ * run; its `shaders/` directory is where those paths point. A shader
+ * registered from elsewhere compiles at entry as before.
+ * @param mod The mod.
+ * @param ps Receives the shaders.
+ * @param depth Dependency depth of @p mod. */
+static void prep_collect(const struct openpete_mod* mod, prep_shaders_t* ps, int depth) {
+    if (mod->entered || depth > MOD_PREP_DEPTH) return;
+    for (int i = 0; i < mod_mat_count(mod); i++) {
+        const mod_material_row_t* r = mod_mat_at(mod, i);
+        if (r->frag[0]) (void)prep_add(ps, mod, r->frag);
+        if (r->vert[0]) (void)prep_add(ps, mod, r->vert);
+    }
+    if (mod->dl) {
+        char dir[MOD_PATH_MAX + 16], rel[160];
+        char names[64][128];
+        snprintf(dir, sizeof dir, "%s/shaders", mod->dir);
+        const int n = openpete_mod_shader_list_dir_sorted(dir, ".vert;.frag", names, 64);
+        for (int i = 0; i < n; i++) {
+            snprintf(rel, sizeof rel, "shaders/%.127s", names[i]);
+            (void)prep_add(ps, mod, rel);
+        }
+    }
+    for (int d = 0; d < mod_dep_count(mod); d++) {
+        const struct openpete_mod* dep = mod_by_id(mod_dep_at(mod, d)->id);
+        if (dep) prep_collect(dep, ps, depth + 1);
+    }
+}
+
+/** @brief Return whether entering a mod and its dependencies not yet entered can change no gameplay state: none is mutative (mod_is_mutative) and none claims a level.
+ *
+ * Only such an entry may land on a later tick than the one its enable was
+ * drained on, since the delay is wall-clock time.
+ * @param mod The mod.
+ * @param depth Dependency depth of @p mod.
+ * @return 1 when neutral, else 0. */
+static int mod_entry_neutral(const struct openpete_mod* mod, int depth) {
+    if (mod->entered) return 1;
+    if (depth > MOD_PREP_DEPTH || mod_is_mutative(mod) || mod_level_count(mod) > 0) return 0;
+    for (int d = 0; d < mod_dep_count(mod); d++) {
+        const struct openpete_mod* dep = mod_by_id(mod_dep_at(mod, d)->id);
+        if (dep && !mod_entry_neutral(dep, depth + 1)) return 0;
+    }
+    return 1;
+}
+
+/** @brief Prepare-worker step: warm the compile cache of every listed shader (openpete_mods_shader_prepare).
+ *
+ * @param arg The prep_shaders_t.
+ * @return The number of shaders that failed to build. */
+static int prep_shaders_run(void* arg) {
+    const prep_shaders_t* ps = (const prep_shaders_t*)arg;
+    int failed = 0;
+    for (int i = 0; i < ps->n; i++)
+        if (openpete_mods_shader_prepare(ps->items[i].id, ps->items[i].dir,
+                                         ps->items[i].path) != 0)
+            failed++;
+    return failed;
+}
+
+/** @brief Free a shader prepare list.
+ *
+ * @param arg The prep_shaders_t, or NULL. */
+static void prep_shaders_free(void* arg) {
+    prep_shaders_t* ps = (prep_shaders_t*)arg;
+    if (!ps) return;
+    free(ps->items);
+    free(ps);
+}
+
+/** @brief Drop the prepare worker's remembered compile failures of a mod and its dependencies after their entry.
+ *
+ * @param mod The mod.
+ * @param depth Dependency depth of @p mod. */
+static void prep_forget(const struct openpete_mod* mod, int depth) {
+    if (depth > MOD_PREP_DEPTH) return;
+    openpete_mods_shader_prepare_forget(mod->dir);
+    for (int d = 0; d < mod_dep_count(mod); d++) {
+        const struct openpete_mod* dep = mod_by_id(mod_dep_at(mod, d)->id);
+        if (dep) prep_forget(dep, depth + 1);
+    }
+}
+
+/** @brief Start the off-thread prepare of a neutral mod's live enable when it has shaders to compile.
+ *
+ * @param mod The mod; its prep is set when a job was queued. */
+static void prep_start(struct openpete_mod* mod) {
+    if (mod->prep || !mod_entry_neutral(mod, 0)) return;
+    prep_shaders_t* ps = (prep_shaders_t*)calloc(1, sizeof *ps);
+    if (!ps) return;
+    prep_collect(mod, ps, 0);
+    if (ps->n == 0) {
+        prep_shaders_free(ps);
+        return;
+    }
+    mod->prep = mod_prep_submit(mod->id, prep_shaders_run, ps, prep_shaders_free);
+}
+
+/** @brief Enter a mod for a live enable, preparing it off the sim thread first when its entry cannot change gameplay state.
+ *
+ * A neutral entry (mod_entry_neutral) with shaders to compile queues a
+ * prepare job on the mod prepare worker and the request stays queued until
+ * the job is done; the entry then compiles nothing on this thread, and a
+ * compile the worker failed fails again from its memo with the same log
+ * lines. A mutative entry runs at once and compiles here, so it lands on
+ * the tick its enable was drained on.
+ * @param mod The mod, not yet entered.
+ * @param cur The request; its prep_logged gates the wait notice.
+ * @return 1 while the prepare runs, 0 when entered, -1 when entry failed. */
+static int toggle_enter(struct openpete_mod* mod, toggle_req_t* cur) {
+    prep_start(mod);
+    if (mod->prep && !mod_prep_done(mod->prep)) {
+        if (!cur->prep_logged) {
+            OPL_INFO_F("mods", "live toggle: \"%s\" waits for its shader compile on the "
+                       "prepare worker", mod->id);
+            cur->prep_logged = 1;
+        }
+        return 1;
+    }
+    unsigned sim0 = 0, sim1 = 0;
+    openpete_mods_shader_compile_counts(&sim0, NULL);
+    const int rc = mod_enter_deferred(mod);
+    if (mod->prep) {
+        openpete_mods_shader_compile_counts(&sim1, NULL);
+        OPL_INFO_F("mods", "live toggle: %s entered after its off-thread prepare "
+                   "(%u glslang run(s) on the sim thread during entry)", mod->id, sim1 - sim0);
+        mod_prep_release(mod->prep);
+        mod->prep = NULL;
+        prep_forget(mod, 0);
+    }
+    return rc == 0 ? 0 : -1;
+}
+
+/** @brief Drop a queued, still-pending enable of a mod, the effect of a disable that arrives before the enable applied.
+ *
+ * @param kept The count of requests kept so far, all at the queue's head.
+ * @param id The mod id.
+ * @return The new kept count. */
+static size_t toggle_cancel_pending(size_t kept, const char* id) {
+    size_t w = 0;
+    for (size_t r = 0; r < kept; r++) {
+        toggle_req_t* q = (toggle_req_t*)mod_fvec_at(&s_toggle_q, r);
+        if (q->on && strcmp(q->id, id) == 0) {
+            OPL_INFO_F("mods", "live toggle: \"%s\" pending enable cancelled by a disable", id);
+            continue;
+        }
+        if (w != r) *(toggle_req_t*)mod_fvec_at(&s_toggle_q, w) = *q;
+        w++;
+    }
+    return w;
+}
+
+/** @brief Apply one live toggle: flip the mod's owner flags on every surface, publish, bump the toggle epoch and run its toggle hook.
+ *
+ * @param mod The mod, entered when @p on.
+ * @param cpu Live game CPU.
+ * @param on The new enabled state.
+ * @param canonical_tick The tick now starting, for the log line. */
+static void toggle_apply(struct openpete_mod* mod, CPUState* cpu, int on,
+                         unsigned canonical_tick) {
+    const char* id = mod->id;
+    openpete_mods_chain_set_owner_enabled(id, on);
+    openpete_mods_draw_set_owner_enabled(id, on);
+    openpete_mods_registry_set_owner_enabled(id, on);
+    openpete_keymap_set_mod_enabled(id, on);
+    if (!on) openpete_host_mouse_request_capture(
+                 OPENPETE_MOUSE_CAP_MOD0 + mod->load_index, 0);
+    mod->enabled = on;
+    /* Before the hook: a toggle-off hook's send reaches the membership
+     * without its own handler. */
+    openpete_mods_bus_publish();
+    s_toggle_epoch++;
+    OPL_INFO_F("mods", "live toggle: %s %s (tick %u)",
+               id, on ? "ENABLED" : "DISABLED", canonical_tick);
+    /* Notify AFTER the flip. */
+    toggle_hook_run(mod, cpu, on);
+    /* The restore of the mod's host-control writes is queued after the
+     * requests its toggle-off hook made, so it sees their result. */
+    if (!on) openpete_mods_hc_on_disable(mod);
+}
+
 /** @brief Drain the live-toggle queue at a tick boundary, one request flipped and its hook run before the next.
  *
  * The queue is drained in place: a deferred request (a disable of the mod
- * that owns the level the player is in) is compacted down to `kept` and the
- * tail is dropped at the end. The bound is re-read per iteration, so a
- * request queued from a toggle body is drained by this same pass. The
- * request is copied out first: that body's queue push may move the run
- * under a held element pointer. An applied flip bumps the toggle epoch.
+ * that owns the level the player is in, or an enable whose off-thread
+ * prepare is running) is compacted down to `kept` and the tail is dropped
+ * at the end; a disable of a mod that is off cancels its kept enable. The
+ * bound is re-read per iteration, so a request queued from a toggle body
+ * is drained by this same pass. The request is copied out first: that
+ * body's queue push may move the run under a held element pointer. An
+ * applied flip bumps the toggle epoch.
  * @param cpu Live game CPU.
  * @param canonical_tick The tick now starting, for the log line. */
 static void toggle_queue_drain(CPUState* cpu, unsigned canonical_tick) {
@@ -2683,12 +2916,20 @@ static void toggle_queue_drain(CPUState* cpu, unsigned canonical_tick) {
         toggle_req_t cur = *(toggle_req_t*)mod_fvec_at(&s_toggle_q, q);
         const char* id = cur.id;
         int on = cur.on;
+        if (!cur.seen) {
+            OPL_INFO_F("mods", "live toggle: applying %s %s (tick %u)", id,
+                       on ? "enable" : "disable", canonical_tick);
+            cur.seen = 1;
+        }
         struct openpete_mod* mod = mod_by_id(id);
         if (!mod) {
             OPL_ERROR_F("mods", "live toggle: no loaded mod \"%s\"", id);
             continue;
         }
-        if (mod->enabled == on) continue; /* no-op: don't bump the epoch */
+        if (mod->enabled == on) { /* no-op: don't bump the epoch */
+            if (!on) kept = toggle_cancel_pending(kept, id);
+            continue;
+        }
         /* A disable that would strand the player (the mod owns the level
          * they are inside) DEFERS: the request stays queued and lands
          * the moment they leave the slot. The epoch must not bump until
@@ -2702,29 +2943,17 @@ static void toggle_queue_drain(CPUState* cpu, unsigned canonical_tick) {
             *(toggle_req_t*)mod_fvec_at(&s_toggle_q, kept++) = cur;
             continue;
         }
-        if (on && !mod->entered && mod_enter_deferred(mod) != 0) {
+        const int entry = (on && !mod->entered) ? toggle_enter(mod, &cur) : 0;
+        if (entry > 0) {
+            *(toggle_req_t*)mod_fvec_at(&s_toggle_q, kept++) = cur;
+            continue;
+        }
+        if (entry < 0) {
             OPL_ERROR_F("mods", "live toggle: \"%s\" failed to start - "
                         "staying disabled", id);
             continue;
         }
-        openpete_mods_chain_set_owner_enabled(id, on);
-        openpete_mods_draw_set_owner_enabled(id, on);
-        openpete_mods_registry_set_owner_enabled(id, on);
-        openpete_keymap_set_mod_enabled(id, on);
-        if (!on) openpete_host_mouse_request_capture(
-                     OPENPETE_MOUSE_CAP_MOD0 + mod->load_index, 0);
-        mod->enabled = on;
-        /* Before the hook: a toggle-off hook's send reaches the membership
-         * without its own handler. */
-        openpete_mods_bus_publish();
-        s_toggle_epoch++;
-        OPL_INFO_F("mods", "live toggle: %s %s (tick %u)",
-                   id, on ? "ENABLED" : "DISABLED", canonical_tick);
-        /* Notify AFTER the flip. */
-        toggle_hook_run(mod, cpu, on);
-        /* The restore of the mod's host-control writes is queued after the
-         * requests its toggle-off hook made, so it sees their result. */
-        if (!on) openpete_mods_hc_on_disable(mod);
+        toggle_apply(mod, cpu, on, canonical_tick);
     }
     mod_fvec_truncate(&s_toggle_q, kept);
 }
@@ -2735,6 +2964,7 @@ void openpete_mods_toggle_drain_paused(CPUState* cpu) {
 
 void openpete_mods_tick_boundary(CPUState* cpu, unsigned canonical_tick) {
     s_current_tick = canonical_tick;
+    openpete_mods_shader_note_sim_thread();
     openpete_mods_bus_note_boundary(canonical_tick);
     openpete_mods_game_state_sample(cpu, canonical_tick);
     for (size_t i = 0; i < mod_fvec_count(&s_toggle_sched); i++) {
@@ -2765,6 +2995,13 @@ void openpete_mods_shutdown(void (*progress)(void)) {
     static int s_ran;
     if (s_ran) return;
     s_ran = 1;
+    mod_prep_shutdown();
+    if (mod_count() > 0) {
+        unsigned sim = 0, prep = 0;
+        openpete_mods_shader_compile_counts(&sim, &prep);
+        OPL_INFO_F("mods", "glslang runs after the first tick: %u on the sim thread, %u on "
+                   "the prepare worker", sim, prep);
+    }
     openpete_mods_bus_report();
     openpete_mods_svc_report();
     openpete_mods_hc_report();

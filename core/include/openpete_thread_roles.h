@@ -150,7 +150,8 @@ extern "C" {
     X(bugreport, 18)    \
     X(audio,     19)    \
     X(shotpng,   20)   \
-    X(updcheck,  21)
+    X(updcheck,  21)   \
+    X(modprep,   22)
 
 typedef struct OP_CAPABILITY_TYPE("role") op_role_cap { char unused; } op_role_cap_t;
 
@@ -236,6 +237,7 @@ enum { OP_ROLE_LIST(OP_ROLE_ENUM_) };
     ROW("c:launcher.cpp@aN@F@scan_main#*v#", "arg:SDL_CreateThreadRuntime", "launcher") /* thread-roles: the scan_main thread entry binds launcher */ \
     ROW("c:launcher.cpp@aN@F@task_main#*v#", "arg:SDL_CreateThreadRuntime", "launcher") /* thread-roles: the task_main thread entry binds launcher */ \
     ROW("c:log_file.c@F@pump_entry", "arg:_beginthreadex|arg:pthread_create", "logpump") /* thread-roles: the pump_entry thread entry binds logpump */ \
+    ROW("c:mod_prepare.c@F@prep_worker_main", "arg:SDL_CreateThreadRuntime", "modprep") /* thread-roles: the mod prepare worker thread entry binds modprep */ \
     ROW("c:music_override.c@F@mo_worker", "arg:SDL_CreateThreadRuntime", "music") /* thread-roles: the mo_worker thread entry binds music */ \
     ROW("c:audio_consumer.c@F@ac_thread_main", "arg:SDL_CreateThreadRuntime", "audio") /* thread-roles: the audio feed's consumer thread entry binds audio */ \
     ROW("c:screenshot.c@F@png_writer_main", "arg:SDL_CreateThreadRuntime", "shotpng") /* thread-roles: the screenshot PNG writer thread entry binds shotpng */ \
@@ -420,6 +422,10 @@ enum { OP_ROLE_LIST(OP_ROLE_ENUM_) };
     ACCESSOR("c:disc_cache.c@F@dc_unlock") /* thread-roles: releases s_dc_lock through SDL_UnlockMutex */ \
     ACCESSOR("c:knob_request.c@F@kq_lock") /* thread-roles: acquires s_kq_lock through SDL_LockMutex */ \
     ACCESSOR("c:knob_request.c@F@kq_unlock") /* thread-roles: releases s_kq_lock through SDL_UnlockMutex */ \
+    ACCESSOR("c:mod_shader.c@F@failed_lock") /* thread-roles: acquires s_failed_lock through SDL_LockMutex */ \
+    ACCESSOR("c:mod_shader.c@F@failed_unlock") /* thread-roles: releases s_failed_lock through SDL_UnlockMutex */ \
+    ACCESSOR("c:mod_prepare.c@F@wk_lock") /* thread-roles: acquires s_wk_lock through SDL_LockMutex */ \
+    ACCESSOR("c:mod_prepare.c@F@wk_unlock") /* thread-roles: releases s_wk_lock through SDL_UnlockMutex */ \
     ACCESSOR("c:mod_host_control.c@F@hc_lock") /* thread-roles: acquires s_hc_lock through SDL_LockMutex */ \
     ACCESSOR("c:mod_host_control.c@F@hc_unlock") /* thread-roles: releases s_hc_lock through SDL_UnlockMutex */ \
     ACCESSOR("c:camlock.c@F@mb_lock") /* thread-roles: acquires s_mb_lock through SDL_LockMutex */ \

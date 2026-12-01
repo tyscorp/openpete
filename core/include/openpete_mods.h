@@ -1811,6 +1811,29 @@ const char* openpete_mods_sdk_dir(void);
  * @return The handle, an index that stays valid until the owner is swept,
  *         or -1 on failure. */
 int openpete_mods_shader_register(openpete_mod_t* self, const char* path);
+/** @brief Warm the compile cache of one shader source off the sim thread: build every module registration would, write the cache, and keep nothing.
+ *
+ * Runs on the mod prepare worker before a live enable's entry, which then
+ * takes cache hits. Compiles the same modules through the same cache files
+ * as openpete_mods_shader_register; a failed compile is logged by the entry
+ * and remembered, so the entry fails it without a second glslang run. A
+ * source that does not read (a prebuilt) is left to the entry.
+ * @param id The owning mod's id, for log lines.
+ * @param mod_dir The mod's directory.
+ * @param path Shader source path relative to the mod directory.
+ * @return 0, or -1 when a module failed to build or the path is refused. */
+int openpete_mods_shader_prepare(const char* id, const char* mod_dir, const char* path);
+/** @brief Drop the prepare worker's remembered compile failures under a mod directory, after the entry they served.
+ *
+ * @param mod_dir The mod's directory. */
+void openpete_mods_shader_prepare_forget(const char* mod_dir);
+/** @brief Record the calling thread as the sim thread for the compile counts; the first call wins. */
+void openpete_mods_shader_note_sim_thread(void);
+/** @brief Read the glslang runs counted since the first tick: on the sim thread and on the mod prepare worker.
+ *
+ * @param sim Receives the sim thread's count, or NULL.
+ * @param prepare Receives the prepare worker's count, or NULL. */
+void openpete_mods_shader_compile_counts(unsigned* sim, unsigned* prepare);
 /** @brief Return the SPIR-V words of a live shader handle.
  *
  * @param handle Shader handle.

@@ -51,6 +51,12 @@
 #             (tests/harness/mods_svc_rungs.sh): lookup and provider order,
 #             replace in place, the entry-only export, keyless refusals, a
 #             hot reload, a failed reload and a toggle.
+#   prepare   Spyro 1 only: the off-thread prepare of a live enable: a
+#             boot-disabled declarative material mod with an empty .build
+#             compiles on the prepare worker and enters with no glslang run
+#             on the sim thread; a broken shader is skipped with today's
+#             log line; a disable in the same tick cancels the pending
+#             enable.
 # No section reads a $WORK file another section writes. matrix and
 # timeline use Spyro 1's corpus (its fixtures, level names and golden),
 # so under another --game they run nothing.
@@ -82,8 +88,8 @@ for _a in "$@"; do
     fi
 done
 case "$SECTION" in
-    ""|games|debugflags|matrix|timeline|frames|bus|services|hostctl) ;;
-    *) echo "unknown --section '$SECTION' (expected games, debugflags, matrix, timeline, frames, bus, services or hostctl)" >&2
+    ""|games|debugflags|matrix|timeline|frames|bus|services|hostctl|prepare) ;;
+    *) echo "unknown --section '$SECTION' (expected games, debugflags, matrix, timeline, frames, bus, services, hostctl or prepare)" >&2
        exit 64 ;;
 esac
 # section_on <name>: true when the run includes that section.
@@ -1686,6 +1692,86 @@ else
 fi
 
 fi # section games: shaders
+
+# ══ section prepare: a live enable's shader compile runs off the sim thread ══
+# mat-chain-dt-b (declarative, sim_mutative = false) and two renamed copies
+# load boot-disabled beside hello-anchor, each with no .build: the
+# deferred-entry load-all path, which a headless run skips, so the run is
+# windowed on a private Xvfb display (scripts/lib/xvfb.sh) on the flame
+# movie. At tick 150 prep-ok is enabled and prep-cancel is enabled and
+# disabled in the same drain; at 250 prep-bad (its scale.frag broken) is
+# enabled. Pass: the applying line; prep-ok waits on the prepare worker,
+# enters with 0 glslang runs on the sim thread and ENABLEs at or after its
+# request tick; prep-bad's broken rows are skipped with the
+# registration-time error and the mod still ENABLEs (a failed [[material]]
+# row never disables a mod); prep-cancel's pending enable is cancelled and
+# it never ENABLEs; the session's count of glslang runs after the first
+# tick is 0 on the sim thread and nonzero on the prepare worker
+# (engagement).
+if [ "$PG_GAME" = "spyro-1" ] && section_on prepare; then
+say "live enable: shader compile on the prepare worker, entry on cache hits"
+# shellcheck source=scripts/lib/xvfb.sh
+source scripts/lib/xvfb.sh
+if ! op_xvfb_set 1024x768; then
+    echo "[modtest] prepare: SKIP ($OP_XVFB_WHY)"
+    exit 64
+fi
+pd="$WORK/prepare"
+mkdir -p "$pd"
+ln -sfn "$MODS_SRC/hello-anchor" "$pd/hello-anchor"
+echo hello-anchor > "$pd/enabled.txt"
+for pm in prep-ok prep-bad prep-cancel; do
+    cp -r "$MODS_SRC/mat-chain-dt-b" "$pd/$pm"
+    rm -rf "${pd:?}/$pm/.build"
+    sed -i "s/^id *= *\"mat-chain-dt-b\"/id      = \"$pm\"/" "$pd/$pm/mod.toml"
+done
+printf 'this is not glsl\n' > "$pd/prep-bad/shaders/scale.frag"
+rm -f "${WORK:?}/prepare.log"
+prep_root="$(op_sandbox_run_root)" && op_sandbox_xdg "$prep_root" &&
+env OPENPETE_VIBRATION=0 OPENPETE_SANDBOX="$prep_root" OPENPETE_CARD_DIR="$prep_root/cards" \
+    "${OP_SANDBOX_XDG_ENV[@]}" OPENPETE_PRECOMPILE_FORCE=1 \
+    OPENPETE_MODS_TOGGLE='150:prep-ok:1,150:prep-cancel:1,150:prep-cancel:0,250:prep-bad:1' \
+    timeout -k 10 300 "${OP_XVFB[@]}" \
+    "$BIN" --game "$PG_GAME" --no-config --disc "$DISC" --disc-cache 0 --no-card --mute 1 \
+        --input-lock --vibration 0 --renderer vk --aspect 4:3 --lod original \
+        --bk2 games/spyro-1/bk2/flame.bk2 --skip-to-level artisans --frame-limit 2500 \
+        --mods-dir "$pd" > "$WORK/prepare.log" 2>&1
+[ -s "$WORK/prepare.log" ] || bad "prepare: the run wrote no log"
+if grep -q "live toggle: applying prep-ok enable (tick 150)" "$WORK/prepare.log"; then
+    ok "the drain logged the applying line at the request tick"
+else
+    bad "no applying line for prep-ok (see $WORK/prepare.log)"
+fi
+if grep -q 'live toggle: "prep-ok" waits for its shader compile on the prepare worker' "$WORK/prepare.log" &&
+   grep -q "live toggle: prep-ok entered after its off-thread prepare (0 glslang run(s) on the sim thread during entry)" "$WORK/prepare.log"; then
+    ok "prep-ok waited on the prepare worker and entered on cache hits"
+else
+    bad "prep-ok did not enter through the prepare worker with 0 sim-thread compiles (see $WORK/prepare.log)"
+fi
+pt=$(sed -n 's/.*live toggle: prep-ok ENABLED (tick \([0-9]*\)).*/\1/p' "$WORK/prepare.log" | head -1)
+if [ -n "$pt" ] && [ "$pt" -ge 150 ]; then ok "prep-ok ENABLED at tick $pt (requested 150)"
+else bad "prep-ok never ENABLED (see $WORK/prepare.log)"; fi
+if grep -q 'prep-bad: \[\[material\]\] frag "shaders/scale.frag" failed to build - row skipped' "$WORK/prepare.log" &&
+   grep -q "live toggle: prep-bad entered after its off-thread prepare (0 glslang run(s) on the sim thread during entry)" "$WORK/prepare.log" &&
+   grep -q "live toggle: prep-bad ENABLED" "$WORK/prepare.log"; then
+    ok "prep-bad: the broken row is skipped with the registration error, no sim-thread recompile, the mod enables"
+else
+    bad "prep-bad: failure path differs (see $WORK/prepare.log)"
+fi
+if grep -q 'live toggle: "prep-cancel" pending enable cancelled by a disable' "$WORK/prepare.log" &&
+   ! grep -q "live toggle: prep-cancel ENABLED" "$WORK/prepare.log"; then
+    ok "prep-cancel: a disable in the same drain cancelled the pending enable"
+else
+    bad "prep-cancel: the pending enable was not cancelled (see $WORK/prepare.log)"
+fi
+pc=$(sed -n 's/.*glslang runs after the first tick: \([0-9]*\) on the sim thread, \([0-9]*\) on the prepare worker.*/\1 \2/p' "$WORK/prepare.log" | tail -1)
+read -r pc_sim pc_prep <<< "${pc:-x x}"
+if [ "$pc_sim" = 0 ] && [ "${pc_prep:-0}" != x ] && [ "${pc_prep:-0}" -gt 0 ]; then
+    ok "glslang after the first tick: 0 runs on the sim thread, $pc_prep on the prepare worker"
+else
+    bad "glslang after the first tick: sim=${pc_sim:-?} worker=${pc_prep:-?} (want 0 and >0; see $WORK/prepare.log)"
+fi
+fi # section prepare
 
 if section_on games; then
 
