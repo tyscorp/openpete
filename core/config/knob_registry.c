@@ -580,6 +580,13 @@ static void window_get_str(const knob_desc_t *k, char *buf, size_t cap) {
         snprintf(buf, cap, "(default)");
 }
 
+/** @brief Return the display index --monitor names (0 = the primary).
+ *
+ * The window reads the option once, at creation; the row shows it.
+ * @param k The row; unused.
+ * @return The index. */
+static double monitor_get(const knob_desc_t *k) { (void)k; return g_opts ? g_opts->monitor : 0; }
+
 /** @brief Format the launcher window's first size: WxH, "maximized", or "(1280x800, or --window's size)" when unset.
  *
  * @param k The row; unused.
@@ -1731,6 +1738,20 @@ static const knob_desc_t g_builtin[] = {
           "Wayland or macOS display, else pixels. A size, maximize or\n"
           "fullscreen set in the launcher replaces this and --fullscreen for\n"
           "the game it starts" },
+
+    { "monitor", "Monitor", "Display", "--monitor", NULL,
+      "The display the window opens on: 0 is the primary display, 1 and up "
+      "count the displays in the system's order from 0. Windowed, the window "
+      "opens centred on it; fullscreen covers it. A number past the last "
+      "display opens on the primary. Moving the window afterwards is not "
+      "recorded here.",
+      KNOB_INT, KNOB_RESTART_ONLY, NULL, 0, 0, 64,
+      monitor_get, NULL, NULL, NULL, KNOB_SRC_DEFAULT, 0, {0}, 0,
+      .def_str = "0", .device_creation = 1,
+      .help_arg = "N", .help_order = 61,
+      .help_text = "the display the window opens on, centred, or fullscreen on it\n"
+          "(default {def} = the primary; N = the system's Nth display counting\n"
+          "from 0). A number past the last display opens on the primary" },
 
     { "background", "Background window", "Display", "--background", "OPENPETE_BACKGROUND",
       "Open the window visible and at its normal size but unfocused, not "

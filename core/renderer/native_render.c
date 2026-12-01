@@ -5989,6 +5989,68 @@ static SDL_WindowFlags nr_window_flags(const openpete_options_t *opts, int open)
 }
 
 
+uint32_t openpete_native_monitor_display(const openpete_options_t *opts, int log)
+{
+    if (opts->monitor <= 0) return 0;
+    int n = 0;
+    SDL_DisplayID *ids = SDL_GetDisplays(&n);
+    const SDL_DisplayID d = (ids && opts->monitor < n) ? ids[opts->monitor] : 0;
+    SDL_free(ids);
+    if (!log) return d;
+    if (!d) {
+        OPL_WARN_F("native", "--monitor %d: %d display(s) found; the window opens on the primary",
+                   opts->monitor, n);
+        return 0;
+    }
+    const SDL_DisplayMode *m = SDL_GetCurrentDisplayMode(d);
+    OPL_INFO_F("native", "--monitor %d: display %u \"%s\" %dx%d at %.3f Hz", opts->monitor, (unsigned)d,
+               SDL_GetDisplayName(d) ? SDL_GetDisplayName(d) : "?", m ? m->w : 0, m ? m->h : 0,
+               m ? (double)m->refresh_rate : 0.0);
+    return d;
+}
+
+/** @brief Create a window at a position, or where the system places it when has_pos is 0.
+ *
+ * @param title The window title.
+ * @param w The width, window coordinates.
+ * @param h The height.
+ * @param flags The window flags.
+ * @param has_pos 1 to create at x, y.
+ * @param x The x coordinate, or an SDL_WINDOWPOS_* value.
+ * @param y The y coordinate, or an SDL_WINDOWPOS_* value.
+ * @return The window, or NULL. */
+static SDL_Window *nr_create_window_at(const char *title, int w, int h, SDL_WindowFlags flags,
+                                       int has_pos, int x, int y)
+{
+    if (!has_pos) return SDL_CreateWindow(title, w, h, flags);
+    const SDL_PropertiesID p = SDL_CreateProperties();
+    SDL_SetStringProperty(p, SDL_PROP_WINDOW_CREATE_TITLE_STRING, title);
+    SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, w);
+    SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, h);
+    SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_X_NUMBER, x);
+    SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_Y_NUMBER, y);
+    SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, (Sint64)flags);
+    SDL_Window *win = SDL_CreateWindowWithProperties(p);
+    SDL_DestroyProperties(p);
+    return win;
+}
+
+/** @brief Create a game or launcher window on the display --monitor names: centred there when windowed, covering it when fullscreen.
+ *
+ * @param opts Session options.
+ * @param title The window title.
+ * @param w The width, window coordinates.
+ * @param h The height.
+ * @param flags The window flags.
+ * @return The window, or NULL. */
+static SDL_Window *nr_create_window_on_monitor(const openpete_options_t *opts, const char *title,
+                                               int w, int h, SDL_WindowFlags flags)
+{
+    const SDL_DisplayID d = openpete_native_monitor_display(opts, 1);
+    const int c = (int)SDL_WINDOWPOS_CENTERED_DISPLAY(d);
+    return nr_create_window_at(title, w, h, flags, d != 0, c, c);
+}
+
 /** @brief Log the window state the window manager reports, for a harness to assert on.
  *
  * Called at bring-up and again at exit, since a window manager may focus or
@@ -6063,8 +6125,8 @@ void openpete_native_precreate_window(const openpete_options_t *opts,
 
     const char *title = (opts->display_name && opts->display_name[0])
                         ? opts->display_name : "openpete";
-    s_precreated_win = SDL_CreateWindow(
-        title, w, h,
+    s_precreated_win = nr_create_window_on_monitor(
+        opts, title, w, h,
         nr_window_flags(opts, opts->window_maximized > 0 ? OPENPETE_WINDOW_OPEN_MAXIMIZED : 0));
     if (!s_precreated_win) {
         /* Not fatal: bring-up falls back to creating its own window. */
@@ -8084,29 +8146,23 @@ static void nr_launch_pos_resolve(int *x, int *y)
     *x = *y = (int)SDL_WINDOWPOS_CENTERED_DISPLAY(d);
 }
 
-/** @brief Create the launcher's window, at the position openpete_native_launcher_set_position stored when one is set.
+/** @brief Create the launcher's window, at the position openpete_native_launcher_set_position stored when one is set, else on the display --monitor names.
  *
  * A fullscreen window created at a position takes the display that
  * position lies on.
+ * @param opts Session options.
  * @param title The window title.
  * @param w The width, window coordinates.
  * @param h The height.
  * @param flags The window flags.
  * @return The window, or NULL. */
-static SDL_Window *nr_create_launcher_window(const char *title, int w, int h, SDL_WindowFlags flags)
+static SDL_Window *nr_create_launcher_window(const openpete_options_t *opts, const char *title,
+                                             int w, int h, SDL_WindowFlags flags)
 {
-    if (!s_launch_pos.set) return SDL_CreateWindow(title, w, h, flags);
+    if (!s_launch_pos.set) return nr_create_window_on_monitor(opts, title, w, h, flags);
     int x, y;
     nr_launch_pos_resolve(&x, &y);
-    const SDL_PropertiesID p = SDL_CreateProperties();
-    SDL_SetStringProperty(p, SDL_PROP_WINDOW_CREATE_TITLE_STRING, title);
-    SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, w);
-    SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, h);
-    SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_X_NUMBER, x);
-    SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_Y_NUMBER, y);
-    SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, (Sint64)flags);
-    SDL_Window *win = SDL_CreateWindowWithProperties(p);
-    SDL_DestroyProperties(p);
+    SDL_Window *win = nr_create_window_at(title, w, h, flags, 1, x, y);
     OPL_INFO_F("native", "launcher window created %s %d,%d", s_launch_pos.centre ? "centred on the display at" : "at",
                s_launch_pos.x, s_launch_pos.y);
     return win;
@@ -8136,7 +8192,7 @@ int openpete_native_launcher_open(const openpete_options_t *opts, int win_w, int
     s_final_window.windowed.y = s_launch_pos.y;
     s_final_window.windowed.w = w;
     s_final_window.windowed.h = h;
-    if (!win) win = nr_create_launcher_window(title ? title : "openpete", w, h, flags);
+    if (!win) win = nr_create_launcher_window(opts, title ? title : "openpete", w, h, flags);
     s_launch_pos.set = 0;
     if (!win) {
         snprintf(s_launch_error, sizeof s_launch_error,

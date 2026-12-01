@@ -68,18 +68,23 @@ extern void openpete_debug_triangle_init(void);
 
 /* ---- open --------------------------------------------------------------- */
 
-/** @brief Query the primary display's refresh rate into the session; 60 Hz headless or when the query fails.
+/** @brief Query the refresh rate of the display the game window opens on into the session; 60 Hz headless or when the query fails.
  *
- * The rate feeds the --render-fps default and the settings menu's FPS
- * ladder; the exact mHz value feeds the pace log, which keys pacing
- * baselines on the distinction between 59.94 and 60.
+ * The display is the native window's when it exists, else the one --monitor
+ * names, else the primary. The rate feeds the --render-fps default and the
+ * settings menu's FPS ladder; the exact mHz value feeds the pace log, which
+ * keys pacing baselines on the distinction between 59.94 and 60.
  * @param S The session. */
 static void open_refresh_query(host_session_t* S) OP_REQUIRES(sim)
 {
     S->refresh_hz  = 60;
     S->refresh_mhz = 60000;
     if (S->opts->headless) return;
-    const SDL_DisplayMode* dm = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
+    SDL_Window* win = openpete_native_render_window();
+    SDL_DisplayID d = win ? SDL_GetDisplayForWindow(win) : 0;
+    if (!d) d = openpete_native_monitor_display(S->opts, 0);
+    if (!d) d = SDL_GetPrimaryDisplay();
+    const SDL_DisplayMode* dm = SDL_GetCurrentDisplayMode(d);
     if (dm && dm->refresh_rate > 0.0f) {
         S->refresh_hz  = (int)(dm->refresh_rate + 0.5f);
         S->refresh_mhz = (int)(dm->refresh_rate * 1000.0f + 0.5f);

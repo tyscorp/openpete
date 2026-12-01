@@ -18,6 +18,15 @@ resolution: at 200% scaling `--window 1280x800` opens a window of the same
 apparent size as on an unscaled display, drawn at 2560x1600 pixels. On
 Windows and X11 the size counts pixels.
 
+`--monitor N` <!-- id: flag:--monitor --> opens the window on another
+display: centred on it when windowed, covering it when fullscreen.
+Default 0 <!-- id: knob:monitor -->, the primary display;
+1 and up count the displays in the system's order, starting from 0, so on
+a system that lists the primary first `--monitor 1` is the second display.
+A number past the last display opens on the primary, and the log says so.
+The launcher opens on the same display and fits its size to that display.
+The config key is `monitor`.
+
 `--background` <!-- id: flag:--background --> opens the window at its
 normal size without taking focus, behind the other windows where the
 platform allows it; clicking the window or its taskbar button focuses it.

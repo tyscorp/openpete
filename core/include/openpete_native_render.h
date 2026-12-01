@@ -84,6 +84,17 @@ int openpete_native_launcher_open(const openpete_options_t *opts, int win_w, int
  * @param centre Non-zero to centre on the point's display. */
 void openpete_native_launcher_set_position(int x, int y, int centre);
 
+/** @brief Return the SDL display --monitor names, or 0 for the primary.
+ *
+ * 0 names the primary display; N >= 1 names entry N of SDL_GetDisplays.
+ * An index past the last display returns 0 and logs one line when @p log
+ * is non-zero. The window creation paths and the launcher's fit to the
+ * display both read it, so the window is sized for the display it opens on.
+ * @param opts Session options; monitor is the index.
+ * @param log Non-zero to log the display chosen, or the fallback.
+ * @return The SDL_DisplayID, or 0. */
+uint32_t openpete_native_monitor_display(const openpete_options_t *opts, int log);
+
 /** @brief Report the game window's last state, recorded on the window's thread when the native teardown destroyed it.
  *
  * A fullscreen window reports the geometry it last had when it entered

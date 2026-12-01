@@ -1340,6 +1340,16 @@ static int parse_one_flag(openpete_options_t* opts, int argc, char** argv,
                                &opts->window_maximized) != 0)
             return OPENPETE_EXIT_SETUP_ERROR;
         i++;
+    } else if (strcmp(a, "--monitor") == 0) {
+        if (needs_value(a, argc, argv, i, &v) != 0) return OPENPETE_EXIT_SETUP_ERROR;
+        char* end = NULL;
+        const long n = strtol(v, &end, 10);
+        if (!*v || *end || n < 0 || n > 64) {
+            fprintf(stderr, "openpete: --monitor expects a display index 0..64 (0 = the primary), got: %s\n", v);
+            return OPENPETE_EXIT_SETUP_ERROR;
+        }
+        opts->monitor = (int)n;
+        i++;
     } else if (strcmp(a, "--launcher-window") == 0) {
         if (needs_value(a, argc, argv, i, &v) != 0) return OPENPETE_EXIT_SETUP_ERROR;
         if (parse_window_value(a, v, &opts->launcher_window_w, &opts->launcher_window_h,

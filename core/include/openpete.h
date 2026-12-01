@@ -214,6 +214,11 @@ typedef struct openpete_options {
     /* --window maximized: the window opens maximized (window_w/h stay 0,
      * the size it restores to is the default). 1 = maximized, 0 = not. */
     int window_maximized;
+    /* --monitor N: the display the window opens on, windowed centred on it
+     * or fullscreen on it. 0 = the primary display; N >= 1 = the Nth entry
+     * (0-based) of SDL_GetDisplays; an index past the last display opens on
+     * the primary. Read once, at window creation. */
+    int monitor;
 
     /* The launcher window's first state. --launcher-fullscreen 0|1
      * (OPENPETE_LAUNCHER_FULLSCREEN): -1 = unset, the launcher opens

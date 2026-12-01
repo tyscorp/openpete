@@ -707,17 +707,19 @@ void launcher_design_scale(int* w, int* h) {
 /* A display's full and usable bounds, in window coordinates. */
 struct DisplayBounds { int full_w, full_h, use_w, use_h; };
 
-/** @brief Read the bounds of the display the launcher window opens on: the primary display's full bounds and its usable bounds (without panels).
+/** @brief Read the bounds of the display the launcher window opens on: the full bounds and the usable bounds (without panels) of the display --monitor names, else of the primary display.
  *
  * The harness variable OPENPETE_LAUNCHER_DISPLAY_STUB=<W>x<H>,<W>x<H> gives
  * the full and the usable bounds instead, so the fit rule runs against a
  * display the test machine does not have.
+ * @param opts The session options; monitor names the display.
  * @param b Receives the bounds.
  * @return true when the bounds were read or stubbed. */
-bool display_bounds(DisplayBounds* b) {
+bool display_bounds(const openpete_options_t* opts, DisplayBounds* b) {
     if (const char* e = op_envrow_get("OPENPETE_LAUNCHER_DISPLAY_STUB"); e && *e)
         return sscanf(e, "%dx%d,%dx%d", &b->full_w, &b->full_h, &b->use_w, &b->use_h) == 4;
-    const SDL_DisplayID d = SDL_GetPrimaryDisplay();
+    SDL_DisplayID d = openpete_native_monitor_display(opts, 0);
+    if (!d) d = SDL_GetPrimaryDisplay();
     SDL_Rect full, use;
     if (!d || !SDL_GetDisplayBounds(d, &full) || !SDL_GetDisplayUsableBounds(d, &use)) return false;
     *b = {full.w, full.h, use.w, use.h};
@@ -774,15 +776,16 @@ const char* decoration_estimate(int* dw, int* dh) {
  * is. Gamescope sets GAMESCOPE_WAYLAND_DISPLAY for every child it
  * launches; its output is the display's full bounds. The decision is
  * logged.
+ * @param opts The session options; monitor names the display.
  * @param w The requested width; receives the width the window opens at.
  * @param h The requested height; receives the height.
  * @param open The OPENPETE_WINDOW_OPEN_* bits; gains MAXIMIZED when the
  *             outer size fits only the full bounds. */
-void launcher_window_fit(int* w, int* h, int* open) {
+void launcher_window_fit(const openpete_options_t* opts, int* w, int* h, int* open) {
     DisplayBounds b;
     s_fit.active = false;
     if ((*open & (OPENPETE_WINDOW_OPEN_MAXIMIZED | OPENPETE_WINDOW_OPEN_FULLSCREEN)) ||
-        !display_bounds(&b) || b.use_w <= 0 || b.use_h <= 0)
+        !display_bounds(opts, &b) || b.use_w <= 0 || b.use_h <= 0)
         return;
     const int rw = *w, rh = *h;
     int dw = 0, dh = 0;
@@ -909,7 +912,7 @@ int launcher_open(const openpete_options_t* opts, int continues) {
     const bool design = launcher_window_request(opts, &w, &h, &open);
     if (!s.handed_off) {
         if (design) launcher_design_scale(&w, &h);
-        launcher_window_fit(&w, &h, &open);
+        launcher_window_fit(opts, &w, &h, &open);
     }
     if (openpete_native_launcher_open(opts, w, h, open, "OpenPete") != 0) {
         open_failed(openpete_native_launcher_error(), continues);
