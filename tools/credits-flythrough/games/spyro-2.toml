@@ -46,9 +46,15 @@ crossfade = 0.03
 
 [[scene]]
 level = "summer_forest"
+# sectors the credits' own terrain copy lacks: the path's frames at keys 412-491
+# and 643-727 sit at open PVS cells, where the level's verdict lists every sector
+env = { OPENPETE_VIDEO_EXEMPT_SECTORS = "20,28,32,39,40,41,55,57,58,62,63,68,72,81,95,96,99,103,106,107,111,128,131,134,135,137,139,156,159" }
 
 [[scene]]
 level = "glimmer"
+# hill piece the credits' terrain copy lacks; the level's verdict admits it at
+# keys 679-691
+env = { OPENPETE_VIDEO_EXEMPT_SECTORS = "65" }
 
 [[scene]]
 level = "idol_springs"
@@ -62,7 +68,9 @@ env = { OPENPETE_VIDEO_OPEN_PANIM = "0,4", OPENPETE_HIDE_CLASSES = "421" }
 level = "colossus"
 # the tunnel (sectors 73, 83, 90; keyframe id 1) at its stop keyframe 64, as the
 # credits load it from their own terrain copy
-env = { OPENPETE_VIDEO_OPEN_PANIM = "1" }
+# sector 81 (the doorway sliver at keys 589-592) is lost by the filled set's
+# opposite-pair rule
+env = { OPENPETE_VIDEO_OPEN_PANIM = "1", OPENPETE_VIDEO_INCLUDE_SECTORS = "81" }
 
 [[scene]]
 level = "aquaria_towers"
@@ -72,7 +80,8 @@ level = "sunny_beach"
 # the tunnel door (id 5) held at its open keyframe 0, as the credits copy; the
 # grey door in the pool wall (sector 14 HP faces 16-27) stays: the wall has no
 # geometry behind it, so hiding it opens a hole to the sky
-env = { OPENPETE_VIDEO_HOME_PANIM = "5" }
+# sector 0 (the porthole glass, keys 600-612) is lost by the opposite-pair rule
+env = { OPENPETE_VIDEO_HOME_PANIM = "5", OPENPETE_VIDEO_INCLUDE_SECTORS = "0" }
 
 [[scene]]
 level = "skelos_badlands"
