@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# check_moby_flick.sh - sub-tick presence of the animated mobys: a moby the
+# check_moby_flick.sh - sub-tick presence of every moby kind: a moby the
 # native view draws on consecutive presents stays drawn on every present
 # between them.
 #
@@ -11,13 +11,19 @@
 # drawing it changes its record, and a store that restamps the record as a
 # spawn makes the late switch drop it from the interval's presents.
 #
-# Instrument (stderr), OPENPETE_MOBY_POSTRACE_CLS=0xFFFF, one line per drawn
-# animated moby per present:
+# Instrument (stderr), one line per drawn moby per present:
 #   [moby-screen vbl=<v>] leg=inter ... m=<moby> cls=<class> ...
-# and the capture line `wrote intermediate ... target=<key>` that closes each
-# present. One run per row captures the intermediate presents lo .. hi step 2
-# at alpha 0.5 under OPENPETE_MOBY_OCCLUSION=0, so the occlusion cull's own
-# per-present verdicts are not counted.
+# for an animated moby (OPENPETE_MOBY_POSTRACE_CLS=0xFFFF), and
+#   [late-moby vbl=<key> leg=inter a=<alpha> src=... pass=<pass>] m=<moby>:<serial> cls=<class> ...
+# for a record of the regular, specular, shaded or simple pass
+# (OPENPETE_LATE_TRACE=lo:hi; the simple pass prints it only while the
+# postrace variable keeps its projection in place), and the capture line
+# `wrote intermediate alpha=<a> ... target=<key>` that closes each present. A
+# capture counts the [late-moby] lines of its own key and alpha, since the
+# canonical presents between captures print theirs too. One run per row
+# captures the intermediate presents lo .. hi step 2 at alpha 0.5 under
+# OPENPETE_MOBY_OCCLUSION=0, so the occlusion cull's own per-present verdicts
+# are not counted.
 #
 # Input: games/<slug>/corpus/moby-flick-corpus.manifest, rows
 #   <name> | <lo>-<hi> | drawn=<n> [flick=<n>] [lod=original|extended] [| <launch>]
@@ -27,13 +33,17 @@
 # split as in the presentation corpus (pg_split_launch: KEY=VALUE is an
 # environment entry, any other token an argument). lod= defaults to original.
 #
+# A gap is a handover, not a flick, when on each of its captures another moby
+# of the class is drawn that neither capture bracketing the gap draws: one
+# object whose record alternates between moby slots (Spyro 1's HUD text).
+#
 # Pass criterion, per row: every capture lo .. hi present; flicks at or below
 # flick= (default 0). VACUOUS (exit 1) when the moby-presents drawn are below
 # drawn=.
 #
 # Verdict line per row:
 #   [moby-flick] game=<g> row=<name> captures=<n> mobys=<n> drawn=<n>
-#                flicks=<n> max=<n> verdict=PASS|FAIL|VACUOUS
+#                flicks=<n> handovers=<n> max=<n> verdict=PASS|FAIL|VACUOUS
 # preceded by one `flick key=<k> m=<moby> cls=<class> absent=<n>` line per
 # flick, keyed by its first absent capture.
 #
@@ -98,8 +108,8 @@ while IFS= read -r line; do
     mkdir -p "$dir"
     find "${dir:?}" -maxdepth 1 -name '*.png' -delete
     PG_CAPTURE_TIMEOUT=900
-    PG_CAPTURE_ENV=(OPENPETE_MOBY_POSTRACE_CLS=0xFFFF OPENPETE_MOBY_OCCLUSION=0
-                    OPENPETE_INTERMEDIATE_ALPHA=0.5 "${ROW_ENV[@]}")
+    PG_CAPTURE_ENV=(OPENPETE_MOBY_POSTRACE_CLS=0xFFFF OPENPETE_LATE_TRACE="$lo:$hi"
+                    OPENPETE_MOBY_OCCLUSION=0 OPENPETE_INTERMEDIATE_ALPHA=0.5 "${ROW_ENV[@]}")
     rc=0
     pg_capture "$log" "$dir/i__$hi-vk.png" -- \
         --renderer vk --mute 1 --aspect 4:3 --lod "$lod" "${src[@]}" "${ROW_ARGS[@]}" \

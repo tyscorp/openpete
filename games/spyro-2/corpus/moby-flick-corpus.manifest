@@ -11,3 +11,11 @@
 # restamped a reveal-drawn egg as a spawn, and the late switch dropped it from
 # the interval's presents: one flick per egg.
 skelos-egg-reveal | 1560-1686 | drawn=2000 lod=extended | --skip-to-level skelos_badlands --freecam-path @games/spyro-2/corpus/paths/skelos-egg-reveal.path
+#
+# Credits scene 1 (Glimmer) on its freecam path at 16:9 under extended LOD (at
+# 4:3 the basket lies outside the view until the cull draws it): the reveal
+# draws the simple (static) basket moby 80173774 (class 0x0c8) before the
+# game's cull does, and the cull starts drawing it on the tick at key 3487.
+# The record change at that tick restamped the reveal-drawn basket as a spawn,
+# and the late switch dropped it from the 3488 present: one flick.
+credits-glimmer-3476-3500 | 3476-3500 | drawn=90 lod=extended | --aspect 16:9 --skip-to-level glimmer --freecam-path @games/spyro-2/corpus/paths/credits-glimmer.path --hide-player 1 OPENPETE_FREECAM_AT_VBL=2600 OPENPETE_D1=1 OPENPETE_VIDEO_NOSPARX=1 OPENPETE_HIDE_HUD=1
