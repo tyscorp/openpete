@@ -133,6 +133,13 @@ openpete_mod_link_ctx_t* openpete_mod_link_ctx_new(const char* sdk_dir);
  * @param ctx The context; NULL does nothing. */
 void openpete_mod_link_ctx_free(openpete_mod_link_ctx_t* ctx);
 
+/** @brief Build the contract header names every link context of an SDK shares: the scene contract's stock, terrain and portal profiles and the decal contract's stock profile.
+ *
+ * Runs the header preprocesses a context's first build otherwise runs;
+ * any thread, typically a worker at boot.
+ * @param sdk_dir The staged SDK root. */
+void openpete_mod_link_prewarm_headers(const char* sdk_dir);
+
 /** @brief Return the preamble that compiles a contract's profile, the text mod_shader.c injects after `#version`.
  *
  * @param contract OPENPETE_MOD_LINK_CONTRACT_*.

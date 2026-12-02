@@ -7,6 +7,21 @@
 #include "mod_glsl.h"
 #include "openpete_log.h"
 
+static _Thread_local unsigned long long* t_link_trace;
+static _Thread_local unsigned long long (*t_link_clock)(void);
+void openpete_mod_link_trace_set(unsigned long long* rec, unsigned long long (*clock)(void)) {
+    t_link_trace = rec;
+    t_link_clock = clock;
+}
+unsigned long long* openpete_mod_link_trace_rec(void) { return t_link_clock ? t_link_trace : NULL; }
+unsigned long long openpete_mod_link_trace_now(void) { return t_link_clock ? t_link_clock() : 0; }
+static _Thread_local int t_link_io;
+int openpete_mod_link_trace_io(int on) {
+    const int was = t_link_io;
+    t_link_io = on;
+    return was;
+}
+
 #ifndef OPENPETE_NO_GLSLANG
 #include <glslang/Include/glslang_c_interface.h>
 #include <glslang/Public/resource_limits_c.h>
@@ -25,16 +40,28 @@ int openpete_mod_glsl_stage_from_path(const char* path) {
 }
 
 char* openpete_mod_glsl_read_file(const char* path, size_t* len_out) {
+    unsigned long long* const rec = t_link_io ? openpete_mod_link_trace_rec() : NULL;
+    unsigned long long t = rec ? openpete_mod_link_trace_now() : 0;
+#define READ_STEP(ph) do { if (rec) { const unsigned long long n_ = openpete_mod_link_trace_now(); \
+        rec[ph] += n_ - t; t = n_; } } while (0)
     FILE* f = fopen(path, "rb");
+    READ_STEP(MOD_LT_IO_OPEN);
+    if (rec) rec[MOD_LT_N_FILES]++;
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);
     long n = ftell(f);
     fseek(f, 0, SEEK_SET);
+    READ_STEP(MOD_LT_IO_SIZE);
     if (n < 0 || (size_t)n > OPENPETE_MOD_GLSL_SRC_MAX) { fclose(f); return NULL; }
     char* buf = (char*)malloc((size_t)n + 1);
+    READ_STEP(MOD_LT_IO_ALLOC);
     if (!buf) { fclose(f); return NULL; }
     size_t got = fread(buf, 1, (size_t)n, f);
+    READ_STEP(MOD_LT_IO_READ);
     fclose(f);
+    READ_STEP(MOD_LT_IO_CLOSE);
+#undef READ_STEP
+    if (rec) rec[MOD_LT_N_KB] += (got + 1023) / 1024;
     buf[got] = '\0';
     if (len_out) *len_out = got;
     return buf;
@@ -66,6 +93,7 @@ int openpete_mod_glsl_has_terrain_profile(const char* src, int stage) {
  * @param b the second message text; may be NULL. */
 static void write_log(const char* log_path, const char* phase,
                       const char* a, const char* b) {
+    if (!log_path) return;
     FILE* f = fopen(log_path, "wb");
     if (!f) return;
     fprintf(f, "[%s]\n%s\n%s\n", phase, a ? a : "", b ? b : "");
@@ -105,7 +133,9 @@ static glsl_include_result_t* include_load(const char* dir, const char* name) {
     char p[OPENPETE_MOD_GLSL_PATH_MAX * 2];
     snprintf(p, sizeof p, "%s/%s", dir, name);
     size_t len = 0;
+    MOD_LT_BEGIN(lt);
     char* data = openpete_mod_glsl_read_file(p, &len);
+    MOD_LT_END(MOD_LT_PRE_INC, lt);
     if (!data) return NULL;
     glsl_include_result_t* r = (glsl_include_result_t*)calloc(1, sizeof *r);
     if (!r) { free(data); return NULL; }
@@ -240,12 +270,17 @@ char* openpete_mod_glsl_preprocess(const char* src, int stage,
                                    const openpete_mod_glsl_include_t* inc,
                                    const char* preamble, const char* log_path,
                                    size_t* len_out) {
+    MOD_LT_BEGIN(lt0);
     glslang_input_t input;
     glsl_input_init(&input, src, stage, inc);
     glslang_shader_t* sh = glsl_shader_new(&input, preamble);
+    MOD_LT_END(MOD_LT_PRE_SETUP, lt0);
     if (!sh) return NULL;
     char* out = NULL;
-    if (glslang_shader_preprocess(sh, &input)) {
+    MOD_LT_BEGIN(lt1);
+    const int ok = glslang_shader_preprocess(sh, &input);
+    MOD_LT_END(MOD_LT_PRE_RUN, lt1);
+    if (ok) {
         const char* code = glslang_shader_get_preprocessed_code(sh);
         out = code ? strdup(code) : NULL;
         if (out && len_out) *len_out = strlen(out);
@@ -253,7 +288,9 @@ char* openpete_mod_glsl_preprocess(const char* src, int stage,
         write_log(log_path, "preprocess", glslang_shader_get_info_log(sh),
                   glslang_shader_get_info_debug_log(sh));
     }
+    MOD_LT_BEGIN(lt2);
     glslang_shader_delete(sh);
+    MOD_LT_END(MOD_LT_PRE_DEL, lt2);
     return out;
 }
 
@@ -296,3 +333,13 @@ size_t openpete_mod_glsl_compile(const char* src, int stage,
     return words;
 }
 #endif /* OPENPETE_NO_GLSLANG */
+
+int openpete_mod_glsl_prewarm(void) {
+    openpete_mod_glsl_include_t inc;
+    memset(&inc, 0, sizeof inc);
+    char* out = openpete_mod_glsl_preprocess("#version 450\nvoid main() {}\n",
+                                             OPENPETE_MOD_GLSL_STAGE_FRAG, &inc, NULL, NULL, NULL);
+    const int ok = out != NULL;
+    free(out);
+    return ok ? 0 : -1;
+}

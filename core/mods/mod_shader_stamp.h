@@ -56,6 +56,29 @@ int openpete_mod_shader_stamp_write(const char* stamp_path, const char* key,
  * @return 1 when current, 0 otherwise (missing, another key, no deps line, a file changed, read or appeared). */
 int openpete_mod_shader_stamp_current(const char* stamp_path, const char* key);
 
+/** @brief A dependency lookup openpete_mod_shader_stamp_current uses in place of reading the file (openpete_mod_shader_stamp_dep_hook).
+ *
+ * @param ud The hook's user data.
+ * @param path The dependency path as the stamp records it.
+ * @param hex Receives the content's SHA-256 hex digest when the file reads.
+ * @return 1 when the file reads (hex filled), 0 when it does not. */
+typedef int (*openpete_mod_shader_dep_fn)(void* ud, const char* path, char hex[65]);
+
+/** @brief Set the calling thread's dependency lookup for stamp checks, or NULL to read each file.
+ *
+ * Only openpete_mod_shader_stamp_current consults it; a stamp write always
+ * reads the files.
+ * @param fn The lookup, or NULL.
+ * @param ud Passed to @p fn. */
+void openpete_mod_shader_stamp_dep_hook(openpete_mod_shader_dep_fn fn, void* ud);
+
+/** @brief Compute a file's SHA-256 as hex, read through openpete_mod_glsl_read_file.
+ *
+ * @param path The file.
+ * @param hex Receives the digest.
+ * @return 0, or -1 when the file does not read. */
+int openpete_mod_shader_file_hex(const char* path, char hex[65]);
+
 /** @brief Call a function with the path of every dependency line of a stamp, in file order, without checking any file.
  *
  * @param stamp_path The stamp file.

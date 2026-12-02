@@ -82,6 +82,7 @@
 #include "openpete_mods.h"
 #include "openpete_native_render.h"
 #include "mod_glsl.h"
+#include "mod_prepare.h"
 #include "volk.h"
 
 #include <SDL3/SDL.h>
@@ -369,6 +370,25 @@ int openpete_mod_glsl_stage_from_path(const char *path)
     if (n > 5 && strcmp(path + n - 5, ".vert") == 0) return OPENPETE_MOD_GLSL_STAGE_VERT;
     return -1;
 }
+
+/** @brief Stub of the link trace's record setter: the stress test traces nothing. */
+void openpete_mod_link_trace_set(unsigned long long *rec, unsigned long long (*clock)(void)) { (void)rec; (void)clock; }
+/** @brief Stub of the link trace's record getter: none. */
+unsigned long long *openpete_mod_link_trace_rec(void) { return NULL; }
+/** @brief Stub of the link trace's clock. */
+unsigned long long openpete_mod_link_trace_now(void) { return 0; }
+/** @brief Stub of the link trace's file-read switch. */
+int openpete_mod_link_trace_io(int on) { (void)on; return 0; }
+/** @brief Stub of the glslang prewarm: nothing to build. */
+int openpete_mod_glsl_prewarm(void) { return 0; }
+/** @brief Stub of the prepare worker's submit: queues nothing. */
+mod_prep_job_t *mod_prep_submit(const char *tag, mod_prep_fn run, void *arg, void (*free_arg)(void *))
+{
+    (void)tag; (void)run; (void)arg; (void)free_arg;
+    return NULL;
+}
+/** @brief Stub of the prepare worker's release. */
+void mod_prep_release(mod_prep_job_t *job) { (void)job; }
 
 /** @brief Return a fixed source text for any path, so the registry takes the compile route.
  *

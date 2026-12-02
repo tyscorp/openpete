@@ -37,6 +37,7 @@
 #include "mod_spv_reflect.h"
 #include "mod_mat_link.h"
 #include "mod_material_resolve.h"
+#include "mod_prepare.h"
 
 #ifndef OPENPETE_NO_GLSLANG
 #include <glslang/build_info.h>
@@ -363,9 +364,14 @@ static size_t cache_load(const char* build_dir, const char* flat, const char* su
     char spv_path[MOD_SHADER_PATH_MAX * 3], stamp_path[MOD_SHADER_PATH_MAX * 3];
     snprintf(spv_path, sizeof spv_path, "%s/%s%s.spv", build_dir, flat, suffix);
     snprintf(stamp_path, sizeof stamp_path, "%s/%s%s.hash", build_dir, flat, suffix);
-    if (!openpete_mod_shader_stamp_current(stamp_path, key)) return 0;
+    MOD_LT_BEGIN(lt);
+    const int current = openpete_mod_shader_stamp_current(stamp_path, key);
+    MOD_LT_END(MOD_LT_STAMP, lt);
+    if (!current) return 0;
     size_t len = 0;
+    MOD_LT_BEGIN(lt_spv);
     char* cached = openpete_mod_glsl_read_file(spv_path, &len);
+    MOD_LT_END(MOD_LT_C_SPV, lt_spv);
     if (cached && len >= 4 && (len & 3u) == 0) {
         *out_words = (uint32_t*)cached;
         return len / 4;
@@ -511,7 +517,12 @@ static size_t compile_profile(const char* src, int stage,
     snprintf(spv_path, sizeof spv_path, "%s/%s%s.spv", build_dir, flat, suffix);
     snprintf(stamp_path, sizeof stamp_path, "%s/%s%s.hash", build_dir, flat, suffix);
     const size_t hit = cache_load(build_dir, flat, suffix, key, out_words);
-    if (hit) return shader_refuse_float64(id, path, suffix, out_words, hit) ? 0 : hit;
+    if (hit) {
+        MOD_LT_BEGIN(lt);
+        const int refused = shader_refuse_float64(id, path, suffix, out_words, hit);
+        MOD_LT_END(MOD_LT_C_TAIL, lt);
+        return refused ? 0 : hit;
+    }
     if (!t_preparing && prep_failed_has(stamp_path, key)) return 0;
     compile_note_thread();
     /* The compile resolves includes through a copy of the context that
@@ -620,6 +631,33 @@ typedef struct {
     const char* path;
 } link_cache_t;
 
+/** @brief Body of link_compile_cached: key the module text and compile it through compile_profile.
+ *
+ * @param user The link_cache_t.
+ * @param text The module text.
+ * @param preamble The profile preamble, or NULL.
+ * @param log_path The failure log path.
+ * @param out Receives the words.
+ * @return The word count, 0 on failure. */
+static size_t link_compile_cached_run(void* user, const char* text, const char* preamble,
+                                      const char* log_path, uint32_t** out) {
+    const link_cache_t* c = (const link_cache_t*)user;
+    MOD_LT_BEGIN(lt);
+    openpete_sha256_ctx hc;
+    openpete_sha256_init(&hc);
+    openpete_sha256_update(&hc, c->key, strlen(c->key) + 1);
+    if (preamble) openpete_sha256_update(&hc, preamble, strlen(preamble));
+    openpete_sha256_update(&hc, "", 1);
+    key_update_str(&hc, text);
+    uint8_t digest[32];
+    char key[65];
+    openpete_sha256_final(&hc, digest);
+    openpete_sha256_hex(digest, key);
+    MOD_LT_END(MOD_LT_C_SHA, lt);
+    return compile_profile(text, MOD_SHADER_STAGE_FRAG, c->inc, key, c->build_dir, c->flat,
+                           c->suffix, preamble, log_path, c->id, c->path, out);
+}
+
 /** @brief Compile a one-member module through the shader's compile cache (an openpete_mod_link_compile_fn).
  *
  * The cache files are `<flat><suffix>.spv` and `.hash`; the stamp is
@@ -635,19 +673,12 @@ typedef struct {
  * @return The word count, 0 on failure. */
 static size_t link_compile_cached(void* user, const char* text, const char* preamble,
                                   const char* log_path, uint32_t** out) {
-    const link_cache_t* c = (const link_cache_t*)user;
-    openpete_sha256_ctx hc;
-    openpete_sha256_init(&hc);
-    openpete_sha256_update(&hc, c->key, strlen(c->key) + 1);
-    if (preamble) openpete_sha256_update(&hc, preamble, strlen(preamble));
-    openpete_sha256_update(&hc, "", 1);
-    key_update_str(&hc, text);
-    uint8_t digest[32];
-    char key[65];
-    openpete_sha256_final(&hc, digest);
-    openpete_sha256_hex(digest, key);
-    return compile_profile(text, MOD_SHADER_STAGE_FRAG, c->inc, key, c->build_dir, c->flat,
-                           c->suffix, preamble, log_path, c->id, c->path, out);
+    MOD_LT_BEGIN(lt);
+    const int io_was = openpete_mod_link_trace_io(1);
+    const size_t n = link_compile_cached_run(user, text, preamble, log_path, out);
+    openpete_mod_link_trace_io(io_was);
+    MOD_LT_END(MOD_LT_CACHE, lt);
+    return n;
 }
 
 /** @brief Return whether a module is a material fragment: it names the contract function `op_material(`. */
@@ -769,8 +800,13 @@ static int shader_link_decide_ctx(openpete_mod_link_ctx_t* ctx, mod_shader_t* sh
     snprintf(build_dir, sizeof build_dir, "%s/.build/shaders", sh->mod_dir);
     flatten_path(sh->path, flat, sizeof flat);
     snprintf(log_path, sizeof log_path, "%s/%s.link.log", build_dir, flat);
+    MOD_LT_BEGIN(lt_src);
     char* src = ctx ? openpete_mod_glsl_read_file(src_path, NULL) : NULL;
-    if (!src || shader_compute_key(sh->mod_dir, sh->path, key) != 0) { free(src); return 0; }
+    MOD_LT_END(MOD_LT_SRC, lt_src);
+    MOD_LT_BEGIN(lt_key);
+    const int key_rc = src ? shader_compute_key(sh->mod_dir, sh->path, key) : -1;
+    MOD_LT_END(MOD_LT_KEY, lt_key);
+    if (!src || key_rc != 0) { free(src); return 0; }
     openpete_mod_glsl_include_t inc;
     openpete_mod_glsl_include_init(&inc, src_path, openpete_mods_sdk_dir());
     int decided = 0;
@@ -781,7 +817,9 @@ static int shader_link_decide_ctx(openpete_mod_link_ctx_t* ctx, mod_shader_t* sh
         decided++;
     }
     free(src);
+    MOD_LT_BEGIN(lt_log);
     if (decided) shader_link_log(sh->owner, sh->path, sh);
+    MOD_LT_END(MOD_LT_LOG, lt_log);
     return decided;
 }
 
@@ -1243,6 +1281,33 @@ int openpete_mods_shader_prepare(const char* id, const char* mod_dir, const char
     return 0;
 }
 
+/** @brief Prepare-worker step: build glslang's built-in symbol table (openpete_mod_glsl_prewarm), then the contract header names link contexts share (openpete_mod_link_prewarm_headers).
+ *
+ * @param arg The SDK root, a malloc'd string the job frees.
+ * @return 0, or -1 when the glslang preprocess failed. */
+static int shader_prewarm_run(void* arg) {
+    const int rc = openpete_mod_glsl_prewarm();
+    openpete_mod_link_prewarm_headers((const char*)arg);
+    return rc;
+}
+
+/** @brief Queue glslang's one-time built-in table build and the shared contract header names on the prepare worker, once per process, unless OPENPETE_GLSL_PREWARM=0.
+ *
+ * Called on the first registration of a shader with source, so both
+ * overlap the rest of mod loading and boot instead of stalling the first
+ * link resolve: every thread's first preprocess waits on the table under
+ * glslang's init lock, and every link context preprocesses each contract
+ * header it uses. */
+static void shader_prewarm_once(void) {
+    static atomic_int s_queued;
+    if (atomic_exchange(&s_queued, 1)) return;
+    const char* e = op_envrow_get("OPENPETE_GLSL_PREWARM");
+    if (e && strcmp(e, "0") == 0) return;
+    char* sdk = strdup(openpete_mods_sdk_dir());
+    if (!sdk) return;
+    mod_prep_release(mod_prep_submit("glslang prewarm", shader_prewarm_run, sdk, free));
+}
+
 /** @brief Body of openpete_mods_shader_register, run under the registry write lock. */
 static int openpete_mods_shader_register_locked(openpete_mod_t* self, const char* path) {
     const char* id = openpete_mods_id_of(self);
@@ -1274,6 +1339,7 @@ static int openpete_mods_shader_register_locked(openpete_mod_t* self, const char
 
     char* src = openpete_mod_glsl_read_file(p.src_path, NULL);
     if (src) {
+        shader_prewarm_once();
         const int rc = shader_build_source(id, mod_dir, path, stage, &p, src, &words,
                                            &n_words, &prof);
         if (rc == -1)
@@ -2329,6 +2395,13 @@ static void chain_want(int module) {
  * shader was taken decides nothing; the last participant to release the job
  * frees it, so a task queued behind other work never reads a freed job. */
 #define LINK_POOL_TASKS 8
+/* One shader's link-trace record. */
+typedef struct {
+    unsigned long long ph[MOD_LT_N];   /* ns per phase (mod_glsl.h) */
+    Uint64       start, end;           /* ns from the resolve's open */
+    SDL_ThreadID tid;
+    int          task;                 /* decided by a pool task */
+} link_trace_t;
 typedef struct {
     int*           handle;    /* the pending shaders, in material-table order */
     mod_shader_t** sh;
@@ -2341,6 +2414,9 @@ typedef struct {
     int            done;      /* shaders decided, under mx */
     SDL_Mutex*     mx;
     SDL_Condition* cv;
+    Uint64         t0;        /* the resolve's open, for the link trace */
+    link_trace_t*  trace;     /* per shader, OPENPETE_MATERIAL_LINK_TRACE; NULL when off */
+    struct dep_memo* memo;    /* the digests its stamp checks share; NULL reads each file */
 } link_pool_job_t;
 static _Atomic(openpete_mods_task_submit_fn) s_link_submit;
 /* One link context per task slot, created by the task that first takes the
@@ -2350,6 +2426,111 @@ static _Atomic(openpete_mod_link_ctx_t*) s_link_ctx_task[LINK_POOL_TASKS];
 
 void openpete_mods_material_chain_link_pool_set(openpete_mods_task_submit_fn submit) {
     atomic_store(&s_link_submit, submit);
+}
+
+/** @brief Return the link trace's ns clock (SDL_GetTicksNS). */
+static unsigned long long link_trace_clock(void) {
+    return (unsigned long long)SDL_GetTicksNS();  /* clock-guard: wall: link trace instrument */
+}
+
+/* A link resolve's dependency digests: each file a stamp check names is
+ * read and hashed once per resolve, by the first thread that asks; a
+ * thread asking for a path another thread is hashing waits for it. */
+typedef struct {
+    char* path;
+    int   state;        /* 0 being hashed, 1 read, 2 does not read */
+    char  hex[65];
+} dep_memo_ent_t;
+typedef struct dep_memo {
+    SDL_Mutex*      mx;
+    SDL_Condition*  cv;
+    dep_memo_ent_t* e;
+    int             n, cap;
+} dep_memo_t;
+
+/** @brief Create an empty dependency memo; NULL on allocation failure. */
+static dep_memo_t* dep_memo_new(void) {
+    dep_memo_t* m = calloc(1, sizeof *m);
+    if (!m) return NULL;
+    m->mx = SDL_CreateMutex();
+    m->cv = SDL_CreateCondition();
+    if (!m->mx || !m->cv) {
+        if (m->mx) SDL_DestroyMutex(m->mx);
+        if (m->cv) SDL_DestroyCondition(m->cv);
+        free(m);
+        return NULL;
+    }
+    return m;
+}
+
+/** @brief Free a dependency memo; NULL does nothing. */
+static void dep_memo_free(dep_memo_t* m) {
+    if (!m) return;
+    for (int i = 0; i < m->n; i++) free(m->e[i].path);
+    free(m->e);
+    SDL_DestroyCondition(m->cv);
+    SDL_DestroyMutex(m->mx);
+    free(m);
+}
+
+/** @brief Return a path's entry index in a memo, appending one in state 0 when absent, or -1 when the append fails.
+ *
+ * Called under the memo's mutex.
+ * @param m The memo.
+ * @param path The dependency path.
+ * @param added Set to 1 when the entry was appended. */
+static int dep_memo_slot(dep_memo_t* m, const char* path, int* added) {
+    *added = 0;
+    for (int i = 0; i < m->n; i++)
+        if (strcmp(m->e[i].path, path) == 0) return i;
+    if (m->n == m->cap) {
+        const int cap = m->cap ? m->cap * 2 : 32;
+        dep_memo_ent_t* e = realloc(m->e, (size_t)cap * sizeof *e);
+        if (!e) return -1;
+        m->e = e;
+        m->cap = cap;
+    }
+    char* dup = strdup(path);
+    if (!dup) return -1;
+    m->e[m->n] = (dep_memo_ent_t){ dup, 0, "" };
+    *added = 1;
+    return m->n++;
+}
+
+/** @brief Answer a stamp check's dependency from a resolve's memo, hashing the file on the path's first request (an openpete_mod_shader_dep_fn).
+ *
+ * The file is read and hashed outside the mutex; a second thread asking
+ * for the same path waits on the condition until the first publishes.
+ * @param ud The dep_memo_t.
+ * @param path The dependency path.
+ * @param hex Receives the digest when the file reads.
+ * @return 1 when the file reads, 0 when it does not. */
+static int dep_memo_hex(void* ud, const char* path, char hex[65]) {
+    dep_memo_t* m = (dep_memo_t*)ud;
+    SDL_LockMutex(m->mx);
+    int added = 0;
+    const int i = dep_memo_slot(m, path, &added);
+    if (i < 0) {
+        SDL_UnlockMutex(m->mx);
+        return openpete_mod_shader_file_hex(path, hex) == 0;
+    }
+    if (added) {
+        SDL_UnlockMutex(m->mx);
+        char h[65] = "";
+        const int st = openpete_mod_shader_file_hex(path, h) == 0 ? 1 : 2;
+        SDL_LockMutex(m->mx);
+        m->e[i].state = st;
+        memcpy(m->e[i].hex, h, sizeof h);
+        SDL_BroadcastCondition(m->cv);
+    } else if (m->e[i].state == 0) {
+        MOD_LT_BEGIN(lt);
+        while (m->e[i].state == 0) SDL_WaitCondition(m->cv, m->mx);
+        MOD_LT_END(MOD_LT_S_WAIT, lt);
+    }
+    const int present = m->e[i].state == 1;
+    if (present) memcpy(hex, m->e[i].hex, 65);
+    SDL_UnlockMutex(m->mx);
+    return present;
 }
 
 /** @brief Return a pool task slot's link context, created on first use; NULL on allocation failure. */
@@ -2370,6 +2551,8 @@ static void link_pool_release(link_pool_job_t* j) {
     free(j->handle);
     free(j->sh);
     free(j->decided);
+    free(j->trace);
+    dep_memo_free(j->memo);
     free(j);
 }
 
@@ -2387,6 +2570,7 @@ static link_pool_job_t* link_pool_job_new(void) {
     j->decided = calloc((size_t)cap, sizeof(int));
     j->mx = SDL_CreateMutex();
     j->cv = SDL_CreateCondition();
+    j->memo = dep_memo_new();         /* NULL: each stamp check reads its files */
     if (!j->handle || !j->sh || !j->decided || !j->mx || !j->cv) { link_pool_release(j); return NULL; }
     for (int i = 0; i < cap; i++) {
         const mod_material_t* m = mod_mat_at(i);
@@ -2416,7 +2600,20 @@ static void link_pool_take(link_pool_job_t* j, openpete_mod_link_ctx_t* ctx, int
             slotted = 1;
             ctx = link_task_ctx(atomic_fetch_add(&j->slots, 1));
         }
+        link_trace_t* tr = j->trace ? &j->trace[i] : NULL;
+        if (tr) {
+            tr->start = SDL_GetTicksNS() - j->t0;  /* clock-guard: wall: link trace instrument */
+            tr->tid = SDL_GetCurrentThreadID();
+            tr->task = task;
+            openpete_mod_link_trace_set(tr->ph, link_trace_clock);
+        }
+        if (j->memo) openpete_mod_shader_stamp_dep_hook(dep_memo_hex, j->memo);
         j->decided[i] = shader_link_decide_ctx(ctx, j->sh[i]);
+        openpete_mod_shader_stamp_dep_hook(NULL, NULL);
+        if (tr) {
+            openpete_mod_link_trace_set(NULL, NULL);
+            tr->end = SDL_GetTicksNS() - j->t0;  /* clock-guard: wall: link trace instrument */
+        }
         if (task) atomic_fetch_add(&j->by_tasks, 1);
         SDL_LockMutex(j->mx);
         if (++j->done == j->n) SDL_SignalCondition(j->cv);
@@ -2494,12 +2691,39 @@ static void link_verify(const link_pool_job_t* j, mod_shader_t* snap) {
                "%d member(s) compared, %d mismatch(es)", j->n, compared, bad);
 }
 
+/** @brief Return the link trace mode (OPENPETE_MATERIAL_LINK_TRACE): 0 off, 1 trace, 2 trace with no pool task queued; read on each call. */
+static int link_trace_mode(void) {
+    const char* e = op_envrow_get("OPENPETE_MATERIAL_LINK_TRACE");
+    return e && *e ? atoi(e) : 0;
+}
+
+/** @brief Log one line per shader of a traced link pool job: thread, start and end from the resolve's open, and the us in each phase. */
+static void link_trace_log(const link_pool_job_t* j) {
+    static const char* const k_ph[MOD_LT_N] = { "src", "key", "pre_setup", "pre_run", "pre_inc", "pre_del",
+                                                "header", "checks", "text", "cache", "stamp", "post",
+                                                "layout", "log", "c_sha", "c_spv", "c_tail", "s_read",
+                                                "s_dep", "s_sha", "s_wait", "io_open", "io_size", "io_alloc",
+                                                "io_read", "io_close", "n_files", "n_kb" };
+    if (!j->trace) return;
+    for (int i = 0; i < j->n; i++) {
+        const link_trace_t* t = &j->trace[i];
+        char buf[1024];
+        int o = 0;
+        for (int p = 0; p < MOD_LT_N && o < (int)sizeof buf; p++)
+            o += snprintf(buf + o, sizeof buf - (size_t)o, " %s=%llu", k_ph[p],
+                          p >= MOD_LT_N_FILES ? t->ph[p] : t->ph[p] / 1000ull);
+        OPL_INFO_F("mods", "material composition: link trace: shader %d %s thread %" PRIu64 "%s start_us=%llu "
+                   "end_us=%llu us:%s", j->handle[i], j->sh[i]->path, (uint64_t)t->tid, t->task ? " task" : " sync",
+                   (unsigned long long)(t->start / 1000), (unsigned long long)(t->end / 1000), buf);
+    }
+}
+
 /** @brief Queue up to LINK_POOL_TASKS tasks on the link pool, one fewer than the job's shaders, each holding the job.
  *
  * @return The tasks queued. */
 static int link_pool_queue(link_pool_job_t* j) {
     const openpete_mods_task_submit_fn submit = atomic_load(&s_link_submit);
-    const int want = j->n - 1 < LINK_POOL_TASKS ? j->n - 1 : LINK_POOL_TASKS;
+    const int want = link_trace_mode() == 2 ? 0 : j->n - 1 < LINK_POOL_TASKS ? j->n - 1 : LINK_POOL_TASKS;
     int tasks = 0;
     while (submit && tasks < want) {
         atomic_fetch_add(&j->refs, 1);
@@ -2518,6 +2742,8 @@ static void chain_resolve_pending_links(void) {
     const Uint64 t0 = SDL_GetTicksNS();  /* clock-guard: wall: resolve duration for the log */
     link_pool_job_t* j = link_pool_job_new();
     if (!j) return;
+    j->t0 = t0;
+    if (link_trace_mode()) j->trace = calloc((size_t)j->n, sizeof(link_trace_t));
     mod_shader_t* snap = link_verify_snap(j);
     const int tasks = link_pool_queue(j);
     link_pool_take(j, link_ctx(), 0);
@@ -2534,6 +2760,7 @@ static void chain_resolve_pending_links(void) {
                (double)(SDL_GetTicksNS() - t0) / 1e6, (uint64_t)SDL_GetCurrentThreadID(),  /* clock-guard: wall: resolve duration for the log */
                SDL_GetCurrentThreadID() == atomic_load(&s_sim_tid) ? " (the sim thread)" : "", tasks,
                atomic_load(&j->by_tasks));
+    link_trace_log(j);
     link_verify(j, snap);
     link_pool_release(j);
 }

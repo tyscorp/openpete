@@ -141,6 +141,57 @@ char* openpete_mod_glsl_preprocess(const char* src, int stage,
                                    const char* preamble, const char* log_path,
                                    size_t* len_out);
 
+/** @brief Build glslang's built-in symbol table for the engine's settings by preprocessing an empty `#version 450` fragment shader.
+ *
+ * glslang builds the table once per process, on the first preprocess or
+ * compile under its version, profile and target, holding a process-wide
+ * lock that every other thread's first use waits on. Running this on a
+ * worker early lets that build overlap other work. Any thread.
+ * @return 0, or -1 when the preprocess failed or glslang is not built in. */
+int openpete_mod_glsl_prewarm(void);
+
+/* Link trace (OPENPETE_MATERIAL_LINK_TRACE): phases a composition member's
+ * decision spends time in, accumulated in ns into the calling thread's
+ * record while one is set. Nesting: PRE_INC inside PRE_RUN; PRE_* inside
+ * HEADER on a context's first use of a header; HEADER inside TEXT; CACHE
+ * holds C_SHA (the module text's cache key), STAMP, C_SPV (the .spv read)
+ * and C_TAIL (the Float64 scan of a hit); STAMP holds S_READ (the .hash
+ * read), S_DEP (dependency file reads), S_SHA (their hashes) and S_WAIT
+ * (waits on another thread's hash of the same dependency). IO_* split
+ * every openpete_mod_glsl_read_file call inside CACHE into fopen, the
+ * size probe, the buffer malloc, fread and fclose; N_FILES and N_KB count
+ * those calls and their bytes (KiB) and are counts, not ns. */
+enum {
+    MOD_LT_SRC, MOD_LT_KEY, MOD_LT_PRE_SETUP, MOD_LT_PRE_RUN, MOD_LT_PRE_INC, MOD_LT_PRE_DEL,
+    MOD_LT_HEADER, MOD_LT_CHECKS, MOD_LT_TEXT, MOD_LT_CACHE, MOD_LT_STAMP, MOD_LT_POST,
+    MOD_LT_LAYOUT, MOD_LT_LOG,
+    MOD_LT_C_SHA, MOD_LT_C_SPV, MOD_LT_C_TAIL, MOD_LT_S_READ, MOD_LT_S_DEP, MOD_LT_S_SHA, MOD_LT_S_WAIT,
+    MOD_LT_IO_OPEN, MOD_LT_IO_SIZE, MOD_LT_IO_ALLOC, MOD_LT_IO_READ, MOD_LT_IO_CLOSE,
+    MOD_LT_N_FILES, MOD_LT_N_KB,  /* counts from here on */
+    MOD_LT_N
+};
+/** @brief Set the calling thread's link-trace record (MOD_LT_N counters) and its ns clock, or NULL to stop tracing.
+ *
+ * @param rec The record, or NULL.
+ * @param clock The ns clock, or NULL. */
+void openpete_mod_link_trace_set(unsigned long long* rec, unsigned long long (*clock)(void));
+/** @brief Return the calling thread's link-trace record, or NULL.
+ *
+ * @return The record set by openpete_mod_link_trace_set, NULL when none or no clock. */
+unsigned long long* openpete_mod_link_trace_rec(void);
+/** @brief Return the link trace's clock in ns.
+ *
+ * @return The clock's reading, 0 when no clock is set. */
+unsigned long long openpete_mod_link_trace_now(void);
+/** @brief Set whether the calling thread's file reads feed the IO_* phases (inside CACHE only).
+ *
+ * @param on Nonzero to record.
+ * @return The previous setting. */
+int openpete_mod_link_trace_io(int on);
+#define MOD_LT_BEGIN(v) const unsigned long long v = openpete_mod_link_trace_rec() ? openpete_mod_link_trace_now() : 0
+#define MOD_LT_END(ph, v) do { unsigned long long* r_ = openpete_mod_link_trace_rec(); \
+        if (r_) r_[ph] += openpete_mod_link_trace_now() - (v); } while (0)
+
 #ifdef __cplusplus
 }
 #endif

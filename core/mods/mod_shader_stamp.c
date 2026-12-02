@@ -38,15 +38,21 @@ int openpete_mod_shader_list_dir_sorted(const char* dir, const char* exts, char 
     return n;
 }
 
-/** @brief SHA-256 of a file's content as hex, read through openpete_mod_glsl_read_file (the reader include resolution uses).
- *
- * @param path The file.
- * @param hex Receives the digest.
- * @return 0, or -1 when the file does not read. */
-static int file_hex(const char* path, char hex[65]) {
+static _Thread_local openpete_mod_shader_dep_fn t_dep_fn;
+static _Thread_local void* t_dep_ud;
+
+void openpete_mod_shader_stamp_dep_hook(openpete_mod_shader_dep_fn fn, void* ud) {
+    t_dep_fn = fn;
+    t_dep_ud = ud;
+}
+
+int openpete_mod_shader_file_hex(const char* path, char hex[65]) {
     size_t len = 0;
+    MOD_LT_BEGIN(lt_rd);
     char* data = openpete_mod_glsl_read_file(path, &len);
+    MOD_LT_END(MOD_LT_S_DEP, lt_rd);
     if (!data) return -1;
+    MOD_LT_BEGIN(lt_sha);
     openpete_sha256_ctx hc;
     uint8_t digest[32];
     openpete_sha256_init(&hc);
@@ -54,6 +60,7 @@ static int file_hex(const char* path, char hex[65]) {
     openpete_sha256_final(&hc, digest);
     openpete_sha256_hex(digest, hex);
     free(data);
+    MOD_LT_END(MOD_LT_S_SHA, lt_sha);
     return 0;
 }
 
@@ -67,7 +74,7 @@ int openpete_mod_shader_stamp_write(const char* stamp_path, const char* key,
     size_t len = (size_t)snprintf(text, cap, "%s\ndeps %d\n", key, n);
     for (int i = 0; i < n && len < cap; i++) {
         char hex[65] = "-";
-        if (deps->present[i] && file_hex(deps->path[i], hex) != 0) { free(text); remove(stamp_path); return -1; }
+        if (deps->present[i] && openpete_mod_shader_file_hex(deps->path[i], hex) != 0) { free(text); remove(stamp_path); return -1; }
         len += (size_t)snprintf(text + len, cap - len, "%s %s\n", hex, deps->path[i]);
     }
     const int rc = len < cap ? op_atomic_write_file(stamp_path, text, len) : -1;
@@ -78,6 +85,8 @@ int openpete_mod_shader_stamp_write(const char* stamp_path, const char* key,
 
 /** @brief Report whether one stamp dependency line still holds: a hashed file reads to that hash, a `-` path is absent.
  *
+ * The calling thread's dependency lookup (openpete_mod_shader_stamp_dep_hook)
+ * answers in place of the file when one is set.
  * @param line The line, without its newline: `<hex> <path>` or `- <path>`.
  * @return 1 when it holds, else 0 (also for a malformed line). */
 static int dep_line_current(const char* line) {
@@ -85,18 +94,27 @@ static int dep_line_current(const char* line) {
     if (!sp || !sp[1]) return 0;
     const char* path = sp + 1;
     char hex[65];
+    if (t_dep_fn) {
+        const int present = t_dep_fn(t_dep_ud, path, hex);
+        if (sp - line == 1 && line[0] == '-') return !present;
+        return sp - line == 64 && present && memcmp(hex, line, 64) == 0;
+    }
     if (sp - line == 1 && line[0] == '-') {
         size_t n = 0;
+        MOD_LT_BEGIN(lt);
         char* d = openpete_mod_glsl_read_file(path, &n);
         free(d);
+        MOD_LT_END(MOD_LT_S_DEP, lt);
         return d == NULL;
     }
-    return sp - line == 64 && file_hex(path, hex) == 0 && memcmp(hex, line, 64) == 0;
+    return sp - line == 64 && openpete_mod_shader_file_hex(path, hex) == 0 && memcmp(hex, line, 64) == 0;
 }
 
 int openpete_mod_shader_stamp_current(const char* stamp_path, const char* key) {
     size_t len = 0;
+    MOD_LT_BEGIN(lt);
     char* text = openpete_mod_glsl_read_file(stamp_path, &len);
+    MOD_LT_END(MOD_LT_S_READ, lt);
     if (!text) return 0;
     /* Lines: the key, "deps <n>", then exactly n dependency lines. */
     int ok = 1, n = -1, line_no = 0;
