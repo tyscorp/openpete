@@ -259,3 +259,5 @@ midnight_mountain@sv-game | pos=(106370, 88099, 18131) yaw=352 pitch=136 | | --s
 midnight_mountain@sv-filled | pos=(106370, 88099, 18131) yaw=352 pitch=136 | | --sector-visibility filled
 fireworks_factory@sv-game | pos=(38872, 54530, 11703) yaw=82 pitch=96 | | --sector-visibility game
 fireworks_factory@sv-filled | pos=(38872, 54530, 11703) yaw=82 pitch=96 | | --sector-visibility filled
+# Moby drop shadow seen from below the fan's plane through nearer terrain.
+sunrise_spring@shadow-below | pos=(39956, 34734, 16620) yaw=620 pitch=96
