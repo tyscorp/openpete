@@ -808,7 +808,8 @@ def batch(keys, which, limit, max_iter):
         except lib.Refusal:
             # The union's demand still grew at the pass bound: each key is
             # classified from the closure reached so far, and a key that met
-            # no terminal and no limit is OVER (its demand did not settle).
+            # no terminal and no limit is OVER with terminal over-passes-N (its
+            # demand did not settle; the token is what an accept reason names).
             if not hasattr(A, "last"):
                 raise
             tables, results = A.last
@@ -836,7 +837,7 @@ def batch(keys, which, limit, max_iter):
         elif n > limit:
             out[k] = ("OVER", "over-%d" % limit, [], n)
         elif unsettled:
-            out[k] = ("OVER", "no fixed point after %d passes" % unsettled, [], n)
+            out[k] = ("OVER", "over-passes-%d" % unsettled, [], n)
         else:
             out[k] = ("FIXED", "%d attribute(s)" % n, [], n)
     return out
