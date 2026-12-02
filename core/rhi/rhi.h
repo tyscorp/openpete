@@ -424,6 +424,12 @@ void     rhi_display_claim(rhi_device *dev);
  * first eight.
  * @return The running count. */
 unsigned rhi_seam_violations(void);
+/** @brief Return whether the calling thread may call the display owner's entry points: it is the owner, or no thread has claimed the display yet.
+ *
+ * The test every frame, present and compile-pool entry applies to its
+ * caller, for a caller on a thread that is not always the owner.
+ * @return true when the call would pass the display-seam check. */
+bool     rhi_display_caller_owns(void);
 /** @brief Acquire the swapchain image for a later rhi_present_stage_submit: rhi_present_stage in two steps.
  *
  * The image is acquired early, right after the render while the display is

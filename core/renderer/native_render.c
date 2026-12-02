@@ -8831,6 +8831,8 @@ bool openpete_native_headless_consumer(const openpete_options_t *opts)
            openpete_ident_audit_armed() || nr_headless_native_armed();
 }
 
+static int nr_link_pool_submit(void (*run)(void* tag), void* tag);
+
 int openpete_native_render_init(const openpete_options_t *opts, int win_w, int win_h)
 {
     if (!opts)
@@ -9062,6 +9064,7 @@ int openpete_native_render_init(const openpete_options_t *opts, int win_w, int w
     s_nr.window      = win;
     openpete_native_publish_fullscreen();
     s_nr.dev         = dev;
+    openpete_mods_material_chain_link_pool_set(nr_link_pool_submit);
     s_vsync = rhi_get_vsync(dev);   /* the device's preference, the vsync latch's base */
     op_live_set(&s_vsync_want, s_vsync);
     s_nr.win_w       = w;
@@ -22866,6 +22869,18 @@ void openpete_native_material_chain_bind(struct rhi_device *dev, int entry,
     rhi_ubo_bind_data(dev, s_chain_ubo, 0, (uint32_t)blk, nr_material_cdata(cd, s_chain_ubo));
 }
 
+/** @brief Queue a task of a synchronous sync's member resolve on the compile pool (openpete_mods_material_chain_link_pool_set).
+ *
+ * Refused off the display owner, whose entry the pool's submit is, so a
+ * sync on another thread decides its members itself.
+ * @param run The task.
+ * @param tag Passed to @p run.
+ * @return 0 when queued or run, -1 when refused. */
+static int nr_link_pool_submit(void (*run)(void* tag), void* tag) {
+    if (!s_nr.dev || !rhi_display_caller_owns()) return -1;
+    return rhi_compile_pool_submit_task(s_nr.dev, run, tag);
+}
+
 /** @brief Compile-pool task: decide a claimed link job's pending composition members (openpete_mods_material_chain_links_resolve). */
 static void nr_chain_links_task(void* tag) {
     (void)tag;
@@ -28061,6 +28076,7 @@ void openpete_native_render_shutdown(void)
     rhi_destroy_pipeline(s_nr.dev, s_nr.gouraud_pipe);
     rhi_destroy_pipeline(s_nr.dev, s_nr.vram_pipe);
     rhi_destroy_pipeline(s_nr.dev, s_nr.blit_pipe);
+    openpete_mods_material_chain_link_pool_set(NULL);
     rhi_destroy(s_nr.dev);
     nr_record_final_window(s_nr.window);
     SDL_DestroyWindow(s_nr.window);

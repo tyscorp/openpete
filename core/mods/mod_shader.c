@@ -2320,13 +2320,222 @@ static void chain_want(int module) {
                "(%u reuse(s))", module, s_chain_reused);
 }
 
-/** @brief Decide the composition verdict of every live material's fragment shader still pending its source checks (openpete_mods_shader_link_resolve). */
-static void chain_resolve_pending_links(void) {
-    for (int i = 0; i < mod_mat_count(); i++) {
-        const mod_material_t* m = mod_mat_at(i);
-        if (m->live && m->frag >= 0 && shader_link_pending(shader_at(m->frag)))
-            (void)openpete_mods_shader_link_resolve(m->frag);
+/* The pending-member resolve of a synchronous sync, shared by the sync's
+ * thread and the pool tasks it queues (openpete_mods_material_chain_link_pool_set).
+ * Each participant takes the next shader by index and decides its pending
+ * members in place through its own link context, so each shader is written
+ * by the one participant that took it, while the sync's thread holds the
+ * registry write lock and no reader runs. A task that runs after the last
+ * shader was taken decides nothing; the last participant to release the job
+ * frees it, so a task queued behind other work never reads a freed job. */
+#define LINK_POOL_TASKS 8
+typedef struct {
+    int*           handle;    /* the pending shaders, in material-table order */
+    mod_shader_t** sh;
+    int*           decided;   /* profiles decided, per shader */
+    int            n;
+    atomic_int     next;      /* the next shader to take */
+    atomic_int     slots;     /* task link contexts taken */
+    atomic_int     by_tasks;  /* shaders the tasks decided */
+    atomic_int     refs;      /* the sync's thread plus each queued task */
+    int            done;      /* shaders decided, under mx */
+    SDL_Mutex*     mx;
+    SDL_Condition* cv;
+} link_pool_job_t;
+static _Atomic(openpete_mods_task_submit_fn) s_link_submit;
+/* One link context per task slot, created by the task that first takes the
+ * slot and kept for the session; a job's slots are taken at most once each,
+ * and jobs never overlap, since the sync waits for every shader taken. */
+static _Atomic(openpete_mod_link_ctx_t*) s_link_ctx_task[LINK_POOL_TASKS];
+
+void openpete_mods_material_chain_link_pool_set(openpete_mods_task_submit_fn submit) {
+    atomic_store(&s_link_submit, submit);
+}
+
+/** @brief Return a pool task slot's link context, created on first use; NULL on allocation failure. */
+static openpete_mod_link_ctx_t* link_task_ctx(int slot) {
+    openpete_mod_link_ctx_t* ctx = atomic_load(&s_link_ctx_task[slot]);
+    if (!ctx) {
+        ctx = openpete_mod_link_ctx_new(openpete_mods_sdk_dir());
+        atomic_store(&s_link_ctx_task[slot], ctx);
     }
+    return ctx;
+}
+
+/** @brief Drop one participant's hold on a link pool job, freeing the job at the last; NULL does nothing. */
+static void link_pool_release(link_pool_job_t* j) {
+    if (!j || atomic_fetch_sub(&j->refs, 1) != 1) return;
+    if (j->cv) SDL_DestroyCondition(j->cv);
+    if (j->mx) SDL_DestroyMutex(j->mx);
+    free(j->handle);
+    free(j->sh);
+    free(j->decided);
+    free(j);
+}
+
+/** @brief Collect every live material's live fragment shader with a pending member, once each, in material-table order, into a new link pool job.
+ *
+ * @return The job, held once by the caller; NULL when no shader is pending
+ *         or on allocation failure. */
+static link_pool_job_t* link_pool_job_new(void) {
+    const int cap = mod_mat_count();
+    link_pool_job_t* j = cap > 0 ? calloc(1, sizeof *j) : NULL;
+    if (!j) return NULL;
+    atomic_init(&j->refs, 1);
+    j->handle = calloc((size_t)cap, sizeof(int));
+    j->sh = calloc((size_t)cap, sizeof(mod_shader_t*));
+    j->decided = calloc((size_t)cap, sizeof(int));
+    j->mx = SDL_CreateMutex();
+    j->cv = SDL_CreateCondition();
+    if (!j->handle || !j->sh || !j->decided || !j->mx || !j->cv) { link_pool_release(j); return NULL; }
+    for (int i = 0; i < cap; i++) {
+        const mod_material_t* m = mod_mat_at(i);
+        if (!m->live || m->frag < 0) continue;
+        mod_shader_t* sh = shader_at(m->frag);
+        if (!sh->live || !shader_link_pending(sh)) continue;
+        int dup = 0;
+        for (int k = 0; k < j->n; k++) dup |= j->handle[k] == m->frag;
+        if (dup) continue;
+        j->handle[j->n] = m->frag;
+        j->sh[j->n++] = sh;
+    }
+    if (j->n == 0) { link_pool_release(j); return NULL; }
+    return j;
+}
+
+/** @brief Decide shaders of a link pool job until none is left to take.
+ *
+ * @param j The job.
+ * @param ctx The link context, or NULL for a pool task, which takes a
+ *        slot's context at its first shader.
+ * @param task Nonzero for a pool task. */
+static void link_pool_take(link_pool_job_t* j, openpete_mod_link_ctx_t* ctx, int task) {
+    int slotted = !task;
+    for (int i = atomic_fetch_add(&j->next, 1); i < j->n; i = atomic_fetch_add(&j->next, 1)) {
+        if (!slotted) {
+            slotted = 1;
+            ctx = link_task_ctx(atomic_fetch_add(&j->slots, 1));
+        }
+        j->decided[i] = shader_link_decide_ctx(ctx, j->sh[i]);
+        if (task) atomic_fetch_add(&j->by_tasks, 1);
+        SDL_LockMutex(j->mx);
+        if (++j->done == j->n) SDL_SignalCondition(j->cv);
+        SDL_UnlockMutex(j->mx);
+    }
+}
+
+/** @brief Compile-pool task: decide shaders of a link pool job (link_pool_take), then release it. */
+static void link_pool_task(void* tag) {
+    link_pool_job_t* j = (link_pool_job_t*)tag;
+    link_pool_take(j, NULL, 1);
+    link_pool_release(j);
+}
+
+/** @brief Return whether the sync re-decides each pooled member serially and compares (OPENPETE_MATERIAL_LINK_VERIFY=1), a debug instrument; read on each call. */
+static int link_verify_on(void) {
+    const char* e = op_envrow_get("OPENPETE_MATERIAL_LINK_VERIFY");
+    return e && *e && *e != '0';
+}
+
+/** @brief Return whether a string is equal to another, NULL equal only to NULL. */
+static int link_str_eq(const char* a, const char* b) {
+    return a == b || (a && b && strcmp(a, b) == 0);
+}
+
+/** @brief Return whether two decided composition members are equal in every field the compose reads. */
+static int link_member_equal(const openpete_mod_link_member_t* a, const openpete_mod_link_member_t* b) {
+    if (a->verdict != b->verdict || a->contract != b->contract || a->profile != b->profile ||
+        a->identity != b->identity || a->kills != b->kills || a->block_fields != b->block_fields ||
+        a->block_bytes != b->block_bytes)
+        return 0;
+    int nf = a->block_fields > 0 ? a->block_fields : 0;
+    if (nf > OPENPETE_MOD_LINK_FIELDS_MAX) nf = OPENPETE_MOD_LINK_FIELDS_MAX;
+    return strcmp(a->reason, b->reason) == 0 && memcmp(a->sha, b->sha, sizeof a->sha) == 0 &&
+           memcmp(a->block_offs, b->block_offs, (size_t)nf * sizeof a->block_offs[0]) == 0 &&
+           link_str_eq(a->text, b->text) && link_str_eq(a->exts, b->exts);
+}
+
+/** @brief Copy every shader of a link pool job before it is decided, for link_verify; NULL when verification is off or on allocation failure. */
+static mod_shader_t* link_verify_snap(const link_pool_job_t* j) {
+    mod_shader_t* snap = link_verify_on() ? calloc((size_t)j->n, sizeof(mod_shader_t)) : NULL;
+    for (int i = 0; snap && i < j->n; i++) snap[i] = *shader_at(j->handle[i]);
+    return snap;
+}
+
+/** @brief Decide the copies of a link pool job's shaders serially in table order on the sync's link context, compare each pending member with the pooled verdict, log the counts and free the copies.
+ *
+ * A pending member owns no text, so the copies share none with the shaders.
+ * @param j The decided job.
+ * @param snap The copies (link_verify_snap); NULL does nothing. */
+static void link_verify(const link_pool_job_t* j, mod_shader_t* snap) {
+    if (!snap) return;
+    int compared = 0, bad = 0;
+    for (int i = 0; i < j->n; i++) {
+        mod_shader_t* c = &snap[i];
+        unsigned pending = 0;
+        for (int p = 0; p < c->link_n; p++)
+            if (c->link[p].verdict == OPENPETE_MOD_LINK_PENDING) pending |= 1u << p;
+        (void)shader_link_decide_ctx(link_ctx(), c);
+        for (int p = 0; p < c->link_n; p++) {
+            if (!(pending & (1u << p))) continue;
+            compared++;
+            if (!link_member_equal(&c->link[p], &j->sh[i]->link[p])) {
+                bad++;
+                OPL_ERROR_F("mods", "material composition: link verify: shader %d (%s) profile %d: pooled "
+                            "verdict %s differs from the serial verdict %s", j->handle[i], c->path, p,
+                            openpete_mod_link_verdict_name(j->sh[i]->link[p].verdict),
+                            openpete_mod_link_verdict_name(c->link[p].verdict));
+            }
+            openpete_mod_link_member_free(&c->link[p]);
+        }
+    }
+    free(snap);
+    OPL_INFO_F("mods", "material composition: link verify: %d shader(s) re-decided serially in table order, "
+               "%d member(s) compared, %d mismatch(es)", j->n, compared, bad);
+}
+
+/** @brief Queue up to LINK_POOL_TASKS tasks on the link pool, one fewer than the job's shaders, each holding the job.
+ *
+ * @return The tasks queued. */
+static int link_pool_queue(link_pool_job_t* j) {
+    const openpete_mods_task_submit_fn submit = atomic_load(&s_link_submit);
+    const int want = j->n - 1 < LINK_POOL_TASKS ? j->n - 1 : LINK_POOL_TASKS;
+    int tasks = 0;
+    while (submit && tasks < want) {
+        atomic_fetch_add(&j->refs, 1);
+        if (submit(link_pool_task, j) != 0) { atomic_fetch_sub(&j->refs, 1); break; }
+        tasks++;
+    }
+    return tasks;
+}
+
+/** @brief Decide the composition verdict of every live material's fragment shader still pending its source checks, on the link pool and the calling thread, then copy each decided shader's verdicts onto its materials in material-table order.
+ *
+ * The decided state equals that of openpete_mods_shader_link_resolve run
+ * on each shader in table order: each shader is decided once, from its own
+ * files, and the materials are written only here, after every shader is. */
+static void chain_resolve_pending_links(void) {
+    const Uint64 t0 = SDL_GetTicksNS();  /* clock-guard: wall: resolve duration for the log */
+    link_pool_job_t* j = link_pool_job_new();
+    if (!j) return;
+    mod_shader_t* snap = link_verify_snap(j);
+    const int tasks = link_pool_queue(j);
+    link_pool_take(j, link_ctx(), 0);
+    SDL_LockMutex(j->mx);
+    while (j->done < j->n) SDL_WaitCondition(j->cv, j->mx);
+    SDL_UnlockMutex(j->mx);
+    int members = 0;
+    for (int i = 0; i < j->n; i++) {
+        members += j->decided[i];
+        if (j->decided[i]) shader_link_to_materials(j->handle[i], j->sh[i]);
+    }
+    OPL_INFO_F("mods", "material composition: link resolve: %d shader(s), %d member(s) in %.3f ms wall on "
+               "thread %" PRIu64 "%s, %d pool task(s) queued, %d shader(s) decided by them", j->n, members,
+               (double)(SDL_GetTicksNS() - t0) / 1e6, (uint64_t)SDL_GetCurrentThreadID(),  /* clock-guard: wall: resolve duration for the log */
+               SDL_GetCurrentThreadID() == atomic_load(&s_sim_tid) ? " (the sim thread)" : "", tasks,
+               atomic_load(&j->by_tasks));
+    link_verify(j, snap);
+    link_pool_release(j);
 }
 
 /* The pending composition members a sync hands to the compile pool while

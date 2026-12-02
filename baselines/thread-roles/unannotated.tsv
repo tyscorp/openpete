@@ -660,7 +660,6 @@ core/mods/mod_games.c	-	s_refused	static	-
 core/mods/mod_games.c	-	s_refused_n	static	-	
 core/mods/mod_games.c	-	s_table	static	-	
 core/mods/mod_games.c	-	s_table_n	static	-	
-core/mods/mod_glsl.c	glsl_input_init	s_glslang_up	local	-	
 core/mods/mod_loader.c	-	s_build_game	static	-	
 core/mods/mod_loader.c	-	s_census_bindings	static	-	
 core/mods/mod_loader.c	-	s_census_cfg_items	static	-	

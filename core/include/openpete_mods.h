@@ -2349,6 +2349,24 @@ int  openpete_mods_material_chain_links_claim(void);
  * Any thread, once per claim: it reads only the job's copies and the
  * shaders' files, through its own link context. */
 void openpete_mods_material_chain_links_resolve(void);
+/** @brief Queue a host task on a worker pool for the sync's member resolve (openpete_mods_material_chain_link_pool_set).
+ *
+ * Called on the sync's thread. A submitter with no worker runs the task
+ * before return.
+ * @param run The task.
+ * @param tag Passed to @p run.
+ * @return 0 when queued or run, -1 when refused (the task never runs). */
+typedef int (*openpete_mods_task_submit_fn)(void (*run)(void* tag), void* tag);
+/** @brief Set the pool a synchronous sync decides its pending composition members on, beside its own thread.
+ *
+ * Without it (NULL, the default) the sync's thread decides every pending
+ * member itself. With it the sync queues tasks that decide members in
+ * parallel through their own link contexts, decides members itself until
+ * none is left, waits for those the tasks took, and applies every verdict
+ * in material-table order, so the decided state equals the serial
+ * resolve's. A refused submit leaves its share to the sync's thread.
+ * @param submit The pool's submit, or NULL. */
+void openpete_mods_material_chain_link_pool_set(openpete_mods_task_submit_fn submit);
 /** @brief Return a module set's compile state.
  *
  * Any thread.

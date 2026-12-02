@@ -211,6 +211,11 @@ static void seam_check(const char *where)
     if (fatal) abort();
 }
 unsigned rhi_seam_violations(void) { return s_seam_violations; }
+bool rhi_display_caller_owns(void)
+{
+    const SDL_ThreadID owner = atomic_load(&s_display_owner);
+    return !owner || owner == SDL_GetCurrentThreadID();
+}
 
 /* Handler invoked on an unrecoverable VK_ERROR_DEVICE_LOST (registered by the
  * core layer, which owns the shutdown flag) instead of spinning failed frames
@@ -11138,6 +11143,9 @@ static struct compile_pool *pool_get(rhi_device *dev)
     dev->cpool = pl;
     const int steady = pool_size_wanted();
     const int want = pool_size_boot(steady);
+    /* The workers read the counts under the pool lock (pool_cap_locked) as
+     * soon as each starts, so the counts are written under it. */
+    SDL_LockMutex(pl->mx);
     for (int i = 0; i < want; i++) {
         pl->thr[pl->n] = SDL_CreateThread(pool_worker, "openpete-compile", dev);
         if (!pl->thr[pl->n]) break;
@@ -11146,6 +11154,7 @@ static struct compile_pool *pool_get(rhi_device *dev)
     pl->n_steady = steady < pl->n ? steady : pl->n;
     pl->st.workers = (unsigned)pl->n;
     pl->st.workers_steady = (unsigned)pl->n_steady;
+    SDL_UnlockMutex(pl->mx);
     atomic_store(&s_pool_steady_n, pl->n_steady);
     RHI_LOG("compile pool: %d worker(s), %d of them taking items from the first tick%s\n", pl->n,
             pl->n_steady, pl->n ? "" : " (jobs run at submit)");

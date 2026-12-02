@@ -12,6 +12,7 @@
 #include <glslang/Public/resource_limits_c.h>
 #endif
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -195,10 +196,13 @@ static int include_free(void* ctx, glsl_include_result_t* r) {
  * @param inc The include context; must outlive the input. */
 static void glsl_input_init(glslang_input_t* input, const char* src, int stage,
                             const openpete_mod_glsl_include_t* inc) {
-    static int s_glslang_up = 0;
-    if (!s_glslang_up) {
+    /* Threads may race to the first call: glslang_initialize_process is
+     * thread-safe and reference-counted, so a second initialization only
+     * raises the count. */
+    static atomic_int s_glslang_up;
+    if (!atomic_load_explicit(&s_glslang_up, memory_order_acquire)) {
         glslang_initialize_process();  /* process-lifetime; never finalized */
-        s_glslang_up = 1;
+        atomic_store_explicit(&s_glslang_up, 1, memory_order_release);
     }
     memset(input, 0, sizeof *input);
     input->language = GLSLANG_SOURCE_GLSL;
