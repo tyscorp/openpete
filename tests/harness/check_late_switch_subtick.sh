@@ -14,8 +14,12 @@
 # record per present whose feed key lies in the window:
 #   [late-part vbl=<v> leg=canon|inter a=<alpha> ep=<set> new=<newest>]
 #       id=<slot>:<serial> cls=<c> st=<x>,<y>,<z>,<size>,<angle> c=<rgb>,<rgb> v=...
-#   [late-moby vbl=<v> leg=inter a=<alpha> src=curr|ghost|held] m=<moby>:<serial>
-#       cls=<class> n=<verts> c=(<x>,<y>) w=(<x>,<y>,<z>)
+#   [late-moby vbl=<v> leg=inter a=<alpha> src=curr|ghost|held pass=<pass>]
+#       m=<moby>:<serial> cls=<class> n=<verts> c=(<x>,<y>) w=(<x>,<y>,<z>)
+#   [late-shadow vbl=<v> leg=inter a=<alpha>] m=<moby> deferred=0|1
+# The moby line's pass is REG, SP, SIM (record passes) or SHD (Spyro 1's
+# shaded pass, which takes no late switch); the shadow line is one moby
+# drop-shadow a late present draws (0) or leaves out (1).
 # A particle's identity is its pool slot and allocation serial; a moby's is
 # its address and its slot's allocation serial (0 on a game whose layout
 # names no moby allocator). One run per row presents every VBL of the span at alphas 0 and
@@ -42,16 +46,21 @@
 #              (within stol per component, colour within 1 level); a record
 #              R1 does not hold shows its R0 state
 #   every alpha  no particle slot and no moby address drawn twice in one present
+#   alpha 0, 0.5 (moby rows) no drop-shadow left out whose moby a pass of the
+#              present draws (orphaned), and none drawn whose moby is one of
+#              the interval's deferred mobys and is not drawn (lead)
 # Engagement, summed over the row's intervals: held (identities of R0 absent
 # from R1), deferred (identities of R1 absent from R0) and reused (held
-# records whose slot or moby address R1 holds under another serial). A row whose count is
-# below its floor is VACUOUS.
+# records whose slot or moby address R1 holds under another serial), and on
+# a moby row shadowed (traced drop-shadows whose moby the present draws).
+# A row whose count is below its floor is VACUOUS.
 #
 # Input: games/<slug>/corpus/late-switch-subtick-corpus.manifest, rows
 #   <bk2> | <lo>-<hi> | kind=part|moby [cls=<hex>] [held=<n>] [deferred=<n>]
-#                       [reused=<n>] [vtol=<px>] [ctol=<px>] [stol=<u>]
+#                       [reused=<n>] [shadowed=<n>] [vtol=<px>] [ctol=<px>] [stol=<u>]
 # where the span is the intermediate-capture VBLs, two apart, and cls=
-# restricts a moby row to one class.
+# restricts a moby row's membership check to one class (the shadow check
+# reads every pass and class). The floors default to 1, shadowed to 0.
 #
 # Usage: tests/harness/check_late_switch_subtick.sh [--game SLUG]
 #            [--build-dir=DIR] [--filter=SUBSTR]

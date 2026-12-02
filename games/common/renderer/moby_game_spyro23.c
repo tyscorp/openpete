@@ -1191,7 +1191,7 @@ static int s23_simple_queued(const s23_simple_queue* q, uint32_t moby) {
  * staging each (moby_native_late_ghost_admit).
  * @param moby The record's moby.
  * @return 1 when the record is skipped, else 0. */
-static int s23_simple_late_skip(uint32_t moby) {
+static int s23_simple_late_skip(uint32_t moby) OP_REQUIRES(sim) {
     if (!s_sq_ghost_only) return moby_native_late_spawned(moby);
     return s23_simple_queued(s_sq_prev, moby) || !moby_native_late_ghost_admit(moby);
 }
@@ -2316,7 +2316,7 @@ static void s23_simple_job_run(moby_simple_emit* se, int rec, int worker, void* 
  * @param tier Receives the record's tier.
  * @return The record's vertex count, 0 when it is not drawn. */
 static int s23_simple_admit(CPUState* cpu, int r, const int Rcam[3][3], const double dcam[3], int bracketed,
-                            double dmob[3], s23_place* pl, int* key, int* tier) {
+                            double dmob[3], s23_place* pl, int* key, int* tier) OP_REQUIRES(sim) {
     const uint32_t moby = s_sq->q[r][0];
     if (s23_simple_late_skip(moby)) return 0;
     /* The moby's own world displacement over the fraction of the tick this

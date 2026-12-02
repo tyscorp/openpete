@@ -17,6 +17,7 @@ PART = re.compile(r'\[late-part vbl=(\d+) leg=(canon|inter) a=(-?[\d.]+) ep=(\d+
                   r'id=(-?\d+):(\d+) cls=(-?\d+) st=(\S+) c=([0-9a-f]+),([0-9a-f]+) v=(\S*)')
 MOBY = re.compile(r'\[late-moby vbl=(\d+) leg=inter a=(-?[\d.]+) src=(\w+) pass=(\w+)\] m=([0-9a-f]+)(?::(\d+))? '
                   r'cls=([0-9a-f]+) n=(\d+) c=\(([-\d.]+),([-\d.]+)\) w=\(([-\d.]+),([-\d.]+),([-\d.]+)\)')
+SHADOW = re.compile(r'\[late-shadow vbl=(\d+) leg=inter a=(-?[\d.]+)\] m=([0-9a-f]+) deferred=([01])')
 
 
 def alpha_bin(a):
@@ -186,7 +187,35 @@ def check_part(lines, lo, hi, opts, msgs, off):
     return fails, counts
 
 
-def check_moby(lines, lo, hi, opts, msgs, off):
+def check_shadows(lines, shadows, lo, hi, deferred, msgs, off):
+    """Whether each late present's moby drop-shadows follow their mobys.
+
+    A moby is drawn on a present when any pass traces it there (every pass and
+    class, the shaded pass included). A shadow the present leaves out whose
+    moby it draws is an orphan; a shadow it draws whose moby is one of the
+    interval's deferred mobys and is not drawn is a lead. Both fail.
+    @return (fails, shadowed, orphaned, lead): shadowed counts the traced
+            shadows whose moby the present draws."""
+    drawn = {}
+    for m in lines:
+        drawn.setdefault((int(m[1]), alpha_bin(m[2])), set()).add(m[5])
+    shadowed = orphaned = lead = 0
+    for m in shadows:
+        v, a, moby, gone = int(m[1]), alpha_bin(m[2]), m[3], m[4] == '1'
+        if a == 1.0 or not (lo + off <= v <= hi + off):
+            continue
+        here = moby in drawn.get((v, a), set())
+        shadowed += here
+        if gone and here:
+            orphaned += 1
+            msgs.append(f'  vbl {v} a={a}: shadow of {moby} left out under its drawn moby')
+        elif not gone and not here and moby in deferred.get(v, set()):
+            lead += 1
+            msgs.append(f'  vbl {v} a={a}: shadow of {moby} drawn while its moby is deferred')
+    return orphaned + lead, shadowed, orphaned, lead
+
+
+def check_moby(lines, lo, hi, opts, msgs, off, shadows=()):
     ctol = float(opts.get('ctol', 0.05))
     want = int(opts['cls'], 16) if 'cls' in opts else None
     # A moby is in the row's scope when any traced present draws it at the
@@ -211,6 +240,7 @@ def check_moby(lines, lo, hi, opts, msgs, off):
     fails = 0
     counts = dict(intervals=0, held=0, deferred=0, reused=0, held_drawn=0, lerped=0)
     dmax_ghost = dmax_pair = 0.0
+    deferred_at = {}
     for v in range(lo + off, hi + off + 1, 2):
         need = [(v - 2, 1.0), (v, 0.0), (v, 0.5), (v, 1.0)]
         if any(k not in seen for k in need):
@@ -231,6 +261,7 @@ def check_moby(lines, lo, hi, opts, msgs, off):
         held = set(r0) - set(r1)
         counts['held'] += len(held)
         counts['deferred'] += len(set(r1) - set(r0))
+        deferred_at[v] = {k.split(':')[1] for k in set(r1) - set(r0)}
         addr1 = {k.rsplit(':', 1)[0] for k in r1}
         counts['reused'] += sum(1 for k in held if k.rsplit(':', 1)[0] in addr1)
         for a in (0.0, 0.5):
@@ -269,7 +300,9 @@ def check_moby(lines, lo, hi, opts, msgs, off):
                 fails += 1
     counts['dmax_ghost'] = round(dmax_ghost, 4)
     counts['dmax_pair'] = round(dmax_pair, 4)
-    return fails, counts
+    sf, counts['shadowed'], counts['orphaned'], counts['lead'] = \
+        check_shadows(lines, shadows, lo, hi, deferred_at, msgs, off)
+    return fails + sf, counts
 
 
 def main():
@@ -286,7 +319,7 @@ def main():
     else:
         lines = list(MOBY.finditer(text))
         off = trace_offset([int(m[1]) for m in lines], lo)
-        fails, counts = check_moby(lines, lo, hi, opts, msgs, off)
+        fails, counts = check_moby(lines, lo, hi, opts, msgs, off, list(SHADOW.finditer(text)))
     worst, missing = identity_leg(idir, cdir, list(range(lo - 2, hi + 1, 2)))
     if missing:
         msgs.append(f'  identity leg: captures missing at {missing}')
@@ -294,7 +327,8 @@ def main():
     if worst:
         msgs.append(f'  identity leg: alpha 1 differs from canonical in {worst} px')
         fails += 1
-    vac = [k for k in ('held', 'deferred', 'reused') if counts[k] < int(opts.get(k, 1))]
+    floors = {'held': 1, 'deferred': 1, 'reused': 1, 'shadowed': 0}
+    vac = [k for k, d in floors.items() if k in counts and counts[k] < int(opts.get(k, d))]
     verdict = 'FAIL' if fails else ('VACUOUS' if vac or counts['intervals'] == 0 else 'PASS')
     for line in msgs:
         print(line)

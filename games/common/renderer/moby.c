@@ -35,7 +35,7 @@
 #include "feature_registry.h"
 #include "renderer/orchestrator.h"  /* the canonical-render epoch + producer-camera brackets */
 #include "renderer/moby.h"          /* this feeder's exported entries */
-#include "renderer/late_switch.h"   /* late_switch_active: the late switch's verdict */
+#include "renderer/late_switch.h"   /* the late switch's verdict and the mobys it deferred */
 #include "renderer/moby_snap.h"     /* the sunk-pickup contact planes */
 #include "renderer/moby_game.h"     /* per-game decoders, classifications and addresses */
 #include "renderer/moby_serial.h"   /* the moby allocator hook */
@@ -4247,7 +4247,7 @@ static int append_revealed_regular(CPUState* cpu) OP_REQUIRES(sim) {
  * @param zsf4_out Receives the record's ZSF4 verdict, also when the decode yields none.
  * @return The projected vertex count appended, 0 when the decode yields none,
  *         -1 when the decode's own bounds show the moby occluded (occl_confirm). */
-static int reveal_emit_record(CPUState* cpu, uint32_t m, moby_fields* f, int ver_check, int* zsf4_out) OP_REQUIRES_SHARED(sim) {
+static int reveal_emit_record(CPUState* cpu, uint32_t m, moby_fields* f, int ver_check, int* zsf4_out) OP_REQUIRES(sim) {
     *zsf4_out = 1024;
     if (!ver_check && moby_native_late_spawned(m)) return 0;   /* a late present shows tick N-1's set */
     const int off = s_proj_n;
@@ -16918,6 +16918,7 @@ static void metal_moby_finish(mn_emit* E, int rt0, unsigned abe_flags) {
     if (s_gout.n > rt0) s_metal_cnt[4 + abe_flags - 1]++;
 }
 
+static void moby_late_trace(CPUState* cpu, uint32_t moby, const proj_xy* p, int n);
 /** @brief Build s_wtri[] from the shaded pass's moby records and return the triangle count.
  *
  * project_all_shaded fills the projected vertices and s_shrecs[]; each record's
@@ -16999,6 +17000,7 @@ static int build_shaded_walk_tris(CPUState* cpu) {
                          : 0);
         proj_xy* base = sv + R->sv_off;
         int vc = R->vcount;
+        moby_late_trace(cpu, R->moby, base, vc);
         /* Per-vertex gouraud lit colours from the inline normal stream
          * (model+0x10, 3 signed bytes/vertex: byte0=Nz, byte1=Nx, byte2=Ny -
          * same byte layout as the vertex positions). Computed for every moby;
@@ -19692,16 +19694,24 @@ static int moby_spawned_in_newest_capture(uint32_t moby) {
     return moby >= 0x80000000u && openpete_interp_objs_spawned_last_tick(moby_interp_find(moby));
 }
 
-int moby_native_late_spawned(uint32_t moby) {
+int moby_native_late_spawned(uint32_t moby) OP_REQUIRES(sim) {
     if (!s_late || s_late_ghost_pass || s_rec_ref_prev || !moby_spawned_in_newest_capture(moby)) return 0;
+    if (!late_switch_defer(moby)) return 0;
     s_late_deferred++;
     return 1;
 }
 
-int moby_native_late_shadow_spawned(uint32_t moby) OP_REQUIRES(sim) {
-    if (!moby_spawned_in_newest_capture(moby)) return 0;
+int moby_native_late_shadow_deferred(uint32_t moby) OP_REQUIRES(sim) {
+    if (!late_switch_deferred(moby)) return 0;
     s_late_shadow_deferred++;
+    moby_native_late_shadow_trace(moby, 1);
     return 1;
+}
+
+void moby_native_late_shadow_trace(uint32_t moby, int deferred) OP_REQUIRES(sim) {
+    if (!late_switch_active() || !moby_late_trace_on()) return;
+    fprintf(stderr, "[late-shadow vbl=%u leg=inter a=%.4f] m=%08x deferred=%d\n", openpete_feed_key_now(),
+            late_switch_alpha(), moby, deferred ? 1 : 0);
 }
 
 int moby_native_late_ghost_admit(uint32_t moby) {
@@ -19819,12 +19829,14 @@ static void moby_late_trace_line(CPUState* cpu, uint32_t moby, double cx, double
 
 /** @brief Print one replayed record's drawn state under OPENPETE_LATE_TRACE (moby_native_late_trace's line, the pass's material as its label).
  *
+ * Prints on a sub-tick re-extract only (s_in_reextract), for the regular,
+ * specular and shaded passes.
  * @param cpu The guest CPU state, read only.
  * @param moby The record's moby.
  * @param p Its projected vertices.
  * @param n Their count. */
 static void moby_late_trace(CPUState* cpu, uint32_t moby, const proj_xy* p, int n) {
-    if (!moby_late_trace_on() || n <= 0) return;
+    if (!s_in_reextract || !moby_late_trace_on() || n <= 0) return;
     double cx = 0.0, cy = 0.0;
     for (int j = 0; j < n; j++) { cx += p[j].sx; cy += p[j].sy; }
     moby_late_trace_line(cpu, moby, cx / n, cy / n, n, s_cur_mat ? s_cur_mat : "-", s_late_ghost_pass);
@@ -19869,7 +19881,7 @@ static int rex_hold_unshown_drop(CPUState* cpu, uint32_t moby) {
  * @param recs Receives the record addresses, MAX_RECORDS entries.
  * @param mobys Receives each record's Moby address.
  * @return The entries listed. */
-static int reextract_record_list(CPUState* cpu, int is_spec, uint32_t* recs, uint32_t* mobys) {
+static int reextract_record_list(CPUState* cpu, int is_spec, uint32_t* recs, uint32_t* mobys) OP_REQUIRES(sim) {
     int nm = 0;
     for (int r = 0; r < MAX_RECORDS; r++) {
         uint32_t rec = s_rec_base + (uint32_t)r * REC_STRIDE;

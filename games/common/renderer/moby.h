@@ -91,18 +91,31 @@ int moby_native_late_active(void);
 
 /** @brief Whether a late present leaves a queued record out because its moby first appeared in tick N's capture; counts the deferral.
  *
+ * A deferred moby is recorded for the present (late_switch_defer), which
+ * moby_native_late_shadow_deferred reads; a moby the record cannot hold is
+ * drawn.
  * @param moby The record's moby.
  * @return 1 when the record is left out, else 0. */
-int moby_native_late_spawned(uint32_t moby);
+int moby_native_late_spawned(uint32_t moby) OP_REQUIRES(sim);
 
-/** @brief Whether a late present leaves a moby's drop-shadow out because the moby first appeared in tick N's capture; counts the deferral.
+/** @brief Whether the present in flight leaves a moby's drop-shadow out because its moby passes left the moby out; counts the deferral.
  *
- * The verdict moby_native_late_spawned takes for the moby's own record, for
- * the shadow walk, which runs outside the moby pass: the caller passes only
- * presents the late switch covers.
+ * Reads the verdict moby_native_late_spawned recorded for the moby on this
+ * present (late_switch_deferred), so the shadow is drawn whenever any pass
+ * draws its moby: a moby no deferring pass draws (the shaded pass) keeps its
+ * shadow. 0 outside a late present.
  * @param moby The shadow's moby.
  * @return 1 when the shadow is left out, else 0. */
-int moby_native_late_shadow_spawned(uint32_t moby) OP_REQUIRES(sim);
+int moby_native_late_shadow_deferred(uint32_t moby) OP_REQUIRES(sim);
+
+/** @brief Print one `[late-shadow]` line for a moby drop-shadow a late present walks, under OPENPETE_LATE_TRACE.
+ *
+ * The line is `[late-shadow vbl=<v> leg=inter a=<alpha>] m=<moby> deferred=<0|1>`:
+ * 1 for a shadow the present leaves out with its moby, 0 for one it draws.
+ * Prints nothing outside a late present (late_switch_active) or the trace window.
+ * @param moby The shadow's moby.
+ * @param deferred Nonzero when the shadow is left out. */
+void moby_native_late_shadow_trace(uint32_t moby, int deferred) OP_REQUIRES(sim);
 
 /** @brief Whether a late present replays a previous-queue record whose moby tick N's capture evicted, staging the moby's bytes at that state.
  *

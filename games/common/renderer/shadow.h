@@ -259,8 +259,8 @@ unsigned shadow_verify_frame(void);
  * filled the shadow list but never rendered it (rescue states 5 and 6 draw the
  * player's shadow alone) replays none. The shadows follow their owners'
  * interpolated poses and the interpolated camera. On a late present
- * (late_switch_active) the shadow of a moby new in tick N's capture is left
- * out with the moby (moby_native_late_shadow_spawned).
+ * (late_switch_active) the shadow of a moby the moby passes left out is left
+ * out with it (moby_native_late_shadow_deferred).
  * @param cpu guest state, the sub-tick view staged */
 void   shadow_reextract(CPUState* cpu) OP_REQUIRES(sim);
 /** @brief Make the moby drop-shadow re-extract walk tick N-1's drawn-moby list for a held camera cut, or restore the current one.

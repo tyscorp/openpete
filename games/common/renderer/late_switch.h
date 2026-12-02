@@ -10,13 +10,16 @@
  * A game's re-extract opens each present with late_switch_present_begin and
  * closes it with late_switch_present_end; the record passes read the verdict
  * (late_switch_active): moby_reextract (spawn deferral and the despawned-record
- * replay, renderer/moby.c) and shadow_reextract. A game supplies only the
+ * replay, renderer/moby.c) and shadow_reextract, which leaves out the shadow of
+ * each moby moby_reextract deferred (late_switch_deferred). A game supplies only the
  * inputs those passes read: the object capture (spawned and evicted entries,
  * keyed with the slot's allocation serial where game_layout.moby.alloc_respawn
  * is set) and tick N-1's queue (a snapshot copy, or a scratch capture the
  * orchestrator's prev_recs returns). */
 #ifndef OPENPETE_RENDERER_LATE_SWITCH_H
 #define OPENPETE_RENDERER_LATE_SWITCH_H
+
+#include <stdint.h>
 
 #include "openpete_thread_roles.h"   /* OP_REQUIRES */
 
@@ -43,6 +46,28 @@ void late_switch_present_end(void) OP_REQUIRES(sim);
  *
  * @return 1 when the present shows tick N-1's record sets, else 0. */
 int late_switch_active(void) OP_REQUIRES_SHARED(sim);
+
+/** @brief The bracket alpha late_switch_present_begin was given for the last present it opened.
+ *
+ * @return The alpha. */
+double late_switch_alpha(void) OP_REQUIRES_SHARED(sim);
+
+/** @brief Record that the present in flight leaves a moby out as new in tick N's capture.
+ *
+ * The moby passes record each moby they defer (moby_native_late_spawned); the
+ * drop-shadow walk reads the record (late_switch_deferred), so a shadow is
+ * left out exactly when its moby was. The record is cleared when a present
+ * opens and when it closes. A full record refuses the moby, which the caller
+ * then draws.
+ * @param moby The moby's PSX address.
+ * @return 1 when recorded (or already recorded), 0 when the record is full. */
+int late_switch_defer(uint32_t moby) OP_REQUIRES(sim);
+
+/** @brief Whether the moby passes of the present in flight left @p moby out (late_switch_defer).
+ *
+ * @param moby The moby's PSX address.
+ * @return 1 when deferred, else 0. */
+int late_switch_deferred(uint32_t moby) OP_REQUIRES_SHARED(sim);
 
 #ifdef __cplusplus
 }
