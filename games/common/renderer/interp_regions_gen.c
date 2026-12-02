@@ -377,9 +377,9 @@ static void view_set_add(const uint32_t* list, int n, uint32_t* fill) {
     }
 }
 
-/** @brief Rebuild the native view set from the tick's cull-record mobys, the canonical reveal admissions and the canonical shaded walk's mobys.
+/** @brief Rebuild the native view set from the tick's cull-record mobys, reveal admissions, shaded walk and simple-model pass.
  *
- * Both lists are written by the canonical render passes of the tick the
+ * Every list is written by the canonical render passes of the tick the
  * capture follows, so the set is the tick's own; a sub-tick present cannot
  * change it.
  * @return The set's population. */
@@ -392,6 +392,8 @@ static uint32_t view_set_build(void) OP_REQUIRES_SHARED(sim) {
     n = moby_native_view_revealed_mobys(&list);
     view_set_add(list, n, &fill);
     n = moby_native_canon_shaded_mobys(&list);
+    view_set_add(list, n, &fill);
+    n = moby_native_canon_simple_mobys(&list);
     view_set_add(list, n, &fill);
     return fill;
 }
@@ -423,8 +425,8 @@ static int moby_reuse_spawn_on(void) {
 /** @brief Capture one moby record under @p key with whether it was shown on the tick.
  *
  * Shown when the game's cull drew the record (its drawn byte) or the native
- * view drew it (a cull record, a reveal admission or a shaded-walk record of
- * the tick: the widened view and extended LOD draw mobys the 4:3 cull leaves
+ * view drew it (a cull record, a reveal admission, a shaded-walk record or a
+ * simple-model pass admission of the tick: the widened view and extended LOD draw mobys the 4:3 cull leaves
  * undrawn, and a moby the shaded pass draws has its drawn byte clear), so a spawn
  * parked unshown by both and placed into view on a later tick snaps on its
  * first shown tick. A record neither drew whose draw gate byte

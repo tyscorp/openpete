@@ -278,7 +278,9 @@ typedef struct moby_game {
      * hook (game_layout.moby.hook_draw_simple). The pass owns the guest
      * dispatch and the decode, and hands the walk each record's transform and
      * model-space vertices through moby_simple_record and
-     * moby_simple_project_record, then its triangles through moby_simple_tri
+     * moby_simple_project_record (each record its decode places in the view
+     * also through moby_simple_canon_admit, before the occlusion test), then
+     * its triangles through moby_simple_tri
      * from the per-record job moby_simple_fanout runs; it returns the triangle
      * count. `simple_replay` re-runs the decode alone for a sub-tick present,
      * from the queue the canonical call captured, so the simple mobys survive

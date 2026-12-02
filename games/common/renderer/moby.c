@@ -16057,21 +16057,50 @@ typedef struct { int sv_off, vcount; uint32_t faces; int fcount; int cls;
                  * model-space Z. Either spread ≥ threshold -> HUD3D. */
 static shaded_rec s_shrecs[256]; static int s_nshrecs;
 
-/* The mobys of the last canonical shaded walk's records, and its VBL. */
-static uint32_t s_canon_shd[256] OP_GUARDED_BY(sim);
-static int s_canon_shd_n OP_GUARDED_BY(sim);
-static unsigned s_canon_shd_frame OP_GUARDED_BY(sim) = ~0u;
+/* The mobys one canonical moby pass drew natively, latched on the game fiber
+ * for the tick's object capture (the native view set), with the VBL the pass
+ * ran on. A sub-tick present never writes one. */
+typedef struct {
+    uint32_t* m;        /* the mobys, cap entries */
+    int cap, n;
+    unsigned frame;     /* the VBL of the pass that latched them, ~0u before any */
+} canon_moby_latch;
+
+/** @brief Empty a canonical moby latch and stamp it with the current VBL.
+ * @param L The latch. */
+static void canon_latch_begin(canon_moby_latch* L) {
+    L->frame = openpete_frame;
+    L->n = 0;
+}
+
+/** @brief Append one moby to a canonical moby latch while it has room.
+ * @param L The latch.
+ * @param m The moby. */
+static void canon_latch_add(canon_moby_latch* L, uint32_t m) {
+    if (L->n < L->cap) L->m[L->n++] = m;
+}
+
+/** @brief The mobys a canonical moby latch holds; none when its pass ran more than two VBLs ago.
+ * @param L The latch.
+ * @param out Receives the borrowed array.
+ * @return The entry count. */
+static int canon_latch_get(const canon_moby_latch* L, const uint32_t** out) {
+    *out = L->m;
+    return (openpete_frame - L->frame <= 2u) ? L->n : 0;
+}
+
+/* The mobys of the last canonical shaded walk's records. */
+static uint32_t s_canon_shd_m[256] OP_GUARDED_BY(sim);  /* thread-roles: written and read by the canonical shaded walk on sim */
+static canon_moby_latch s_canon_shd OP_GUARDED_BY(sim) = { s_canon_shd_m, 256, 0, ~0u };  /* thread-roles: latched by the canonical shaded walk on sim */
 
 int moby_native_canon_shaded_mobys(const uint32_t** out) OP_REQUIRES_SHARED(sim) {
-    *out = s_canon_shd;
-    return (openpete_frame - s_canon_shd_frame <= 2u) ? s_canon_shd_n : 0;
+    return canon_latch_get(&s_canon_shd, out);
 }
 
 /** @brief Latch the mobys of the canonical shaded walk's records (s_shrecs) for moby_native_canon_shaded_mobys. */
 static void canon_shaded_harvest(void) OP_REQUIRES(sim) {
-    s_canon_shd_frame = openpete_frame;
-    s_canon_shd_n = 0;
-    for (int r = 0; r < s_nshrecs; r++) s_canon_shd[s_canon_shd_n++] = s_shrecs[r].moby;
+    canon_latch_begin(&s_canon_shd);
+    for (int r = 0; r < s_nshrecs; r++) canon_latch_add(&s_canon_shd, s_shrecs[r].moby);
 }
 
 /** @brief The record path a walk moby took, for the corner probe: 1 a cull record, 2 a host-built record, 3 the shaded walk, 0 another.
@@ -17314,6 +17343,20 @@ static int s_simple_ntri;
  * runs only while this stamp is the committed epoch. */
 static uint32_t s_canon_simple_epoch = 0;
 static int      s_canon_simple_valid = 0;
+/* The mobys the canonical simple-model pass admitted (moby_simple_canon_admit),
+ * game-queued and revealed; latching while a non-speculative canonical pass
+ * runs. */
+static uint32_t s_canon_sim_m[MOBY_SIM_RECS] OP_GUARDED_BY(sim);  /* thread-roles: written and read by the canonical simple-moby walk on sim */
+static canon_moby_latch s_canon_sim OP_GUARDED_BY(sim) = { s_canon_sim_m, MOBY_SIM_RECS, 0, ~0u };  /* thread-roles: latched by the canonical simple-moby walk on sim */
+static int s_canon_sim_latching OP_GUARDED_BY(sim);  /* thread-roles: set around the canonical simple-moby walk on sim */
+
+void moby_simple_canon_admit(uint32_t moby) OP_REQUIRES(sim) {
+    if (s_canon_sim_latching) canon_latch_add(&s_canon_sim, moby);
+}
+
+int moby_native_canon_simple_mobys(const uint32_t** out) OP_REQUIRES_SHARED(sim) {
+    return canon_latch_get(&s_canon_sim, out);
+}
 int moby_native_simple_fresh(void) {
     if (!moby_game.simple_replay) return 0;
     if (s_rec_ref_prev) return 1;   /* held: the replay picks tick N-1's copy */
@@ -17321,15 +17364,19 @@ int moby_native_simple_fresh(void) {
 }
 /** @brief Run the provider's simple-model draw pass and stamp the canonical epoch its queue belongs to.
  *
- * The queue's validity flag and epoch stamp are set only on a
+ * The queue's validity flag and epoch stamp are set, and the pass's admitted
+ * mobys latched for moby_native_canon_simple_mobys, only on a
  * non-speculative run. The pass's triangle count goes to s_simple_ntri.
  * @param addr The hooked address, unused. */
 static void moby_run_draw_simple(CPUState* cpu, uint32_t addr) {
     OP_ROLE_ASSERT(sim);
     (void)addr;
-    s_simple_ntri = moby_game.simple_pass(cpu);
-    s_esim.wbk = -1;
     extern int openpete_speculative;
+    s_canon_sim_latching = !openpete_speculative;
+    if (s_canon_sim_latching) canon_latch_begin(&s_canon_sim);
+    s_simple_ntri = moby_game.simple_pass(cpu);
+    s_canon_sim_latching = 0;
+    s_esim.wbk = -1;
     if (!openpete_speculative) {
         s_canon_simple_valid = 1;
         s_canon_simple_epoch = spyro_native_canon_epoch_stamp();

@@ -1,7 +1,7 @@
 # mutable globals with no form (thread_roles.py census)
 # key-columns: 3
 # written-by: annotator
-# head: 1bd4b37f55198cc3190ffc37b5f6c804598c49bb
+# head: 6cb2d187e8f64728528058a100a078660e5a4330
 file	function	name	kind	form	note
 core/config/config.c	-	s_contrib	static	-	
 core/config/config.c	-	s_contrib_n	static	-	
@@ -558,10 +558,10 @@ core/launcher/launcher_manifest.cpp	-	s_items	static	-
 core/launcher/launcher_manifest.cpp	-	s_written	static	-	
 core/launcher/launcher_pace.cpp	-	s_pace	static	-	
 core/launcher/launcher_page.cpp	-	s_animating	static	-	
-core/launcher/launcher_page.cpp	-	s_row	static	-	page state of the launcher like s_animating and s_boxes beside it; the launcher page carries no role forms yet
-core/launcher/launcher_page.cpp	-	s_row_target	static	-	page state of the launcher like s_animating and s_boxes beside it; the launcher page carries no role forms yet
 core/launcher/launcher_page.cpp	-	s_boxes	static	-	
 core/launcher/launcher_page.cpp	-	s_last	static	-	
+core/launcher/launcher_page.cpp	-	s_row	static	-	page state of the launcher like s_animating and s_boxes beside it; the launcher page carries no role forms yet
+core/launcher/launcher_page.cpp	-	s_row_target	static	-	page state of the launcher like s_animating and s_boxes beside it; the launcher page carries no role forms yet
 core/launcher/launcher_panel.cpp	-	s_panel	static	-	
 core/launcher/launcher_picker.cpp	-	pk	static	-	
 core/launcher/launcher_progress.cpp	launcher_progress_bar	last	local	-	
@@ -2505,10 +2505,10 @@ games/common/renderer/cut_guard.c	-	s_obj_open	static	-
 games/common/renderer/cut_guard.c	-	s_prevq_walked	static	-	
 games/common/renderer/cut_guard.c	cut_census_on	s_on	local	once	= -1, one filler, first reference tests it
 games/common/renderer/cut_guard.c	cut_hold_all_on	s	local	once	= -1, one filler, first reference tests it
-games/common/renderer/cut_guard.c	cut_load_guard_on	s	local	once	= -1, one filler, first reference tests it
 games/common/renderer/cut_guard.c	cut_jump_bound	s	local	-	
 games/common/renderer/cut_guard.c	cut_jump_census_capture	s_min	local	-	
 games/common/renderer/cut_guard.c	cut_jump_markers_on	s	local	once	= -1, one filler, first reference tests it
+games/common/renderer/cut_guard.c	cut_load_guard_on	s	local	once	= -1, one filler, first reference tests it
 games/common/renderer/cut_guard.c	cut_prev_queue_refusals	mobys	local	-	
 games/common/renderer/cyclorama.c	repeat_census_on	on	local	once	= -1, one filler, first reference tests it
 games/common/renderer/cyclorama.c	repeat_shown_on	on	local	once	= -1, one filler, first reference tests it
@@ -2650,7 +2650,6 @@ games/common/renderer/interp_regions_gen.c	-	s_stash_len	static	-
 games/common/renderer/interp_regions_gen.c	-	s_stash_n	static	-	
 games/common/renderer/interp_regions_gen.c	-	s_stash_nblob	static	-	
 games/common/renderer/interp_regions_gen.c	-	s_stash_sorted	static	-	
-games/common/renderer/interp_regions_gen.c	-	s_view_set	static	-	
 games/common/renderer/interp_regions_gen.c	capture_objs_common	dbg	local	-	
 games/common/renderer/interp_regions_gen.c	census_on	on	local	-	
 games/common/renderer/interp_regions_gen.c	game_interp_capture_moby_array	s_ctc	local	-	
@@ -2671,8 +2670,6 @@ games/common/renderer/moby.c	-	s_canon_drawn	static	-
 games/common/renderer/moby.c	-	s_canon_drawn_frame	static	-	
 games/common/renderer/moby.c	-	s_canon_drawn_n	static	-	
 games/common/renderer/moby.c	-	s_canon_overlay	static	-	
-games/common/renderer/moby.c	-	s_canon_simple_epoch	static	-	
-games/common/renderer/moby.c	-	s_canon_simple_valid	static	-	
 games/common/renderer/moby.c	-	s_canon_spec	static	-	
 games/common/renderer/moby.c	-	s_canon_spec_buf	static	-	
 games/common/renderer/moby.c	-	s_canon_spec_epoch	static	-	
@@ -2739,7 +2736,6 @@ games/common/renderer/moby.c	-	s_ep_mix_vs_now	static	-
 games/common/renderer/moby.c	-	s_ep_notab	static	-	
 games/common/renderer/moby.c	-	s_ep_queue	static	-	
 games/common/renderer/moby.c	-	s_ep_tier	static	-	
-games/common/renderer/moby.c	-	s_esim	static	-	owed: declared with no form and no row before the new-global refusal
 games/common/renderer/moby.c	-	s_ework	static	-	owed: declared with no form and no row before the new-global refusal
 games/common/renderer/moby.c	-	s_fade_prev	static	-	
 games/common/renderer/moby.c	-	s_fade_prev_n	static	-	
@@ -2849,7 +2845,6 @@ games/common/renderer/moby.c	-	s_mst_ns	static	-
 games/common/renderer/moby.c	-	s_mst_sid	static	-	
 games/common/renderer/moby.c	-	s_nrank	static	-	
 games/common/renderer/moby.c	-	s_nrecs	static	-	
-games/common/renderer/moby.c	-	s_nshrecs	static	-	
 games/common/renderer/moby.c	-	s_nsimrecs	static	-	owed: declared with no form and no row before the new-global refusal
 games/common/renderer/moby.c	-	s_occl_cache	static	-	
 games/common/renderer/moby.c	-	s_occl_confirmed	static	-	owed: declared with no form and no row before the new-global refusal
@@ -2995,7 +2990,6 @@ games/common/renderer/moby.c	-	s_sh_nohl	static	-
 games/common/renderer/moby.c	-	s_shaded_hb	static	-	
 games/common/renderer/moby.c	-	s_shband_cull	static	-	
 games/common/renderer/moby.c	-	s_shmode	static	-	
-games/common/renderer/moby.c	-	s_shrecs	static	-	
 games/common/renderer/moby.c	-	s_sim_cur	static	-	owed: declared with no form and no row before the new-global refusal
 games/common/renderer/moby.c	-	s_sim_ovf	static	-	owed: declared with no form and no row before the new-global refusal
 games/common/renderer/moby.c	-	s_sim_ovf_cap	static	-	owed: declared with no form and no row before the new-global refusal
@@ -3007,7 +3001,6 @@ games/common/renderer/moby.c	-	s_simchk_decodes	static	-	owed: declared with no 
 games/common/renderer/moby.c	-	s_simchk_recs	static	-	owed: declared with no form and no row before the new-global refusal
 games/common/renderer/moby.c	-	s_simple_box	static	-	
 games/common/renderer/moby.c	-	s_simple_hb	static	-	
-games/common/renderer/moby.c	-	s_simple_ntri	static	-	
 games/common/renderer/moby.c	-	s_simrecs	static	-	owed: declared with no form and no row before the new-global refusal
 games/common/renderer/moby.c	-	s_spd_bad	static	-	owed: declared with no form and no row before the new-global refusal
 games/common/renderer/moby.c	-	s_spd_deferred	static	-	owed: declared with no form and no row before the new-global refusal
@@ -3345,29 +3338,23 @@ games/common/renderer/moby.c	walk_records	s_cd	local	-
 games/common/renderer/moby.c	walk_records	s_fd	local	-	
 games/common/renderer/moby.c	walk_records	s_ff0	local	-	
 games/common/renderer/moby.c	walk_serial_forced	s_ser	local	once	owed: declared with no form and no row before the new-global refusal
-games/common/renderer/moby_game.h	-	moby_game	extern	-	
 games/common/renderer/moby_game_spyro23.c	-	s_flat_back_dropped	static	-	
 games/common/renderer/moby_game_spyro23.c	-	s_flat_back_emitted	static	-	
 games/common/renderer/moby_game_spyro23.c	-	s_flat_front_blended	static	-	
 games/common/renderer/moby_game_spyro23.c	-	s_flat_zero_colour	static	-	
 games/common/renderer/moby_game_spyro23.c	-	s_s23_job	static	-	owed: declared with no form and no row before the new-global refusal
-games/common/renderer/moby_game_spyro23.c	-	s_s23_pool	static	-	owed: declared with no form and no row before the new-global refusal
 games/common/renderer/moby_game_spyro23.c	-	s_s23_radius	static	-	
 games/common/renderer/moby_game_spyro23.c	-	s_s23_scope	static	-	owed: declared with no form and no row before the new-global refusal
 games/common/renderer/moby_game_spyro23.c	-	s_simple_culled	static	-	
 games/common/renderer/moby_game_spyro23.c	-	s_simple_faces	static	-	
 games/common/renderer/moby_game_spyro23.c	-	s_simple_fade	static	-	
 games/common/renderer/moby_game_spyro23.c	-	s_simple_flat	static	-	
-games/common/renderer/moby_game_spyro23.c	-	s_simple_lp	static	-	
 games/common/renderer/moby_game_spyro23.c	-	s_simple_occl	static	-	
 games/common/renderer/moby_game_spyro23.c	-	s_simple_recs	static	-	
 games/common/renderer/moby_game_spyro23.c	-	s_simple_screen	static	-	
 games/common/renderer/moby_game_spyro23.c	-	s_simple_screen_drawn	static	-	
 games/common/renderer/moby_game_spyro23.c	-	s_simple_tris	static	-	
-games/common/renderer/moby_game_spyro23.c	-	s_simple_verts	static	-	
-games/common/renderer/moby_game_spyro23.c	-	s_sq	static	-	
 games/common/renderer/moby_game_spyro23.c	-	s_sq_buf	static	-	
-games/common/renderer/moby_game_spyro23.c	-	s_sq_ghost_only	static	-	
 games/common/renderer/moby_game_spyro23.c	-	s_sq_prev	static	-	
 games/common/renderer/moby_game_spyro23.c	-	s_sq_prev_cam	static	-	
 games/common/renderer/moby_game_spyro23.c	-	s_sq_replaying_prev	static	-	
@@ -3381,7 +3368,6 @@ games/common/renderer/moby_game_spyro23.c	s23_mirror_disabled	v	local	once	= -1,
 games/common/renderer/moby_game_spyro23.c	s23_mode0_ir0_sum	s	local	-	
 games/common/renderer/moby_game_spyro23.c	s23_postrace_on	on	local	once	owed: declared with no form and no row before the new-global refusal
 games/common/renderer/moby_game_spyro23.c	s23_simple_postrace	s_cls	local	-	
-games/common/renderer/moby_game_spyro23.c	s23_simple_prefix_record	vscr	local	-	owed: declared with no form and no row before the new-global refusal
 games/common/renderer/moby_game_spyro23.c	s23_water_plane	s_cen	local	once	= -1, one filler, first reference tests it
 games/common/renderer/moby_game_spyro23.c	s23_water_plane_disabled	v	local	once	= -1, one filler, first reference tests it
 games/common/renderer/moby_game_spyro23.h	-	moby_game_s23	extern	-	

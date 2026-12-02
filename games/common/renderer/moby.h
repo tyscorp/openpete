@@ -399,6 +399,25 @@ int moby_native_view_revealed_mobys(const uint32_t** out);
  * @return The entry count. */
 int moby_native_canon_shaded_mobys(const uint32_t** out) OP_REQUIRES_SHARED(sim);
 
+/** @brief The mobys the last canonical simple-model pass admitted, game-queued and revealed.
+ *
+ * Together with moby_native_canon_drawn_mobys, moby_native_view_revealed_mobys
+ * and moby_native_canon_shaded_mobys it is the set of mobys the native view
+ * drew on the tick. A record the occlusion cull hides is included, as the
+ * reveal admissions include theirs. Reports no entries when the pass ran more
+ * than two VBLs ago, and none on a game without a simple pass.
+ * @param out Receives the borrowed array.
+ * @return The entry count. */
+int moby_native_canon_simple_mobys(const uint32_t** out) OP_REQUIRES_SHARED(sim);
+
+/** @brief Note one record the simple-model pass placed in the view, before its occlusion test.
+ *
+ * The provider calls it for every record its decode admits; only the
+ * canonical pass's calls are latched (moby_native_canon_simple_mobys), and a
+ * sub-tick replay's are ignored.
+ * @param moby The record's Moby address. */
+void moby_simple_canon_admit(uint32_t moby) OP_REQUIRES(sim);
+
 /** @brief The mobys the simple models' queue of the current canonical epoch holds, reveal records included.
  *
  * Empty on a game without a simple pass, and before this epoch's queue is

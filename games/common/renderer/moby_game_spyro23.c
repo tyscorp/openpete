@@ -2384,6 +2384,7 @@ static int s23_simple_prefix_record(CPUState* cpu, s23_prefix* P, int r, s23_sim
                                     &pl, &key, &tier);
     if (!nv) return 0;
     const uint32_t moby = s_sq->q[r][0];
+    moby_simple_canon_admit(moby);
     const uint32_t H = pl.header;
     const uint32_t rot = cpu->read_word(moby + game_layout.moby.angle_off);
     /* The moby's three rotations, composed onto the placement matrix in the

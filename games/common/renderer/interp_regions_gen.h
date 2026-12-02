@@ -91,7 +91,8 @@ int game_interp_row_index(const char* name);
  * stops 512 slots short of the table capacity so the pools captured after it
  * always fit. Each record is captured as shown when its drawn byte is set or
  * the native view drew it on the tick (moby_native_canon_drawn_mobys,
- * moby_native_view_revealed_mobys), for openpete_interp_objs_capture_shown.
+ * moby_native_view_revealed_mobys, moby_native_canon_shaded_mobys,
+ * moby_native_canon_simple_mobys), for openpete_interp_objs_capture_shown.
  * OPENPETE_CAPTRACE_CLS=<class|0xFFFF> prints the tick position of
  * every captured moby of that class; OPENPETE_MOBY_STASH_CENSUS prints the
  * stash's served and differing counts per call. Read-only against guest RAM.
