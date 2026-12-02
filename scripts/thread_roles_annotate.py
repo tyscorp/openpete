@@ -968,6 +968,8 @@ def main(argv):
         limit = int(argv[argv.index("--limit") + 1])
     if "--db" in argv:
         which = argv[argv.index("--db") + 1]
+    if "--max-iter" in argv:
+        max_iter = int(argv[argv.index("--max-iter") + 1])
     try:
         if "--probe" in argv or "--batch" in argv:
             return mode_probe(argv, which, limit, max_iter)
