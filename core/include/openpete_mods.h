@@ -1780,6 +1780,9 @@ const game_mod_desc_t* openpete_mods_game_desc(void);
 
 /** @brief Return a mod's stable id string.
  *
+ * The string is the loaded mod's row in the loader's table, which never
+ * frees or moves a row of a mod that entered, so a registry may keep the
+ * pointer as its records' owner for the process.
  * @param self The mod handle; NULL returns NULL.
  * @return The id, owned by the loader. */
 const char* openpete_mods_id_of(openpete_mod_t* self);

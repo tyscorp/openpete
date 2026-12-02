@@ -119,7 +119,7 @@ void openpete_mods_registry_read_unlock(void) {
 #define MOD_SHADER_ACTOR    3
 
 typedef struct {
-    const char* owner;       /* mod id (loader-owned string) */
+    const char* owner;       /* mod id: the loader's string, valid for the process (openpete_mods_id_of) */
     char        path[MOD_SHADER_PATH_MAX]; /* as registered, mod-relative */
     char        mod_dir[MOD_SHADER_PATH_MAX * 2]; /* the owner's directory, for a later source read */
     int         stage;       /* GLSLANG_STAGE_VERTEX / _FRAGMENT */
@@ -2331,12 +2331,14 @@ static void chain_resolve_pending_links(void) {
 
 /* The pending composition members a sync hands to the compile pool while
  * the live present compiles asynchronously: a copy of each shader whose
- * members are pending, decided on a worker and applied by a later sync. */
+ * members are pending, decided on a worker and applied by a later sync.
+ * The copy's owner is the record's own pointer to the loader's id string,
+ * which outlives the job; the entry holds no pointer into the job array,
+ * which grows by realloc while the post fills it. */
 typedef struct {
     int          handle;
     unsigned     pending;            /* the profiles pending at the post: only these move back */
     mod_shader_t snap;               /* the copy the worker decides */
-    char         owner[64];
 } link_job_ent_t;
 enum { LINKS_IDLE = 0, LINKS_POSTED, LINKS_CLAIMED, LINKS_DONE };
 static struct {
@@ -2385,8 +2387,6 @@ static int chain_links_post(void) {
         e->pending = 0;
         for (int p = 0; p < sh->link_n; p++)
             if (sh->link[p].verdict == OPENPETE_MOD_LINK_PENDING) e->pending |= 1u << p;
-        snprintf(e->owner, sizeof e->owner, "%s", sh->owner);
-        e->snap.owner = e->owner;
         chain_links_mark_absent(m->frag, sh);
     }
     if (!n) { free(ent); return 0; }
