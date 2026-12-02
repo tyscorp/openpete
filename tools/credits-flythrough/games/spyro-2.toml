@@ -46,8 +46,6 @@ crossfade = 0.03
 
 [[scene]]
 level = "summer_forest"
-# the game's own sector visibility verdict (faithful) instead of the filled set
-env = { OPENPETE_SECTOR_VISIBILITY = "game" }
 
 [[scene]]
 level = "glimmer"
