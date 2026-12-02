@@ -69,8 +69,9 @@ level = "aquaria_towers"
 [[scene]]
 level = "sunny_beach"
 # the tunnel door (id 5) held at its open keyframe 0, as the credits copy; the
-# grey door in the pool wall (sector 14 HP faces 16-27) removed
-env = { OPENPETE_VIDEO_HOME_PANIM = "5", OPENPETE_VIDEO_HIDE_FACES = "14/h/16-27" }
+# grey door in the pool wall (sector 14 HP faces 16-27) stays: the wall has no
+# geometry behind it, so hiding it opens a hole to the sky
+env = { OPENPETE_VIDEO_HOME_PANIM = "5" }
 
 [[scene]]
 level = "skelos_badlands"
