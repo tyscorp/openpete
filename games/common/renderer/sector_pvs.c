@@ -4,6 +4,8 @@
 #include <stdlib.h>
 
 #include "game_layout.h"
+#include "openpete_env_rows.h"
+#include "openpete_log.h"
 #include "psx_runtime_internal.h"
 
 #include <string.h>
@@ -239,6 +241,14 @@ int sector_pvs_filled_step(sector_pvs_filled_t* F, const sector_pvs_tree_t* T, c
         sector_pvs_pairs((const uint8_t (*)[256])nb, open, 1, n, F->cur);
         F->col_added = F->column ? sector_pvs_column(T->b, T->len, 0, p, n, F->cur) : -1;
         F->leaf_added = F->leaf ? sector_pvs_leaf_ring(T->b, T->len, 0, p, n, F->cur) : -1;
+        F->exempt_dropped = 0;
+        for (uint32_t i = 0; F->exempt_n && i < n; i++) {
+            if (!F->cur[i] || !F->exempt[i]) continue;
+            F->cur[i] = 0;
+            F->exempt_dropped++;
+        }
+        for (uint32_t i = 0; F->include_n && i < n; i++)
+            if (F->include[i]) F->cur[i] = 0xFF;
         memcpy(F->cur_cell, cell, sizeof cell);
         F->cur_gen = T->gen;
         F->cur_ok = 1;
@@ -256,4 +266,35 @@ int sector_pvs_filled_step(sector_pvs_filled_t* F, const sector_pvs_tree_t* T, c
 
 void sector_pvs_filled_reset(sector_pvs_filled_t* F) {
     F->cur_ok = F->prev_ok = 0;
+}
+
+int sector_pvs_sector_list_parse(const char* s, const char* var, uint8_t out[256]) {
+    memset(out, 0, 256);
+    int n = 0;
+    while (s && *s) {
+        char* end = NULL;
+        const long v = strtol(s, &end, 10);
+        if (end == s || v < 0 || v > 254 || (*end && *end != ',')) {
+            OPL_WARN_F("sector-pvs", "%s: entry at '%s' is not a sector index 0 to 254; skipped", var, s);
+            end = strchr(s, ',');
+            if (!end) break;
+        } else if (!out[v]) {
+            out[v] = 0xFFu;
+            n++;
+        }
+        s = *end ? end + 1 : end;
+    }
+    return n;
+}
+
+int sector_pvs_filled_lists_env(sector_pvs_filled_t* F, const char* exempt_var, const char* include_var) {
+    if (!F->lists_latched) {
+        F->lists_latched = 1;
+        F->exempt_n = sector_pvs_sector_list_parse(op_envrow_get(exempt_var), exempt_var, F->exempt);
+        F->include_n = sector_pvs_sector_list_parse(op_envrow_get(include_var), include_var, F->include);
+        if (F->exempt_n || F->include_n)
+            OPL_INFO_F("sector-pvs", "%s: %d sector(s) exempt; %s: %d sector(s) included", exempt_var, F->exempt_n,
+                       include_var, F->include_n);
+    }
+    return F->exempt_n + F->include_n;
 }

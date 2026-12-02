@@ -2886,6 +2886,24 @@ static const knob_desc_t g_builtin_debug[] = {
         "animated sector with that id is sent back to keyframe 0 and held "
         "there when the level restarts it. For the credits fly-through "
         "video."),
+    ENVROW_LATCHED("VIDEO_EXEMPT_SECTORS", "Debug", "",
+        "Comma list of terrain sector indices 0 to 254 (Spyro 2 and 3, "
+        "--sector-visibility filled): a listed sector is never in the drawn "
+        "set, even where the game's verdict shows it, so it and the mobys "
+        "it keys are not drawn. For the credits fly-through video."),
+    ENVROW_LATCHED("VIDEO_INCLUDE_SECTORS", "Debug", "",
+        "Comma list of terrain sector indices 0 to 254 (Spyro 2 and 3, "
+        "--sector-visibility filled): a listed sector is always in the "
+        "drawn set and is drawn wherever it is in the view frustum. The "
+        "set also keys mobys. For the credits fly-through video."),
+    ENVROW_LATCHED("VIDEO_EXEMPT_SKY", "Debug", "",
+        "Comma list of sky sector indices 0 to 254, as "
+        "OPENPETE_VIDEO_EXEMPT_SECTORS for the sky's filled set. For the "
+        "credits fly-through video."),
+    ENVROW_LATCHED("VIDEO_INCLUDE_SKY", "Debug", "",
+        "Comma list of sky sector indices 0 to 254, as "
+        "OPENPETE_VIDEO_INCLUDE_SECTORS for the sky's filled set. For the "
+        "credits fly-through video."),
     ENVROW_LATCHED("VIDEO_ZOE_NEAR", "Debug", "0",
         "1 = the checkpoint fairy reads her distance to the player as near "
         "at any range (Spyro 3), so she is shown idle everywhere and never "

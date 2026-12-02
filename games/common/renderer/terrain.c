@@ -9842,7 +9842,8 @@ static void sf_second_walk_set(CPUState* cpu, uint32_t table, uint32_t n, uint8_
  * does not say the sector is hidden there. Admitting it at every camera
  * position leaves the frustum test and the native draw to decide what of
  * it is drawn. Reads the sector table of the last canonical walk
- * (s_sf_sector_ptr); none recorded admits nothing.
+ * (s_sf_sector_ptr); none recorded admits nothing. A sector of the exempt
+ * set (OPENPETE_VIDEO_EXEMPT_SECTORS) is not added.
  * @param cpu The guest CPU state, read only.
  * @param n The sector count, at most 256.
  * @return The sectors U did not already hold. */
@@ -9851,7 +9852,7 @@ static int sf_admit_second_walk(CPUState* cpu, uint32_t n) OP_REQUIRES(sim) {
     sf_second_walk_set(cpu, s_sf_sector_ptr, n, w);
     int added = 0;
     for (uint32_t i = 0; i < n; i++) {
-        if (!w[i]) continue;
+        if (!w[i] || s_sf.exempt[i]) continue;
         added += !s_sf.u[i];
         s_sf.u[i] = 0xFFu;
     }
@@ -10564,6 +10565,7 @@ static void sf_note_sectors(CPUState* cpu, const tvis_sphere* S, uint32_t sector
 static int terrain_vislist_filled(CPUState* cpu, uint32_t sectorCnt, uint16_t* out, const tvis_sphere* S)
     OP_REQUIRES(sim) {
     if (openpete_native_sector_visibility_active() != OPENPETE_SECTOR_VIS_FILLED) return -1;
+    sector_pvs_filled_lists_env(&s_sf, "OPENPETE_VIDEO_EXEMPT_SECTORS", "OPENPETE_VIDEO_INCLUDE_SECTORS");
     sf_tick(cpu, sectorCnt);
     if (!S || !s_sf_ready) return -1;
     int n = 0;

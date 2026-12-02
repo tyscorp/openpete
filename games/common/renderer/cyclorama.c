@@ -212,7 +212,9 @@ static sector_pvs_filled_t s_sky_filled OP_GUARDED_BY(sim);
  * tree at the tick camera (cam.xform_end), with the game's bytes as the
  * verdict: a sky sector one of the 13 opposite neighbour pairs lists is
  * drawn too, and the previous tick's set joins while the camera stays
- * within one cell. Nothing changes on a game without a position-keyed PVS,
+ * within one cell; a sky sector of the exempt set (OPENPETE_VIDEO_EXEMPT_SKY,
+ * sector_pvs_filled_lists_env) is cleared even where the game's bytes draw
+ * it. Nothing changes on a game without a position-keyed PVS,
  * with the lookup flag 0 or without a sky tree (the game then draws every
  * sky sector). Writes host memory only.
  * @param cpu The guest CPU state, read only.
@@ -228,11 +230,13 @@ static void cyc_filled_visibility(CPUState* cpu, uint32_t n) OP_REQUIRES(sim) {
     const uint32_t xe = game_layout.cam.xform_end;
     const int32_t p[3] = { (int32_t)cpu->read_word(xe), (int32_t)cpu->read_word(xe + 4u),
                            (int32_t)cpu->read_word(xe + 8u) };
+    sector_pvs_filled_lists_env(&s_sky_filled, "OPENPETE_VIDEO_EXEMPT_SKY", "OPENPETE_VIDEO_INCLUDE_SKY");
     const int r = sector_pvs_filled_step(&s_sky_filled, &s_sky_tree, p, m, base);
     int added = 0;
     for (uint32_t i = 0; i < m; i++) {
         added += s_sky_filled.u[i] && !base[i];
         if (s_sky_filled.u[i]) s_cyc_vis[i] = 0xFF;
+        else if (s_sky_filled.exempt[i]) s_cyc_vis[i] = 0;
     }
     terrain_sector_filled_note_sky(r & SECTOR_PVS_COMPUTED, added);
 }
