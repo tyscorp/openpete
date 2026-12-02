@@ -98,6 +98,17 @@ present-mode line under fifo and no swapchain-extent line):
   refresh-actual       refresh_mhz, fullscreen, render_fps (INFO)
   steady-rate          cadence --static: presents/s over the last 10 s
   cap-headroom         cost: presents/s below 0.9 x render_fps
+  display-hotplug      windows, every class: no display device removal
+                       (Kernel-PnP/Device Management event 1010, a DISPLAY\
+                       device) inside the leg's wall-clock span padded 1 s
+                       at each end; a re-enumeration stalls presents and the
+                       host loop for up to a second, active display or not
+  display-arrival      windows, every class: the present Monitor-class PnP
+                       devices after the leg equal the snapshot taken just
+                       before it (an arrival logs no event)
+  The two display checks run after `leg` whether or not --log is given; a
+  failure refuses (65) like every post check, so a runner that retries
+  refused legs re-runs the leg. A failed query is UNCHECKED.
 
 Commands:
   check [--target T] [--exe E] DECL [-- leg args]   print the checks; exit 0/65
@@ -106,6 +117,8 @@ Commands:
         --pace-log, a Windows path read through /mnt); refuses (65) without
         running CMD, and exits 65 when CMD succeeded but post refuses
   post  --log L DECL [--expect-window WxH]          the post checks alone
+  post  --target windows --leg-start T --leg-end T  display-hotplug of a
+        finished leg (epoch seconds or local ISO 8601; with or without --log)
   DECL: --class cost|cadence|boot [--timer] [--pixels WxH]
         [--staged texpack,config,mods] [--baseline REC] [--record REC] [--static]
         --record writes the leg's record (JSON: arguments, declaration,
@@ -1305,6 +1318,175 @@ def post_checks(log, decl=None, expect_window=None, pace_log=None, static=False)
         pace_log, decl, static)
 
 
+# ---- post: display hotplug inside the leg's wall-clock window -----------------
+#
+# A display that drops off or rejoins the bus during a leg (a TV wired to this
+# PC switched on or off) makes Windows re-enumerate the display topology,
+# which stalls the presents and the host loop for up to a second whether or
+# not the display is active. Windows logs the removal as Kernel-PnP event
+# 1010 ("surprise removed"); the return of the device is logged nowhere, so
+# the arrival is read as a change in the present monitor devices between a
+# snapshot taken just before the leg and one taken after it.
+HOTPLUG_LOG = "Microsoft-Windows-Kernel-PnP/Device Management"
+HOTPLUG_IDS = (1010,)
+HOTPLUG_PAD_S = 1.0
+# Get-WinEvent's StartTime/EndTime filter drops the sub-second part of both
+# bounds (a filter [32.161, 33.160] matches an event at 32.160, one
+# [32.150, 32.170] matches nothing), so the query asks for a window this many
+# seconds wider and the exact window is applied to each event's own
+# TimeCreated.
+HOTPLUG_QUERY_SLACK_S = 2.0
+HOTPLUG_TIMEOUT_S = 20
+HOTPLUG_DEVICE_RE = re.compile(r"\b(DISPLAY\\\S+)", re.I)
+
+HOTPLUG_EVENTS_PS = r"""
+$ErrorActionPreference = 'Stop'
+$s = [DateTimeOffset]::FromUnixTimeMilliseconds(%(start)d).LocalDateTime
+$e = [DateTimeOffset]::FromUnixTimeMilliseconds(%(end)d).LocalDateTime
+try {
+  $ev = @(Get-WinEvent -FilterHashtable @{LogName='%(log)s'; Id=@(%(ids)s); StartTime=$s; EndTime=$e} -ErrorAction Stop)
+} catch {
+  if ($_.FullyQualifiedErrorId -notmatch '^NoMatchingEventsFound') { throw }
+  $ev = @()
+}
+foreach ($x in $ev) {
+  "event=" + ([DateTimeOffset]$x.TimeCreated).ToUnixTimeMilliseconds() + "|" + $x.Id + "|" + $x.TimeCreated.ToString('yyyy-MM-ddTHH:mm:ss.fffzzz') + "|" + ($x.Message -replace '\s+', ' ')
+}
+"end=1"
+"""
+
+MONITOR_DEVICES_PS = r"""
+$ErrorActionPreference = 'Stop'
+foreach ($m in @(Get-CimInstance Win32_PnPEntity -Filter "PNPClass='Monitor'")) {
+  if ($m.Present -ne $false) { "monitor=" + $m.PNPDeviceID }
+}
+"end=1"
+"""
+
+
+def parse_hotplug(out):
+    """{"events": [{"ms", "id", "time", "device", "message"}], "monitors":
+    [PnP device ids]} from a hotplug query's output, or None without its
+    end=1 line (the query did not finish)."""
+    d = {"events": [], "monitors": []}
+    done = False
+    for line in (out or "").replace("\r", "").splitlines():
+        k, _, v = line.partition("=")
+        if k == "event":
+            f = (v.split("|", 3) + [""] * 4)[:4]
+            try:
+                ms, eid = int(f[0]), int(f[1])
+            except ValueError:
+                continue
+            m = HOTPLUG_DEVICE_RE.search(f[3])
+            d["events"].append({"ms": ms, "id": eid, "time": f[2],
+                                "device": m.group(1) if m else None, "message": f[3]})
+        elif k == "monitor" and v.strip():
+            d["monitors"].append(v.strip())
+        elif k == "end" and v.strip() == "1":
+            done = True
+    return d if done else None
+
+
+def _powershell(script):
+    """parse_hotplug of a PowerShell script's output, or None when it fails
+    or runs past HOTPLUG_TIMEOUT_S."""
+    rc, out = _run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                   timeout=HOTPLUG_TIMEOUT_S)
+    return parse_hotplug(out) if rc == 0 else None
+
+
+def windows_hotplug_events(start, end):
+    """The HOTPLUG_IDS events of HOTPLUG_LOG between `start` and `end` (epoch
+    seconds) widened by HOTPLUG_QUERY_SLACK_S, or None when the query fails;
+    the caller applies the exact window."""
+    return _powershell(HOTPLUG_EVENTS_PS % {
+        "start": int((start - HOTPLUG_QUERY_SLACK_S) * 1000),
+        "end": int((end + HOTPLUG_QUERY_SLACK_S) * 1000),
+        "log": HOTPLUG_LOG, "ids": ",".join(str(i) for i in HOTPLUG_IDS)})
+
+
+def windows_monitor_devices():
+    """The sorted PnP ids of the present Monitor-class devices (active or
+    not), or None when the query fails."""
+    d = _powershell(MONITOR_DEVICES_PS)
+    return None if d is None else sorted(set(d["monitors"]))
+
+
+def _epoch_text(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t)) + ".%03d" % (
+        int(round(t * 1000)) % 1000)
+
+
+def check_display_hotplug(events, start, end):
+    """display-hotplug: a display device's removal event (HOTPLUG_IDS, a
+    DISPLAY\\ device) inside [start - HOTPLUG_PAD_S, end + HOTPLUG_PAD_S]
+    (epoch seconds) fails the leg; `events` None (the query failed) is
+    UNCHECKED."""
+    lo, hi = start - HOTPLUG_PAD_S, end + HOTPLUG_PAD_S
+    window = "leg %s .. %s, padded %.0f s" % (_epoch_text(start), _epoch_text(end),
+                                              HOTPLUG_PAD_S)
+    if events is None:
+        return Check("display-hotplug", "UNCHECKED", "Kernel-PnP event query failed "
+                     "(powershell.exe missing, failed or past %d s); %s"
+                     % (HOTPLUG_TIMEOUT_S, window))
+    hits = [e for e in events["events"] if e["device"] and lo * 1000 <= e["ms"] <= hi * 1000]
+    if hits:
+        return Check("display-hotplug", "FAIL", "%s; re-run the leg (%s)" % ("; ".join(
+            "%s event %d at %s" % (e["device"], e["id"], e["time"]) for e in hits), window))
+    return Check("display-hotplug", "PASS", "no display removal (Kernel-PnP %s) in %s"
+                 % ("/".join(str(i) for i in HOTPLUG_IDS), window))
+
+
+def check_display_arrival(pre, post):
+    """display-arrival: the present monitor devices after the leg against the
+    snapshot before it; a device that joined or left fails the leg, a missing
+    snapshot is UNCHECKED."""
+    if pre is None or post is None:
+        return Check("display-arrival", "UNCHECKED", "monitor device query failed %s the leg"
+                     % ("before" if pre is None else "after"))
+    came, went = sorted(set(post) - set(pre)), sorted(set(pre) - set(post))
+    if came or went:
+        return Check("display-arrival", "FAIL", "monitor devices changed during the leg:%s%s; "
+                     "re-run the leg" % (" joined " + ", ".join(came) if came else "",
+                                         " left " + ", ".join(went) if went else ""))
+    return Check("display-arrival", "PASS", "%d monitor devices before and after the leg"
+                 % len(post))
+
+
+def hotplug_pre(target):
+    """The pre-leg monitor-device snapshot for check_display_arrival (None
+    off the windows target)."""
+    return windows_monitor_devices() if target == "windows" else None
+
+
+def hotplug_post_checks(target, start, end, pre=False):
+    """The display-hotplug checks of a finished leg on `target` that ran from
+    `start` to `end` (epoch seconds). `pre` is hotplug_pre's snapshot; False
+    (no snapshot was attempted: a `post` run on an old leg) skips
+    display-arrival. Targets other than windows get no check."""
+    if target != "windows":
+        return []
+    arrival = None if pre is False else check_display_arrival(pre, windows_monitor_devices())
+    # An event logged inside the trailing pad is in the log only once the pad
+    # has passed.
+    time.sleep(max(0.0, end + HOTPLUG_PAD_S - time.time()))
+    out = [check_display_hotplug(windows_hotplug_events(start, end), start, end)]
+    return out + ([arrival] if arrival else [])
+
+
+def _epoch_arg(v):
+    """Epoch seconds from a number or an ISO 8601 time (local without a zone)."""
+    try:
+        return float(v)
+    except ValueError:
+        import datetime
+        try:
+            return datetime.datetime.fromisoformat(v).timestamp()
+        except ValueError:
+            raise SystemExit("preflight: %r is neither epoch seconds nor ISO 8601" % v)
+
+
 def _target_for(target, exe):
     if target:
         return target
@@ -1369,17 +1551,26 @@ def main(argv=None):
         _decl_args(p)
         p.add_argument("rest", nargs=argparse.REMAINDER)
     p = sub.add_parser("post")
-    p.add_argument("--target", default="leg")
+    p.add_argument("--target", default="leg",
+                   help="windows: with --leg-start/--leg-end, also run display-hotplug")
     p.add_argument("--accept", action="append", default=[])
+    p.add_argument("--leg-start", default=None,
+                   help="a finished leg's start (epoch seconds or local ISO 8601)")
+    p.add_argument("--leg-end", default=None, help="the leg's end, same forms")
     _decl_args(p)
     a = ap.parse_args(argv)
     decl = _decl(a)
     if a.cmd_name == "post":
-        if not a.log:
-            sys.stderr.write("preflight: post needs --log\n")
+        span = a.leg_start is not None and a.leg_end is not None
+        if not a.log and not span:
+            sys.stderr.write("preflight: post needs --log or --leg-start and --leg-end\n")
             return 64
-        checks = apply_accepts(post_checks(a.log, decl, a.expect_window,
-                                           linux_path(a.pace_log), a.static), set(a.accept))
+        checks = post_checks(a.log, decl, a.expect_window, linux_path(a.pace_log),
+                             a.static) if a.log else []
+        if span:
+            checks += hotplug_post_checks(a.target, _epoch_arg(a.leg_start),
+                                          _epoch_arg(a.leg_end))
+        checks = apply_accepts(checks, set(a.accept))
         _append_post(a.record, checks)
         return EXIT_REFUSED if report(a.target, checks) else 0
     rest = a.rest[1:] if a.rest[:1] == ["--"] else a.rest
@@ -1399,11 +1590,16 @@ def main(argv=None):
     if not rest:
         sys.stderr.write("preflight: leg needs -- CMD\n")
         return 64
+    pre = hotplug_pre(target)
+    start = time.time()
     rc = subprocess.call(rest)
+    end = time.time()
+    checks = []
     if a.log:
-        checks = apply_accepts(post_checks(a.log, decl, expect,
-                                           linux_path(a.pace_log or _flag(args, "--pace-log")),
-                                           a.static), set(a.accept))
+        checks += post_checks(a.log, decl, expect,
+                              linux_path(a.pace_log or _flag(args, "--pace-log")), a.static)
+    checks = apply_accepts(checks + hotplug_post_checks(target, start, end, pre), set(a.accept))
+    if checks:
         _append_post(a.record, checks)
         if report(target + " post", checks) and rc == 0:
             return EXIT_REFUSED

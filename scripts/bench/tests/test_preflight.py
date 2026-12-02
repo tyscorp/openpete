@@ -7,6 +7,7 @@ rumble-guard: no-launch, input-lock-guard: no-launch, xvfb-guard: no-launch,
 sandbox-guard: no-launch, wslenv-guard: no-launch"""
 import fcntl
 import io
+import json
 import os
 import shutil
 import sys
@@ -570,6 +571,169 @@ class PostTest(unittest.TestCase):
     def test_windows_pace_path(self):
         self.assertEqual(preflight.linux_path("C:\\Users\\a\\x.oppl"), "/mnt/c/Users/a/x.oppl")
         self.assertEqual(preflight.linux_path("/tmp/x"), "/tmp/x")
+
+
+# 2026-12-01T19:47:32.160-06:00, a Kernel-PnP 1010 removal of the living-room
+# TV read from the Windows event log.
+TV_MS = 1796176052160
+TV = "DISPLAY\\GSM82CD\\5&1ca07395&1&UID4352"
+TV_LINE = ("event=%d|1010|2026-12-01T19:47:32.160-06:00|Device %s has been surprise removed "
+           "as it is reported as missing on the bus. Count of devices removed: 1"
+           % (TV_MS, TV))
+MONITORS = ["DISPLAY\\ACI27EC\\5&1CA07395&1&UID4355", "DISPLAY\\AUS2740\\5&1CA07395&1&UID4357"]
+
+
+def _fake_powershell(events=(), monitors=MONITORS, calls=None):
+    """A _run stand-in answering the hotplug and monitor queries: `events`
+    are event= lines the event query prints whatever its window (the real
+    filter is second-granular and the check applies the exact window)."""
+    def run(argv, timeout=30, **_k):
+        script = argv[-1]
+        if calls is not None:
+            calls.append((argv[0], timeout, script))
+        if "Get-WinEvent" in script:
+            return 0, "\r\n".join(list(events) + ["end=1"]) + "\r\n"
+        return 0, "".join("monitor=%s\r\n" % m for m in monitors) + "end=1\r\n"
+    return run
+
+
+class HotplugTest(unittest.TestCase):
+    """display-hotplug and display-arrival: a display removal or a monitor
+    device change inside the leg refuses it, a failed query is UNCHECKED."""
+
+    def _check(self, start_ms, end_ms, events=(TV_LINE,)):
+        calls = []
+        with mock.patch.object(preflight, "_run", _fake_powershell(events, calls=calls)):
+            ev = preflight.windows_hotplug_events(start_ms / 1000.0, end_ms / 1000.0)
+        return preflight.check_display_hotplug(ev, start_ms / 1000.0, end_ms / 1000.0), calls
+
+    def test_tv_removal_refuses(self):
+        """A leg spanning 19:47:32.160 is refused, naming the device and time."""
+        c, calls = self._check(TV_MS - 60000, TV_MS + 60000)
+        self.assertEqual(c.status, "FAIL")
+        self.assertTrue(c.blocks())
+        self.assertIn(TV, c.reading)
+        self.assertIn("2026-12-01T19:47:32.160-06:00", c.reading)
+        self.assertIn("event 1010", c.reading)
+        # The query window is widened by the slack on both sides, in epoch ms.
+        script = calls[0][2]
+        self.assertIn("FromUnixTimeMilliseconds(%d)" % (TV_MS - 62000), script)
+        self.assertIn("FromUnixTimeMilliseconds(%d)" % (TV_MS + 62000), script)
+        self.assertIn("Id=@(1010)", script)
+        self.assertLessEqual(calls[0][1], preflight.HOTPLUG_TIMEOUT_S)
+
+    def test_pad_edges(self):
+        """The 1 s pad: a leg ending 0.96 s before the event or starting
+        0.94 s after it is refused; 1.16 s before it passes."""
+        self.assertEqual(self._check(TV_MS - 30000, TV_MS - 960)[0].status, "FAIL")
+        self.assertEqual(self._check(TV_MS + 940, TV_MS + 30000)[0].status, "FAIL")
+        c = self._check(TV_MS - 30000, TV_MS - 1160)[0]
+        self.assertEqual(c.status, "PASS", c.reading)
+        self.assertFalse(c.blocks())
+
+    def test_no_event_passes(self):
+        c = self._check(TV_MS - 30000, TV_MS + 30000, events=())[0]
+        self.assertEqual(c.status, "PASS", c.reading)
+
+    def test_non_display_device_ignored(self):
+        usb = "event=%d|1010|t|Device USB\\VID_046D&PID_C52B\\x has been surprise removed." % TV_MS
+        self.assertEqual(self._check(TV_MS - 1000, TV_MS + 1000, events=[usb])[0].status,
+                         "PASS")
+
+    def test_query_failure_is_unchecked(self):
+        """powershell.exe missing, timed out (_run gives None), failed (rc 1)
+        or cut short (no end=1): UNCHECKED and refused."""
+        for run in (_no_tool, lambda *a, **k: (1, "Get-WinEvent : access denied\r\n"),
+                    lambda *a, **k: (0, TV_LINE + "\r\n")):
+            with mock.patch.object(preflight, "_run", run):
+                ev = preflight.windows_hotplug_events(TV_MS / 1000.0 - 5, TV_MS / 1000.0 + 5)
+                pre = preflight.windows_monitor_devices()
+            self.assertIsNone(ev)
+            c = preflight.check_display_hotplug(ev, TV_MS / 1000.0 - 5, TV_MS / 1000.0 + 5)
+            self.assertEqual(c.status, "UNCHECKED")
+            self.assertTrue(c.blocks())
+            a = preflight.check_display_arrival(pre, MONITORS)
+            self.assertEqual(a.status, "UNCHECKED")
+            self.assertTrue(a.blocks())
+
+    def test_timeout_reaches_unchecked(self):
+        import subprocess
+
+        def raise_timeout(*_a, **_k):
+            raise subprocess.TimeoutExpired("powershell.exe", preflight.HOTPLUG_TIMEOUT_S)
+        with mock.patch.object(preflight.subprocess, "run", raise_timeout):
+            self.assertIsNone(preflight.windows_hotplug_events(0, 1))
+
+    def test_arrival(self):
+        same = preflight.check_display_arrival(MONITORS, list(reversed(MONITORS)))
+        self.assertEqual(same.status, "PASS")
+        came = preflight.check_display_arrival(MONITORS, MONITORS + [TV])
+        self.assertEqual(came.status, "FAIL")
+        self.assertIn("joined " + TV, came.reading)
+        went = preflight.check_display_arrival(MONITORS + [TV], MONITORS)
+        self.assertIn("left " + TV, went.reading)
+
+    def test_other_targets_unchecked_by_design(self):
+        self.assertEqual(preflight.hotplug_post_checks("local", 0, 1, None), [])
+        self.assertEqual(preflight.hotplug_post_checks("ptah", 0, 1, None), [])
+
+    def test_post_without_snapshot_skips_arrival(self):
+        with mock.patch.object(preflight, "_run", _fake_powershell(())):
+            cs = preflight.hotplug_post_checks("windows", 0, 1)
+        self.assertEqual([c.name for c in cs], ["display-hotplug"])
+
+    def test_leg_refuses_after_cmd(self):
+        """`leg --target windows` of every class runs both checks after CMD
+        with no --log; an event inside the leg's span exits 65 even though
+        CMD exited 0, and the record carries the post checks."""
+        rec = os.path.join(tempfile.mkdtemp(), "leg.json")
+        self.addCleanup(shutil.rmtree, os.path.dirname(rec))
+        for cls in preflight.CLASSES:
+            for evt, mons_after, want in ((False, MONITORS, 0), (True, MONITORS, 65),
+                                          (False, MONITORS + [TV], 65)):
+                state = {"t": None, "after": False}
+
+                def call(_cmd):
+                    state["t"] = int(time.time() * 1000)
+                    state["after"] = True
+                    return 0
+
+                def run(argv, timeout=30, **_k):
+                    if "Get-WinEvent" in argv[-1]:
+                        line = TV_LINE.replace(str(TV_MS), str(state["t"])) if evt else ""
+                        return 0, line + "\r\nend=1\r\n"
+                    mons = mons_after if state["after"] else MONITORS
+                    return 0, "".join("monitor=%s\r\n" % m for m in mons) + "end=1\r\n"
+                out = io.StringIO()
+                with mock.patch.object(preflight, "preflight", lambda *a, **k: []), \
+                        mock.patch.object(preflight.subprocess, "call", call), \
+                        mock.patch.object(preflight, "_run", run), \
+                        mock.patch.object(preflight.time, "sleep", lambda s: None), \
+                        mock.patch.object(preflight.report, "__defaults__", (out,)):
+                    rc = preflight.main(["leg", "--target", "windows", "--class", cls,
+                                         "--record", rec, "--", "true"])
+                self.assertEqual(rc, want, (cls, evt, out.getvalue()))
+                self.assertIn("preflight[windows post] display-hotplug:", out.getvalue())
+                self.assertIn("preflight[windows post] display-arrival:", out.getvalue())
+                with open(rec) as f:
+                    names = [c[0] for c in json.load(f)["post"]]
+                self.assertEqual(names, ["display-hotplug", "display-arrival"])
+
+    def test_accept_names_the_check(self):
+        c = preflight.check_display_hotplug(None, 0, 1)
+        preflight.apply_accepts([c], {"display-hotplug"})
+        self.assertEqual(c.status, "ACCEPTED")
+        self.assertFalse(c.blocks())
+
+    def test_post_command_window(self):
+        out = io.StringIO()
+        with mock.patch.object(preflight, "_run", _fake_powershell([TV_LINE])), \
+                mock.patch.object(preflight.report, "__defaults__", (out,)):
+            rc = preflight.main(["post", "--target", "windows", "--leg-start",
+                                 str((TV_MS - 5000) / 1000.0), "--leg-end",
+                                 str((TV_MS + 5000) / 1000.0)])
+        self.assertEqual(rc, 65, out.getvalue())
+        self.assertIn("REFUSED (display-hotplug)", out.getvalue())
 
 
 if __name__ == "__main__":
