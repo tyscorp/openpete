@@ -359,7 +359,12 @@ const char* openpete_paths_sandbox(void) {
     if (!s_sb.latched) {
         s_sb.latched = 1;
         const char* e = op_envrow_get("OPENPETE_SANDBOX");
-        if (e && *e) {
+        if (e && !*e) {
+            /* Set but empty: a launcher meant a sandbox and computed no root.
+             * Falling through would run on the player's real directories. */
+            s_sb.from_env = 1;
+            s_sb.bad = 1;
+        } else if (e) {
             s_sb.from_env = 1;
             if (take_root(e, s_sb.root, sizeof s_sb.root) != 0) {
                 s_sb.root[0] = '\0';
@@ -853,7 +858,7 @@ int openpete_paths_sandbox_guard(int argc, char** argv) {
     if (!openpete_paths_sandbox() && !s_sb.bad) return 0;
     if (!s_sb.from_env) return 0;
     if (s_sb.bad) {
-        fprintf(stderr, "openpete: OPENPETE_SANDBOX=%s: the root does not resolve or is too long; "
+        fprintf(stderr, "openpete: OPENPETE_SANDBOX=%s: the root is empty, does not resolve or is too long; "
                         "refusing to start\n", op_envrow_get("OPENPETE_SANDBOX") ? op_envrow_get("OPENPETE_SANDBOX") : "");
         return OPENPETE_EXIT_SANDBOX_GUARD;
     }

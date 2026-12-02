@@ -74,7 +74,8 @@ int openpete_paths_set_sandbox(const char* root);
 /** @brief Refuse a run whose OPENPETE_SANDBOX is set while a write path lies in a real per-user or executable-directory location.
  *
  * Enforced only when OPENPETE_SANDBOX was set in the environment at the
- * latch. Tested: the root's config, state and data directories and every
+ * latch; a set but empty value, or a root that does not canonicalize or
+ * fit, is refused before any path is tested. Tested: the root's config, state and data directories and every
  * state and data leaf they resolve; the output paths OPENPETE_LOG_FILE,
  * OPENPETE_HANG_TRACE, OPENPETE_HANG_RAM, OPENPETE_CARD_DIR and
  * OPENPETE_CONFIG name; and the values of the output flags on the command

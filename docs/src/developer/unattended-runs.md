@@ -158,7 +158,10 @@ config, state and data directories to `<root>/config/openpete`,
 and hang files in `state/openpete/logs`, cards, savestates and the pipeline
 cache and the overlay's `openpete-devui.ini` in `state/openpete`, bundles,
 screenshots, recordings, the library and modules in `data/openpete`, the
-settings file in `config/openpete`. The portable layout and the
+settings file in `config/openpete`. A set but empty
+`OPENPETE_SANDBOX` refuses the start with exit 66, as an unresolvable root
+does, so a launcher that computed no root cannot fall through to the
+player's directories. The portable layout and the
 adoption of directories beside the executable are off, and the default
 screenshot, `--bk2-record` and hang-file paths never fall back to the
 working directory.
