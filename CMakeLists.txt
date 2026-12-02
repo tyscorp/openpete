@@ -1541,6 +1541,19 @@ if(OPENPETE_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/CMake
         TIMEOUT 300
         SKIP_RETURN_CODE 64
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    # The prepare section on the ASan tree: a live enable of a boot-disabled
+    # material mod, windowed on a private Xvfb display, whose present decides
+    # three entered shaders' composition members on the compile pool from a
+    # link job's copies of their records (about 1 min).
+    add_test(NAME asan_mods_prepare
+             COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/harness/check_asan.sh --section prepare)
+    set_tests_properties(asan_mods_prepare PROPERTIES
+        LABELS "slow;asan"
+        FIXTURES_REQUIRED asan_bin
+        RESOURCE_LOCK openpete_game
+        TIMEOUT 600
+        SKIP_RETURN_CODE 64
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
     # UndefinedBehaviorSanitizer, label ubsan (and slow). ubsan_build
     # configures and builds the clang-19 UBSan tree build/linux-ubsan-clang

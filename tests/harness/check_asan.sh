@@ -15,12 +15,17 @@
 # show the parked walk skipped the retired row). OPENPETE_ASAN_BUS_LEGS
 # selects other bus groups (core park rewind mutation late).
 #
+# --section NAME runs that check_mods.sh section instead of bus (prepare: a
+# boot-disabled material mod's live enable, whose windowed present decides
+# the entered shaders' composition members on the compile pool from copies
+# of their records).
+#
 # Reports go to OUT/asan.<pid>; leak detection is off (the bus snapshots
 # and tables are kept for the process by design). The symbolizer runs
 # through tests/harness/tsan/llvm-symbolizer for the reason given there.
 #
 # Usage:
-#   tests/harness/check_asan.sh [--build-dir=DIR] [--out DIR]
+#   tests/harness/check_asan.sh [--build-dir=DIR] [--out DIR] [--section NAME]
 #   tests/harness/check_asan.sh --build-only [--build-dir=DIR]
 # --build-only configures DIR when it has no build.ninja and builds the
 # openpete target and the mod SDK it stages (openpete_sdk_stage, which
@@ -44,14 +49,17 @@ source scripts/lib/game.sh
 BUILD_DIR=build/linux-asan-clang
 OUT=""
 BUILD_ONLY=0
+SECTION=bus
 prev=""
 for a in "$@"; do
     case "$a" in
         --build-dir=*) BUILD_DIR="${a#*=}";;
         --out=*)       OUT="${a#*=}";;
         --build-only)  BUILD_ONLY=1;;
+        --section=*)   SECTION="${a#*=}";;
     esac
     [[ "$prev" == --out ]] && OUT="$a"
+    [[ "$prev" == --section ]] && SECTION="$a"
     prev="$a"
 done
 TAG=asan
@@ -96,7 +104,7 @@ OPENPETE_BIN="$PG_BIN" OPENPETE_MOD_CC="$ROOT/tests/harness/mod-sanitize-cc" OPE
     BUS_LEGS="${OPENPETE_ASAN_BUS_LEGS:-mutation}" \
     OPENPETE_TSAN_SYMBOLIZER=llvm-symbolizer-19 OPENPETE_TSAN_SYMBOLIZER_LOG="$OUT/symbolizer.err" \
     ASAN_OPTIONS="log_path=$OUT/asan detect_leaks=0 external_symbolizer_path=$ROOT/tests/harness/tsan/llvm-symbolizer" \
-    tests/harness/check_mods.sh --section bus > "$LOG" 2>&1
+    tests/harness/check_mods.sh --section "$SECTION" > "$LOG" 2>&1
 rc=$?
 grep '^\[modtest\]' "$LOG"
 
@@ -107,6 +115,11 @@ for f in "$OUT"/asan.*; do
 done
 shopt -u nullglob
 (( reports == 0 )) || { echo "$TAG: FAIL ($reports report(s) in $OUT/asan.*)"; exit 1; }
+[[ "$rc" == 64 ]] && { echo "$TAG: SKIP (section $SECTION skipped; see $LOG)"; exit 64; }
 [[ "$rc" == 0 ]] || { echo "$TAG: FAIL (a leg failed; see $LOG)"; exit 1; }
-echo "$TAG: PASS (bus legs ${OPENPETE_ASAN_BUS_LEGS:-mutation}, 0 reports)"
+if [[ "$SECTION" == bus ]]; then
+    echo "$TAG: PASS (bus legs ${OPENPETE_ASAN_BUS_LEGS:-mutation}, 0 reports)"
+else
+    echo "$TAG: PASS (section $SECTION, 0 reports)"
+fi
 exit 0

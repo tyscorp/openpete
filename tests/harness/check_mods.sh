@@ -1776,6 +1776,17 @@ if [ "$pc_sim" = 0 ] && [ "${pc_prep:-0}" != x ] && [ "${pc_prep:-0}" -gt 0 ]; t
 else
     bad "glslang after the first tick: sim=${pc_sim:-?} worker=${pc_prep:-?} (want 0 and >0; see $WORK/prepare.log)"
 fi
+# The windowed present decides the entered mods' pending composition members
+# on the compile pool from copies of their shader records (a link job); each
+# copy's verdict and .link compile lines name the shader's owner.
+link_re=': shader shaders/scale(_decal)?\.frag(\.([a-z]+\.)?link compiled| \[[a-z]+\]: composition )'
+ln_all=$(grep -cE "$link_re" "$WORK/prepare.log")
+ln_bad=$(grep -E "$link_re" "$WORK/prepare.log" | grep -cvE '\] mods: prep-(ok|bad): shader ')
+if [ "$ln_all" -gt 0 ] && [ "$ln_bad" = 0 ]; then
+    ok "the link resolve named its owner on all $ln_all composition and .link lines"
+else
+    bad "link resolve owner: $ln_bad of $ln_all composition and .link lines name another owner (want 0 of >0; see $WORK/prepare.log)"
+fi
 fi # section prepare
 
 if section_on games; then
