@@ -380,6 +380,7 @@ class Annotator:
             if self.iterations > max_iter:
                 raise lib.Refusal("no fixed point after %d passes" % max_iter)
             tables, results = self.analyse(files)
+            self.last = (tables, results)
             self.tus.clear()
             want = self.collect(tables, results)
             if not want:
@@ -791,6 +792,7 @@ def batch(keys, which, limit, max_iter):
     entries.update(A.all_dbs["linux"])
     sites = declaration_sites(list(keys), entries, which)
     out = {}
+    unsettled = 0
     for k, locs in sites.items():
         if not locs:
             out[k] = ("STUCK", "no declaration libclang places in the text", [], 0)
@@ -801,7 +803,16 @@ def batch(keys, which, limit, max_iter):
             out[k] = ("STUCK", "a declaration comes from a macro expansion", [], 0)
         names = {k[2].rsplit(".", 1)[-1] for k in live}
         files = A.files_naming(names) & A.entries
-        tables, results = A.run(max_iter, files or None)
+        try:
+            tables, results = A.run(max_iter, files or None)
+        except lib.Refusal:
+            # The union's demand still grew at the pass bound: each key is
+            # classified from the closure reached so far, and a key that met
+            # no terminal and no limit is OVER (its demand did not settle).
+            if not hasattr(A, "last"):
+                raise
+            tables, results = A.last
+            unsettled = max_iter
     finally:
         for p, b in A.saved.items():
             with open(p, "wb") as fh:
@@ -824,6 +835,8 @@ def batch(keys, which, limit, max_iter):
             out[k] = (v, "%s (%s)" % (hit[0], why), chain_to(hit[0], seen, A), n)
         elif n > limit:
             out[k] = ("OVER", "over-%d" % limit, [], n)
+        elif unsettled:
+            out[k] = ("OVER", "no fixed point after %d passes" % unsettled, [], n)
         else:
             out[k] = ("FIXED", "%d attribute(s)" % n, [], n)
     return out
