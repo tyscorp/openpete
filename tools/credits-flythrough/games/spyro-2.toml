@@ -60,6 +60,9 @@ env = { OPENPETE_VIDEO_OPEN_PANIM = "0,4", OPENPETE_HIDE_CLASSES = "421" }
 
 [[scene]]
 level = "colossus"
+# the tunnel (sectors 73, 83, 90; keyframe id 1) at its stop keyframe 64, as the
+# credits load it from their own terrain copy
+env = { OPENPETE_VIDEO_OPEN_PANIM = "1" }
 
 [[scene]]
 level = "aquaria_towers"
