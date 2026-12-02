@@ -90,6 +90,7 @@
 #include "renderer/subtick_anchor_chk.h"
 #include "renderer/moby_game.h"         /* moby_rec_holds_moby: the animated mobys native draws */
 #include "renderer/moby.h"              /* moby_native_simple_mobys: the simple mobys native draws */
+#include "renderer/terrain.h"           /* terrain_point_admitted: the sector verdict of a range record */
 #include "no_lod.h"                     /* openpete_no_lod: the extended-LOD clauses */
 
 #include <math.h>
@@ -875,14 +876,19 @@ static int glow_range_enabled(void) {
  *
  * The routine's box and far bounds (GW.box, GW.far_z) stand inside the
  * distance extended LOD draws mobys at. A record dropped on either is tested
- * again by glow_cull without both, so the near and pyramid tests still apply.
+ * again by glow_cull without both, so the near and pyramid tests still apply,
+ * unless its position lies in a sector the terrain does not draw
+ * (terrain_point_admitted): the routine never draws such a record, so no
+ * game verdict places it, and it keeps the routine's verdict.
+ * @param cpu The guest CPU state, read only.
  * @param v The tick's projection view.
  * @param r The record, re-rotated when tested again.
  * @param g The routine's verdict.
  * @return The verdict the view draws the record under. */
-static glow_verdict glow_view_verdict(const ngte_view* v, glow_src* r, glow_verdict g) {
+static glow_verdict glow_view_verdict(CPUState* cpu, const ngte_view* v, glow_src* r, glow_verdict g) OP_REQUIRES(sim) {
     if (g != GLOW_V_BOX && g != GLOW_V_FAR) return g;
     if (!openpete_no_lod || !glow_range_enabled()) return g;
+    if (!terrain_point_admitted(cpu, (int32_t)r->w[0], (int32_t)r->w[1], (int32_t)r->w[2])) return g;
     return glow_cull(v, r, 1);
 }
 
@@ -924,11 +930,11 @@ static int glow_view_admit(const ngte_view* v, const glow_src* r, glow_verdict g
  * @param v The tick's projection view.
  * @param s The pool slot.
  * @param c The capture's walk state. */
-static void glow_capture_rec(CPUState* cpu, const ngte_view* v, uint32_t s, glow_capture_ctx* c) {
+static void glow_capture_rec(CPUState* cpu, const ngte_view* v, uint32_t s, glow_capture_ctx* c) OP_REQUIRES(sim) {
     glow_src r;
     const glow_verdict g = glow_classify(cpu, v, s, &r);
     if (g == GLOW_V_FREE || glow_solo_skips(cpu, r.packed)) return;
-    const glow_verdict gv = glow_view_verdict(v, &r, g);
+    const glow_verdict gv = glow_view_verdict(cpu, v, &r, g);
     const int accept = g == GLOW_V_ACCEPT;
     const int a = s_accepted < GLOW_REC_MAX ? s_accepted : GLOW_REC_MAX - 1;
     const char* view = "reject";

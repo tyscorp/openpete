@@ -111,6 +111,7 @@
 #include "no_lod.h"                 /* openpete_no_lod: extended LOD draws every record as a star */
 #include "renderer/moby.h"          /* the drawn moby sets a record's owner is searched in */
 #include "renderer/moby_game.h"     /* moby_game.model_is_animated: the owner's model kind */
+#include "renderer/terrain.h"       /* terrain_point_admitted: the sector verdict of a range record */
 
 #include <math.h>
 #include <stdint.h>
@@ -1190,6 +1191,18 @@ static int glint_synth_build(CPUState* cpu, const ngte_view* v, const glint_rec*
     return n;
 }
 
+/** @brief Whether extended LOD shows a record the routine's box or far bound dropped.
+ *
+ * Under extended LOD a GLINT_RANGE record is shown unless its position lies
+ * in a sector the terrain does not draw (terrain_point_admitted): the
+ * routine never draws such a record, so no game verdict places it.
+ * @param cpu The guest CPU state, read only.
+ * @param r The record.
+ * @return 1 when the record is shown, else 0. */
+static int glint_range_shown(CPUState* cpu, const glint_rec* r) OP_REQUIRES(sim) {
+    return openpete_no_lod && terrain_point_admitted(cpu, (int32_t)r->w[0], (int32_t)r->w[1], (int32_t)r->w[2]);
+}
+
 /** @brief Append the stars the routine dropped but a view wider than 4:3 or extended LOD shows.
  *
  * A record glint_accept flags GLINT_LATERAL is a candidate when the view is
@@ -1198,11 +1211,11 @@ static int glint_synth_build(CPUState* cpu, const ngte_view* v, const glint_rec*
  * glint_synth_build in the kind glint_draws_star picks. One flagged
  * GLINT_LATERAL is appended unless the view shows none of its corners; one
  * flagged GLINT_RANGE alone is appended, the routine's lateral test having
- * passed it. Tallies s_wide_admit and s_wide_cull for the lateral-only
+ * passed it. A GLINT_RANGE candidate glint_range_shown rejects is not. Tallies s_wide_admit and s_wide_cull for the lateral-only
  * candidates and s_range_admit and s_range_cull for the range candidates.
  * @param cpu The guest CPU state, read only.
  * @param v The tick's projection view. */
-static void glint_reveal(CPUState* cpu, const ngte_view* v) {
+static void glint_reveal(CPUState* cpu, const ngte_view* v) OP_REQUIRES(sim) {
     s_wide_admit = 0; s_wide_cull = 0; s_range_admit = 0; s_range_cull = 0;
     const int wide = v->extended;
     for (uint32_t s = 0; s < GT.slots; s++) {
@@ -1210,7 +1223,7 @@ static void glint_reveal(CPUState* cpu, const ngte_view* v) {
         const int a = glint_accept(cpu, v, GT.pool + s * GT.stride, &r);
         if (a == 0 || a == 1) continue;
         const int range = (a & GLINT_RANGE) != 0, lateral = (a & GLINT_LATERAL) != 0;
-        if (range && !openpete_no_lod) continue;
+        if (range && !glint_range_shown(cpu, &r)) continue;
         if (lateral && !wide) { s_range_cull += range; continue; }
         float xr[2];
         const int n = glint_synth_build(cpu, v, &r, glint_draws_star(&r), xr);

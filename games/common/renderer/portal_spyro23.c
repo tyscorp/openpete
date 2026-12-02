@@ -1665,7 +1665,9 @@ static double p3_cone_scale(const ngte_view* v) {
  * p3_lod_picture the view's depth gate is radius-free (p3_gate_depth), so a
  * record past its draw radius is appended as its background, which
  * p3_lod_tick follows with the picture; each such record is counted in
- * s_band_far.
+ * s_band_far. A record past its draw radius whose centre (+0x18) lies in a
+ * sector the terrain does not draw (terrain_point_admitted) is not added:
+ * the pass never draws it, so no game verdict places it.
  * @param cpu Reads the record and game state.
  * @param T The tick; receives the previews.
  * @param vw The view being presented.
@@ -1674,9 +1676,12 @@ static double p3_cone_scale(const ngte_view* v) {
  * @param idx Its index.
  * @return 1 when a preview was added, else 0. */
 static int p3_band_record(CPUState* cpu, p3_tick* T, const ngte_view* vw, const ngte_view* vc,
-                          uint32_t rec, uint32_t idx) {
+                          uint32_t rec, uint32_t idx) OP_REQUIRES(sim) {
     p3_gate g, g43;
     if (!p3_gate_depth(cpu, rec, p3_cone_scale(vw), p3_lod_picture(), &g) || !p3_gate_facing(cpu, rec, &g)) return 0;
+    if (g.beyond && !terrain_point_admitted(cpu, (int32_t)cpu->read_word(rec + 0x18u),
+                                            (int32_t)cpu->read_word(rec + 0x1Cu), (int32_t)cpu->read_word(rec + 0x20u)))
+        return 0;
     const int ok43 = p3_gate_depth(cpu, rec, 1.0, 0, &g43) && p3_gate_facing(cpu, rec, &g43);
     int added = 0;
     for (int call = 1; call >= 0 && T->n < P3_MAX_PORTALS * 2; call--) {
@@ -1704,7 +1709,7 @@ static int p3_band_record(CPUState* cpu, p3_tick* T, const ngte_view* vw, const 
  * p3_band_ab the pass's captures are discarded first. Reads PSX RAM only.
  * @param cpu The guest CPU state.
  * @param T The tick the pass just captured. */
-static void p3_band_admit(CPUState* cpu, p3_tick* T) {
+static void p3_band_admit(CPUState* cpu, p3_tick* T) OP_REQUIRES(sim) {
     s_band_admit = s_band_disagree = s_band_far = 0;
     ngte_view vw, vc;
     ngte_view_build(cpu, &vw);
