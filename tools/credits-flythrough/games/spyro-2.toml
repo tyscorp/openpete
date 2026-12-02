@@ -52,9 +52,11 @@ level = "glimmer"
 
 [[scene]]
 level = "idol_springs"
-# doors A (keyframe id 0) and B (id 4) opened; padlocks (class 421) hidden; the
-# door block the path flies through (every face of sector 101) removed
-env = { OPENPETE_VIDEO_OPEN_PANIM = "0,4", OPENPETE_HIDE_CLASSES = "421", OPENPETE_VIDEO_HIDE_FACES = "101" }
+# doors A (keyframe id 0) and B (id 4) opened; padlocks (class 421) hidden.
+# Sector 101 is the yellow-walled stair tunnel the path flies through at keys
+# 660-720 (walls, roof and three steps; the credits copy shows it too) and sits
+# outside the level's hull: hiding any of its faces shows sky around the tunnel.
+env = { OPENPETE_VIDEO_OPEN_PANIM = "0,4", OPENPETE_HIDE_CLASSES = "421" }
 
 [[scene]]
 level = "colossus"
