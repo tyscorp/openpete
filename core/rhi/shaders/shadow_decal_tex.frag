@@ -14,6 +14,8 @@
  *       ground plane (a wall/ledge); bumps/ramps/pits near ground stay shadowed.
  *   (2) STEEPNESS (opt-in) - a wall FACE by surface orientation (small up-normal).
  *   (3) RAISED-IN-FRONT - a curb/platform nearer than the fan yet above its plane.
+ *   (4) CAMERA-BELOW - the camera on the underside of the fan's own plane: any
+ *       terrain nearer than the fan lies between the two, so it covers the fan.
  * This stops the flat textured fan clipping through slanted floors (the old
  * depth-test path Z-fought the slope) and painting up wall bases.
  *
@@ -91,12 +93,10 @@ vec2 screen_of_texel(ivec2 t)
     return vec2(((float(t.x) + 0.5) / pc.pvw - pc.ubx) / pc.uax,
                 ((float(t.y) + 0.5) / pc.pvh - pc.vby) / pc.vay);
 }
-/* camera-relative world position at a pre-pass texel (constant camera-position
- * terms omitted - used only differentially, for the surface normal). */
-vec3 world_of_texel(ivec2 t)
+/* camera-relative world position of a screen point at view-Z vz: (V2, -V0, -V1),
+ * world up in .z. */
+vec3 world_at(vec2 s, float vz)
 {
-    float vz = viewz_from_prepass_depth(texelFetch(uOpaqueDepth, t, 0).r);
-    vec2  s  = screen_of_texel(t);
     float M1 = (s.x - pc.ofx) * vz / pc.h;
     float M2 = (s.y - pc.ofy) * vz / pc.h;
     float M3 = vz;
@@ -104,6 +104,28 @@ vec3 world_of_texel(ivec2 t)
     float V1 = (pc.col1x * M1 + pc.col1y * M2 + pc.col1z * M3) / 4096.0;
     float V2 = (pc.col2x * M1 + pc.col2y * M2 + pc.col2z * M3) / 4096.0;
     return vec3(V2, -V0, -V1);
+}
+/* camera-relative world position at a pre-pass texel (constant camera-position
+ * terms omitted - used only differentially, for the surface normal). */
+vec3 world_of_texel(ivec2 t)
+{
+    return world_at(screen_of_texel(t),
+                    viewz_from_prepass_depth(texelFetch(uOpaqueDepth, t, 0).r));
+}
+/* Whether the camera lies under the plane of the fan triangle this fragment
+ * rasterizes. The fan's camera-relative world position at the fragment is
+ * planar across the triangle, so its screen derivatives span the plane; their
+ * cross product, turned to point up (+z is world up), is the plane's normal n,
+ * and the camera (the origin) is under the plane when dot(n, 0 - p) < 0. The
+ * fan is oriented to the ground slope (the ground word's two angle indices),
+ * so the plane is the fan's own, not the horizontal through the fragment.
+ * Called before any discard: the derivatives need the whole 2x2 quad. */
+bool camera_below_fan(vec2 s, float fanViewZ)
+{
+    vec3 p = world_at(s, fanViewZ);
+    vec3 n = cross(dFdx(p), dFdy(p));
+    if (n.z < 0.0) n = -n;
+    return n.z > 0.0 && dot(n, p) > 0.0;
 }
 /* world vertical (the game z field, = V1 slot of the swizzle) at a screen point
  * given its view-Z. cam_pos_up - V1 is the absolute world height. */
@@ -118,21 +140,24 @@ float worldup_at(vec2 s, float vz)
 
 void main()
 {
+    /* This fragment's own PSX screen position comes from its window
+     * coordinate through the pass's inverse affine (scene_fragcoord_affine),
+     * exact per fragment. */
+    vec2  sOwn = vec2(pc.fax * gl_FragCoord.x + pc.fbx,
+                      pc.fay * gl_FragCoord.y + pc.fby);
+    float fanViewZ = viewz_from_scene_depth(gl_FragCoord.z);                     /* the fan */
+    bool  camBelow = camera_below_fan(sOwn, fanViewZ);
+
     /* Sprite texel: gates the soft fan shape (transparent sentinel -> discard)
      * and carries the grey the subtract blend removes from the ground. */
     vec4 c = op_decode555(sample_word(int(vUV.x), int(vUV.y)));
     if (c.a == 0.0) discard;
 
-    /* Depth-aware occlusion - mirror shadow_decal.frag. This fragment's own PSX
-     * screen position comes from its window coordinate through the pass's
-     * inverse affine (scene_fragcoord_affine), exact per fragment. */
-    vec2  sOwn = vec2(pc.fax * gl_FragCoord.x + pc.fbx,
-                      pc.fay * gl_FragCoord.y + pc.fby);
+    /* Depth-aware occlusion - mirror shadow_decal.frag. */
     vec2  uv = vec2(pc.uax * sOwn.x + pc.ubx, pc.vay * sOwn.y + pc.vby);
     ivec2 hi = ivec2(int(pc.pvw) - 1, int(pc.pvh) - 1);
     ivec2 tx = min(ivec2(clamp(uv, vec2(0.0), vec2(1.0)) * vec2(pc.pvw, pc.pvh)), hi);
     float viewZ   = viewz_from_prepass_depth(texelFetch(uOpaqueDepth, tx, 0).r); /* terrain */
-    float fanViewZ = viewz_from_scene_depth(gl_FragCoord.z);                     /* the fan */
 
     /* Terrain height above the shadow's own ground plane (the fan sits on it). */
     float worldUpTerrain = worldup_at(sOwn, viewZ);
@@ -174,6 +199,12 @@ void main()
          * depth. Receiving ground keeps the fan (bumps below plat_eps; draped far
          * slopes are farther, not nearer). */
         if (viewZ + pc.plat_slack < fanViewZ && height > pc.plat_eps) discard;
+        /* Camera under the fan's plane: the fan's lit face points away, and
+         * the terrain the camera sees nearer than the fan lies between the
+         * camera and the plane, below it, so it covers the fan by depth. The
+         * test above keeps a nearer surface below plat_eps (receiving-ground
+         * bumps seen from above), which this case never holds. */
+        if (camBelow && viewZ + pc.plat_slack < fanViewZ) discard;
         if (pc.steep_nup > 0.0) {
             /* (1) wall FACE receiver: steep surface -> unconditional (the fan oval
              *     can poke THROUGH a wall, its near rim in front of the base).

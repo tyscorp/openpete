@@ -127,10 +127,10 @@ vec2 op_screen_of_texel(ivec2 t)
     return vec2(((float(t.x) + 0.5) / op_pc.pvw - op_pc.ubx) / op_pc.uax,
                 ((float(t.y) + 0.5) / op_pc.pvh - op_pc.vby) / op_pc.vay);
 }
-vec3 op_world_of_texel(ivec2 t)
+/* Camera-relative world position of screen point s at view-Z vz:
+ * (V2, -V0, -V1), world up in .z. */
+vec3 op_world_at(vec2 s, float vz)
 {
-    float vz = op_viewz_prepass(texelFetch(op_opaque_depth, t, 0).r);
-    vec2  s  = op_screen_of_texel(t);
     float M1 = (s.x - op_pc.ofx) * vz / op_pc.h;
     float M2 = (s.y - op_pc.ofy) * vz / op_pc.h;
     float M3 = vz;
@@ -138,6 +138,23 @@ vec3 op_world_of_texel(ivec2 t)
     float V1 = (op_pc.col1x * M1 + op_pc.col1y * M2 + op_pc.col1z * M3) / 4096.0;
     float V2 = (op_pc.col2x * M1 + op_pc.col2y * M2 + op_pc.col2z * M3) / 4096.0;
     return vec3(V2, -V0, -V1);
+}
+vec3 op_world_of_texel(ivec2 t)
+{
+    return op_world_at(op_screen_of_texel(t),
+                       op_viewz_prepass(texelFetch(op_opaque_depth, t, 0).r));
+}
+/* Whether the camera lies under the plane of the fan triangle this fragment
+ * rasterizes: the screen derivatives of the fan's camera-relative position
+ * span the plane, their cross product turned up is its normal n, and the
+ * camera (the origin) is under it when dot(n, p) > 0. Evaluated before any
+ * discard, so the derivatives see the whole 2x2 quad. */
+bool op_camera_below_fan(vec2 s, float fanViewZ)
+{
+    vec3 p = op_world_at(s, fanViewZ);
+    vec3 n = cross(dFdx(p), dFdy(p));
+    if (n.z < 0.0) n = -n;
+    return n.z > 0.0 && dot(n, p) > 0.0;
 }
 /* This fragment's own PSX screen position, recovered from its window
  * coordinate through the pass's inverse affine. The position is exact per
@@ -171,6 +188,7 @@ bool op_decal_visible()
     ivec2 tx = min(ivec2(clamp(uv, vec2(0.0), vec2(1.0)) * vec2(op_pc.pvw, op_pc.pvh)), hi);
     float viewZ    = op_viewz_prepass(texelFetch(op_opaque_depth, tx, 0).r);
     float fanViewZ = op_viewz_scene(gl_FragCoord.z);
+    bool  camBelow = op_camera_below_fan(sOwn, fanViewZ);
 
     float worldUpTerrain = op_worldup_at(sOwn, viewZ);
     float worldUpGround  = op_worldup_at(sOwn, fanViewZ);
@@ -185,6 +203,8 @@ bool op_decal_visible()
 
     if (op_pc.mode > 0.5) {
         if (viewZ + op_pc.plat_slack < fanViewZ && height > op_pc.plat_eps) return false;
+        /* camera under the fan's plane: nearer terrain lies between them */
+        if (camBelow && viewZ + op_pc.plat_slack < fanViewZ) return false;
         if (op_pc.steep_nup > 0.0) {
             if (nup < op_pc.steep_nup) return false;
             float flat01 = clamp((nup - op_pc.steep_nup) / (0.9 - op_pc.steep_nup), 0.0, 1.0);
