@@ -331,3 +331,5 @@ metropolis@sv-filled | pos=(83022, 120517, 31700) yaw=-968 pitch=160 | | --secto
 ocean_speedway | pos=(170430, 102142, 29299) yaw=1790 pitch=36
 # Hole: the tower faces at the right edge are missing.
 metro_speedway | pos=(84554, 109149, 16797) yaw=746 pitch=207
+# moby drop shadow drawn through nearer terrain below its plane, camera under the plane (user 2026-12-02)
+scorch@shadow-below | pos=(131043, 58700, 15482) yaw=-1340 pitch=-6

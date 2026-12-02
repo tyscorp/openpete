@@ -342,3 +342,5 @@ cliff_town@tcforce | pos=(138997, 98065, 22037) yaw=1370 pitch=8 | | OPENPETE_TE
 gnorc_gnexus@tcforce | pos=(77512, 70274, 9034) yaw=2354 pitch=205 | | OPENPETE_TERRAIN_CACHE_FORCE=1 OPENPETE_TC_BAKE_BUDGET_US=off
 misty_bog@tcforce | pos=(75971, 146432, 15000) yaw=3072 pitch=120 | | OPENPETE_TERRAIN_CACHE_FORCE=1 OPENPETE_TC_BAKE_BUDGET_US=off
 toasty@tcforce | pos=(92116, 101099, 17370) yaw=6207 pitch=111 | | OPENPETE_TERRAIN_CACHE_FORCE=1 OPENPETE_TC_BAKE_BUDGET_US=off
+# moby drop shadow drawn through nearer terrain below its plane, camera under the plane (user 2026-12-02)
+magic_crafters@shadow-below | pos=(101711, 112297, 29307) yaw=-916 pitch=-35
