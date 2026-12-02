@@ -15,7 +15,8 @@
  * flat fans drawn with the depth test off; their fragment stage decides per
  * pixel whether the shadow is occluded by reconstructing the terrain's
  * world height from the opaque depth pre-pass and rejecting walls, steep
- * faces and raised platforms in front. That path has its own vertex stage,
+ * faces, raised platforms in front, and any terrain nearer than the fan
+ * when the camera is under the fan's plane. That path has its own vertex stage,
  * push block and samplers. A mod that writes one op_material() can be
  * pointed at either contract.
  *
