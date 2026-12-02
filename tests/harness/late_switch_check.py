@@ -217,28 +217,30 @@ def check_shadows(lines, shadows, lo, hi, deferred, msgs, off):
 
 def check_moby(lines, lo, hi, opts, msgs, off, shadows=()):
     ctol = float(opts.get('ctol', 0.05))
-    want = int(opts['cls'], 16) if 'cls' in opts else None
-    # A moby is in the row's scope when any traced present draws it at the
-    # row's class: a moby whose class changes between two ticks is one moby.
-    # Its identity is the pass, its address and the slot's allocation serial
-    # (0 when the line carries none), so a slot handed to a new record is a
-    # second identity.
+    want = {int(c, 16) for c in opts['cls'].split(',')} if 'cls' in opts else None
+    passes = set(opts.get('passes', 'REG,SIM').split(','))
+    # A moby is in the row's scope when any traced present draws it in one of
+    # the row's passes at one of the row's classes: a moby whose class changes
+    # between two ticks is one moby. Its identity is the pass, its address and
+    # the slot's allocation serial (0 when the line carries none), so a slot
+    # handed to a new record is a second identity.
     pres, seen, scope = {}, set(), set()
     for m in lines:
         seen.add((int(m[1]), alpha_bin(m[2])))
-        if m[4] not in ('REG', 'SIM'):
+        if m[4] not in passes:
             continue
-        if want is None or int(m[7], 16) == want:
+        if want is None or int(m[7], 16) in want:
             scope.add(m[5])
     for m in lines:
-        if m[4] not in ('REG', 'SIM') or m[5] not in scope:
+        if m[4] not in passes or m[5] not in scope:
             continue
         rec = dict(src=m[3], n=int(m[8]), c=(float(m[9]), float(m[10])),
                    w=(float(m[11]), float(m[12]), float(m[13])))
         ident = m[4] + ':' + m[5] + ':' + (m[6] or '0')
         pres.setdefault((int(m[1]), alpha_bin(m[2])), []).append((ident, rec))
     fails = 0
-    counts = dict(intervals=0, held=0, deferred=0, reused=0, held_drawn=0, lerped=0)
+    counts = dict(intervals=0, held=0, deferred=0, reused=0, held_drawn=0, lerped=0,
+                  shd_deferred=0, early=0, shd_early=0)
     dmax_ghost = dmax_pair = 0.0
     deferred_at = {}
     for v in range(lo + off, hi + off + 1, 2):
@@ -260,12 +262,18 @@ def check_moby(lines, lo, hi, opts, msgs, off, shadows=()):
         counts['intervals'] += 1
         held = set(r0) - set(r1)
         counts['held'] += len(held)
-        counts['deferred'] += len(set(r1) - set(r0))
-        deferred_at[v] = {k.split(':')[1] for k in set(r1) - set(r0)}
+        spawned = set(r1) - set(r0)
+        counts['deferred'] += len(spawned)
+        counts['shd_deferred'] += sum(1 for k in spawned if k.startswith('SHD:'))
+        deferred_at[v] = {k.split(':')[1] for k in spawned}
         addr1 = {k.rsplit(':', 1)[0] for k in r1}
         counts['reused'] += sum(1 for k in held if k.rsplit(':', 1)[0] in addr1)
         for a in (0.0, 0.5):
             got = dict(lists[(v, a)])
+            # A spawn of the interval drawn before alpha 1.
+            early = set(got) & spawned
+            counts['early'] += len(early)
+            counts['shd_early'] += sum(1 for k in early if k.startswith('SHD:'))
             if set(got) != set(r0):
                 msgs.append(f'  vbl {v} a={a}: membership differs from tick K-1: '
                             f'{len(set(got) - set(r0))} drawn not in it, {len(set(r0) - set(got))} of it not drawn')
@@ -327,7 +335,7 @@ def main():
     if worst:
         msgs.append(f'  identity leg: alpha 1 differs from canonical in {worst} px')
         fails += 1
-    floors = {'held': 1, 'deferred': 1, 'reused': 1, 'shadowed': 0}
+    floors = {'held': 1, 'deferred': 1, 'reused': 1, 'shadowed': 0, 'shd_deferred': 0}
     vac = [k for k, d in floors.items() if k in counts and counts[k] < int(opts.get(k, d))]
     verdict = 'FAIL' if fails else ('VACUOUS' if vac or counts['intervals'] == 0 else 'PASS')
     for line in msgs:

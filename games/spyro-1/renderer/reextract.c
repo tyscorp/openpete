@@ -1274,12 +1274,30 @@ static void held_background_open(CPUState* cpu, int hold) OP_REQUIRES(sim) {
     cyclorama_native_hold_background(hold && !terrain_native_held_world_lost(cpu));
 }
 
+/** @brief The capture a scratch row retired when it is tick N-1's, else NULL.
+ *
+ * @param off The row's offset from G_SCRATCH.
+ * @return The row, or NULL. */
+static const scratch_region_t* scratch_row_prev(uint32_t off) {
+    const scratch_region_t* r = scratch_row_by_base(G_SCRATCH + off);
+    if (!r || !r->captured || cut_held_set_pick(r->epoch, r->prev_epoch) != CUT_HELD_PREV) return NULL;
+    return r;
+}
+
 /** @brief The retired regular records, the queue a held cut replays (spyro_native_canon_prev_recs). */
 static const uint8_t* orch_prev_recs(uint32_t* len, op_time_t* ref_ns) {
-    const scratch_region_t* r = scratch_row_by_base(G_SCRATCH + 0x1600u);
-    if (!r || !r->captured || cut_held_set_pick(r->epoch, r->prev_epoch) != CUT_HELD_PREV) return NULL;
+    const scratch_region_t* r = scratch_row_prev(0x1600u);
+    if (!r) return NULL;
     *len = r->len;
     *ref_ns = r->prev_ref_ns;
+    return r->prev;
+}
+
+/** @brief The retired shaded Moby* list, the set a late present's shaded pass replays its despawns from (spyro_native_canon_prev_shaded). */
+static const uint8_t* orch_prev_shaded(uint32_t* len) {
+    const scratch_region_t* r = scratch_row_prev(0x2400u);
+    if (!r) return NULL;
+    *len = r->len;
     return r->prev;
 }
 
@@ -2847,6 +2865,7 @@ const game_orchestrator_t spyro1_orchestrator = {
     .capture_sxy       = orch_capture_sxy,
     .capture_camera    = orch_capture_camera,
     .prev_recs         = orch_prev_recs,
+    .prev_shaded       = orch_prev_shaded,
     .prod_camera_enter = orch_prod_camera_enter,
     .prod_camera_leave = orch_prod_camera_leave,
 };

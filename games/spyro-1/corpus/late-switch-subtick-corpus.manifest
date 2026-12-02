@@ -1,5 +1,6 @@
 # late-switch-subtick-corpus.manifest - rows of tests/harness/check_late_switch_subtick.sh.
-#   <bk2> | <lo>-<hi> | kind=part|moby [cls=<hex>] [held=<n>] [deferred=<n>] [reused=<n>] [shadowed=<n>]
+#   <bk2> | <lo>-<hi> | kind=part|moby [cls=<hex>[,<hex>...]] [passes=<p>[,<p>...]] [held=<n>]
+#                       [deferred=<n>] [reused=<n>] [shadowed=<n>] [shd_deferred=<n>]
 #                       [vtol=<px>] [ctol=<px>] [stol=<units>]
 #   bk2   a movie under games/spyro-1/bk2
 #   span  intermediate-capture VBLs, two apart; the row also captures lo - 2
@@ -8,11 +9,17 @@
 # mobys in the regular pass (classes 0xff, 0x100, 0x101). The row follows
 # class 0x101: six spawn at 2608 and one despawns at 2614. The span ends
 # before 2630, where the cull drops a live 0x101 moby leaving the screen.
-# A gem (class 0x54) spawns at 2608 and the shaded pass draws it at once; its
-# drop-shadow draws with it.
-chest-destruction.bk2 | 2606-2628 | kind=moby cls=0x101 held=1 deferred=1 reused=0 shadowed=1
+# A gem (moby 80177d80, class 0x54) spawns at 2608 in the shaded pass; the row
+# also follows class 0x54 there, so the gem and its drop-shadow are absent
+# before alpha 1 of the interval it spawns in.
+chest-destruction.bk2 | 2606-2628 | kind=moby cls=0x101,0x54 passes=REG,SIM,SHD held=1 deferred=1 reused=0 shadowed=1 shd_deferred=1
 #
 # Dream Weavers, the class 0x4d sparks: the allocator hands the slot a spark
 # frees to the next spark in the same tick (ticks 1750, 1762 and 1774), so
 # the old spark holds its K-1 state and the new one is absent until alpha 1.
 dream-weavers-particle.bk2 | 1750-1776 | kind=moby cls=0x4d held=1 deferred=1 reused=1
+#
+# The same movie, Stone Hill gem pickups: Spyro collects class 0x53 gems the
+# shaded pass draws at ticks 1970 and 1984; each one's moby leaves tick N's
+# capture, so the present before alpha 1 holds it at its tick N-1 state.
+chest-destruction.bk2 | 1966-1986 | kind=moby cls=0x53 passes=SHD held=1 deferred=0 reused=0

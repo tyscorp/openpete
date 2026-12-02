@@ -197,6 +197,11 @@ void spyro_native_canon_capture_recs(void* cpu) OP_REQUIRES(sim);
  * @param ref_ns Receives the tick stamp of their capture: a state stamped later rolled after they were composed.
  * @return The bytes, or NULL when no retired capture is tick N-1's. */
 const uint8_t* spyro_native_canon_prev_recs(uint32_t* len, op_time_t* ref_ns);
+/** @brief The shaded pass's Moby* list of tick N-1, for a game that keeps it in its scratch capture.
+ *
+ * @param len Receives the bytes' length.
+ * @return The bytes, or NULL when no retired capture is tick N-1's. */
+const uint8_t* spyro_native_canon_prev_shaded(uint32_t* len);
 /** @brief Captures the block where the player draw left every projected vertex's int16 screen position.
  *
  * The block is also the walk's cull verdict. Called from the canonical
@@ -263,6 +268,7 @@ typedef struct game_orchestrator {
     void     (*capture_sxy)(void* cpu);
     void     (*capture_camera)(void* cpu, int producer);
     const uint8_t* (*prev_recs)(uint32_t* len, op_time_t* ref_ns);
+    const uint8_t* (*prev_shaded)(uint32_t* len);
     int      (*prod_camera_enter)(int producer);
     void     (*prod_camera_leave)(void);
 } game_orchestrator_t;

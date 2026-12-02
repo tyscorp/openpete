@@ -101,9 +101,9 @@ int moby_native_late_spawned(uint32_t moby) OP_REQUIRES(sim);
 /** @brief Whether the present in flight leaves a moby's drop-shadow out because its moby passes left the moby out; counts the deferral.
  *
  * Reads the verdict moby_native_late_spawned recorded for the moby on this
- * present (late_switch_deferred), so the shadow is drawn whenever any pass
- * draws its moby: a moby no deferring pass draws (the shaded pass) keeps its
- * shadow. 0 outside a late present.
+ * present (late_switch_deferred) in any moby pass (regular, specular, simple
+ * or shaded), so the shadow is left out exactly when its moby is. 0 outside a
+ * late present.
  * @param moby The shadow's moby.
  * @return 1 when the shadow is left out, else 0. */
 int moby_native_late_shadow_deferred(uint32_t moby) OP_REQUIRES(sim);
@@ -388,6 +388,16 @@ int moby_native_revealed_mobys(const uint32_t** out);
  * @param out Receives the borrowed array.
  * @return The entry count. */
 int moby_native_view_revealed_mobys(const uint32_t** out);
+
+/** @brief The mobys the last canonical shaded walk recorded (gems, props, HUD icons and text on a game with a shaded pass).
+ *
+ * Together with moby_native_canon_drawn_mobys and
+ * moby_native_view_revealed_mobys it is the set of mobys the native view drew
+ * on the tick. Reports no entries when the walk ran more than two VBLs ago,
+ * and none on a game without a shaded pass.
+ * @param out Receives the borrowed array.
+ * @return The entry count. */
+int moby_native_canon_shaded_mobys(const uint32_t** out) OP_REQUIRES_SHARED(sim);
 
 /** @brief The mobys the simple models' queue of the current canonical epoch holds, reveal records included.
  *

@@ -16045,6 +16045,7 @@ typedef struct { int sv_off, vcount; uint32_t faces; int fcount; int cls;
                  int vzspread; float pvzspread;
                  uint32_t ctab; int ctab_len;   /* static baked colour table [model+8] (bytes); 0 len = lit */
                  moby_otk_rec_t otk;            /* the pass's paint key for this moby */
+                 int ghost;                     /* a despawn a late present holds (shaded_late_ghosts) */
                } shaded_rec;   /* vzspread = model-space Z extent (max-min);
                  * a large extent means a real 3D model that self-occludes -> needs the HUD3D
                  * depth pass, vs a thin text/decal overlay that renders fine depth-off.
@@ -16055,6 +16056,23 @@ typedef struct { int sv_off, vcount; uint32_t faces; int fcount; int cls;
                  * large X extent into view-Z, so it self-occludes despite a small
                  * model-space Z. Either spread ≥ threshold -> HUD3D. */
 static shaded_rec s_shrecs[256]; static int s_nshrecs;
+
+/* The mobys of the last canonical shaded walk's records, and its VBL. */
+static uint32_t s_canon_shd[256] OP_GUARDED_BY(sim);
+static int s_canon_shd_n OP_GUARDED_BY(sim);
+static unsigned s_canon_shd_frame OP_GUARDED_BY(sim) = ~0u;
+
+int moby_native_canon_shaded_mobys(const uint32_t** out) OP_REQUIRES_SHARED(sim) {
+    *out = s_canon_shd;
+    return (openpete_frame - s_canon_shd_frame <= 2u) ? s_canon_shd_n : 0;
+}
+
+/** @brief Latch the mobys of the canonical shaded walk's records (s_shrecs) for moby_native_canon_shaded_mobys. */
+static void canon_shaded_harvest(void) OP_REQUIRES(sim) {
+    s_canon_shd_frame = openpete_frame;
+    s_canon_shd_n = 0;
+    for (int r = 0; r < s_nshrecs; r++) s_canon_shd[s_canon_shd_n++] = s_shrecs[r].moby;
+}
 
 /** @brief The record path a walk moby took, for the corner probe: 1 a cull record, 2 a host-built record, 3 the shaded walk, 0 another.
  * @param mob The moby pointer.
@@ -16357,6 +16375,7 @@ static void shaded_rec_store(CPUState* cpu, uint32_t m, const shaded_model* md, 
     R->ctab = md->ctab; R->ctab_len = md->ctab_len; R->otk = *otk;
     R->vzspread = (ext[1] > ext[0]) ? (int)(ext[1] - ext[0]) : 0;
     R->pvzspread = (ext[3] > ext[2]) ? (float)(ext[3] - ext[2]) : 0.0f;
+    R->ghost = 0;
     memcpy(R->RT, M, sizeof R->RT);
 }
 
@@ -16445,6 +16464,50 @@ static void moby_idle_census_print(void) {
     s_idle_active = 0; s_idle_seeded = 0; s_idle_live = 0;
 }
 
+/** @brief Whether the shaded pass of the present in flight recorded @p m (s_shrecs).
+ *
+ * @param m The moby.
+ * @return 1 when recorded, else 0. */
+static int shaded_recorded(uint32_t m) {
+    for (int r = 0; r < s_nshrecs; r++)
+        if (s_shrecs[r].moby == m) return 1;
+    return 0;
+}
+
+/** @brief On a late present, project the mobys of tick N-1's shaded list that tick N's capture evicted, at their tick N-1 state.
+ *
+ * The list is the shaded row's retired capture (spyro_native_canon_prev_shaded).
+ * A moby the pass already recorded from tick N's list is skipped; each other
+ * one is staged at its evicted state by moby_native_late_ghost_admit, which
+ * refuses a moby the capture still tracks unless its slot took a new record in
+ * tick N, and then passes the draw's radius and band culls on that state. Its
+ * record is marked ghost. The staged spans stay until the walk has read the
+ * faces (moby_native_late_unstage in build_shaded_walk_tris).
+ * @param cpu The guest CPU state, read only.
+ * @param V The pass's view.
+ * @param out Receives the projected vertices.
+ * @param sv_off out's offset in the pass's projection array.
+ * @param cap The capacity of out.
+ * @return The number of vertices written. */
+static int shaded_late_ghosts(CPUState* cpu, const shaded_view* V, proj_xy* out, int sv_off, int cap) {
+    uint32_t len = 0;
+    const uint8_t* prev = moby_native_late_active() ? spyro_native_canon_prev_shaded(&len) : NULL;
+    if (!prev) return 0;
+    int n = 0;
+    for (uint32_t r = 0; r < 256u && 4u * r + 4u <= len; r++) {
+        uint32_t m;
+        memcpy(&m, prev + 4u * r, 4u);
+        if (m < 0x80000000u) break;
+        if (shaded_recorded(m) || !moby_native_late_ghost_admit(m)) continue;
+        if (cpu->read_byte(m + moby_game.render_radius_off) == 0) continue;
+        if (shaded_band_cull(cpu, m, V->cam[0], V->cam[1], V->cam[2], V->PM)) continue;
+        const int k = s_nshrecs;
+        n += shaded_project_moby(cpu, m, V, out + n, sv_off + n, cap - n);
+        if (s_nshrecs > k) s_shrecs[k].ghost = 1;
+    }
+    return n;
+}
+
 /** @brief Project every drawn shaded moby's verts, billboard or 3D, into out, and record each moby's metadata in s_shrecs.
  *
  * Walks the shaded Moby* list (func_80022A2C) and skips what the shaded draw
@@ -16452,14 +16515,17 @@ static void moby_idle_census_print(void) {
  * a0 is then empty, so the game always skips it: the dormant gems inside a
  * spawner, such as cliff-town's cauldron gems until the cauldron is flamed),
  * and, for a 3D moby outside extended LOD, a position outside the draw's
- * distance band (shaded_band_cull). Each moby projects through
+ * distance band (shaded_band_cull). On a late present a moby that first
+ * appeared in tick N's capture is left out (moby_native_late_spawned) and the
+ * mobys tick N despawned are projected after the list at their tick N-1
+ * state (shaded_late_ghosts). Each moby projects through
  * shaded_project_moby. Refreshes the directional light (s_shL, D_800770C8
  * +0/+4/+8 int16-truncated on ctc2, block_80022AD0) first.
  * @param cpu The guest CPU state, read only.
  * @param out Receives the projected vertices.
  * @param cap The capacity of out.
  * @return The number of vertices written. */
-static int project_all_shaded(CPUState* cpu, proj_xy* out, int cap) {
+static int project_all_shaded(CPUState* cpu, proj_xy* out, int cap) OP_REQUIRES(sim) {
     shaded_view V;
     V.v = &s_view_shd;
     memcpy(V.PM, V.v->cam_M, sizeof V.PM);
@@ -16471,8 +16537,10 @@ static int project_all_shaded(CPUState* cpu, proj_xy* out, int cap) {
         if (m < 0x80000000u) break;
         if (cpu->read_byte(m + moby_game.render_radius_off) == 0) continue;
         if (shaded_band_cull(cpu, m, V.cam[0], V.cam[1], V.cam[2], V.PM)) continue;
+        if (moby_native_late_spawned(m)) continue;   /* a late present shows tick N-1's set */
         n += shaded_project_moby(cpu, m, &V, out + n, n, cap - n);
     }
+    n += shaded_late_ghosts(cpu, &V, out + n, n, cap - n);
     moby_idle_census_print();
     return n;
 }
@@ -16918,7 +16986,7 @@ static void metal_moby_finish(mn_emit* E, int rt0, unsigned abe_flags) {
     if (s_gout.n > rt0) s_metal_cnt[4 + abe_flags - 1]++;
 }
 
-static void moby_late_trace(CPUState* cpu, uint32_t moby, const proj_xy* p, int n);
+static void moby_late_trace(CPUState* cpu, uint32_t moby, const proj_xy* p, int n, int ghost);
 /** @brief Build s_wtri[] from the shaded pass's moby records and return the triangle count.
  *
  * project_all_shaded fills the projected vertices and s_shrecs[]; each record's
@@ -16940,6 +17008,8 @@ static void moby_late_trace(CPUState* cpu, uint32_t moby, const proj_xy* p, int 
  * 2 for any kept metal face. OPENPETE_SHADED_NOHL drops the highlight term
  * of the gouraud colours.
  *
+ * The spans shaded_late_ghosts staged are restored after the walk
+ * (moby_native_late_unstage).
  * Per record it sets the record scope of the sim thread's emit context
  * (s_esim): the HUD tag (0 actor, 1 flat HUD, 2 depth-tested HUD), the
  * cutscene-front flag, class and OT bias. Each face's paint bucket
@@ -16948,7 +17018,7 @@ static void moby_late_trace(CPUState* cpu, uint32_t moby, const proj_xy* p, int 
  * prim output.
  * @param cpu The guest CPU state, read only.
  * @return The triangle count, s_gout.n. */
-static int build_shaded_walk_tris(CPUState* cpu) {
+static int build_shaded_walk_tris(CPUState* cpu) OP_REQUIRES(sim) {
     proj_xy* const sv = s_proj_shd;
     project_all_shaded(cpu, sv, MOBY_SHD_PROJ_CAP);   /* fills sv[] + s_shrecs[] */
     moby_gsab_arm_shaded();
@@ -17000,7 +17070,7 @@ static int build_shaded_walk_tris(CPUState* cpu) {
                          : 0);
         proj_xy* base = sv + R->sv_off;
         int vc = R->vcount;
-        moby_late_trace(cpu, R->moby, base, vc);
+        moby_late_trace(cpu, R->moby, base, vc, R->ghost);
         /* Per-vertex gouraud lit colours from the inline normal stream
          * (model+0x10, 3 signed bytes/vertex: byte0=Nz, byte1=Nx, byte2=Ny -
          * same byte layout as the vertex positions). Computed for every moby;
@@ -17069,6 +17139,7 @@ static int build_shaded_walk_tris(CPUState* cpu) {
         }
         metal_moby_finish(E, rt0, abe_flags);
     }
+    moby_native_late_unstage();   /* the held despawns' spans (shaded_late_ghosts) */
     if (moby_verify_vbl() && s_metal_cnt[0] + s_metal_cnt[1])
         fprintf(stderr, "[moby-shaded-metal vbl=%u] front=%ld back=%ld in_band=%ld blended=%ld "
                         "abr0=%ld abr1=%ld abr2=%ld composed=%ld left_blended=%ld\n", openpete_frame,
@@ -17186,6 +17257,7 @@ static int on_draw_shaded(CPUState* cpu, uint32_t addr) {
           const uint64_t t_sw = mst_now();
           shd_n = build_shaded_walk_tris(cpu); /* native topology (#2a) + native lighting (#2b) */
           mst_add(MST_SHD, t_sw); msc_add(MSC_TRIS, shd_n); }
+        canon_shaded_harvest();
         /* Twin of the REG reveal mark: past the canonical band the .s shaded
          * walk emits nothing (its own 3-axis cull, which extended LOD drops on
          * the native mirror), so the interval above is empty and the gems/props
@@ -19834,12 +19906,13 @@ static void moby_late_trace_line(CPUState* cpu, uint32_t moby, double cx, double
  * @param cpu The guest CPU state, read only.
  * @param moby The record's moby.
  * @param p Its projected vertices.
- * @param n Their count. */
-static void moby_late_trace(CPUState* cpu, uint32_t moby, const proj_xy* p, int n) {
+ * @param n Their count.
+ * @param ghost Nonzero for a despawned record a late present replays. */
+static void moby_late_trace(CPUState* cpu, uint32_t moby, const proj_xy* p, int n, int ghost) {
     if (!s_in_reextract || !moby_late_trace_on() || n <= 0) return;
     double cx = 0.0, cy = 0.0;
     for (int j = 0; j < n; j++) { cx += p[j].sx; cy += p[j].sy; }
-    moby_late_trace_line(cpu, moby, cx / n, cy / n, n, s_cur_mat ? s_cur_mat : "-", s_late_ghost_pass);
+    moby_late_trace_line(cpu, moby, cx / n, cy / n, n, s_cur_mat ? s_cur_mat : "-", ghost);
 }
 
 void moby_native_late_trace(CPUState* cpu, uint32_t moby, const float (*v)[2], int n,
@@ -20347,7 +20420,7 @@ static void rex_rec_commit(CPUState* cpu, int is_spec, uint32_t rec, uint32_t mo
     if (J->off != off) memmove(s_proj + off, s_proj + J->off, (size_t)got * sizeof *s_proj);
     const moby_fields* f = &J->f;
     rex_screen_trace(cpu, moby, f, s_proj + off, got);
-    moby_late_trace(cpu, moby, s_proj + off, got);
+    moby_late_trace(cpu, moby, s_proj + off, got, s_late_ghost_pass);
     s_occl_prov_moby = J->prov;
     s_occl_prov_held = J->prov_held;
     if (!J->ver_check && occl_confirm(cpu, moby, s_proj + off, got, f->TR_frac, f->header)) {
