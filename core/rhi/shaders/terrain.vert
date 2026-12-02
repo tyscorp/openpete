@@ -2330,14 +2330,17 @@ void main()
      * near_canonical for a quad or under GF_TRI2, the tier-4 drain route
      * for a triangle otherwise) takes the flat variant and the CLUT ladder;
      * where the ladder does not run (SF_SECINLOD clear: a sector past the
-     * game's LOD envelope) a (B+F)/2 face takes the heavy-fog words hqw and
-     * an additive or subtractive face the clear words (clear_words). ---- */
+     * game's LOD envelope) a (B+F)/2 face takes the heavy-fog words hqw; an
+     * additive or subtractive face (blendClear) takes the clear words
+     * (clear_words) on both sides of the envelope, the ladder picking only
+     * its tile half. ---- */
     uint mblend = (inMat.x >> 21) & 3u;
     bool gameFar = (quad || (gf & GF_TRI2) != 0)
         ? !near_canonical(m0.z, m1.z, m2.z, wz3, ff & FF_W3_40, ff & FF_W3_80)
         : !((gf & GF_TRI4) != 0 && nc4_tier4(m0.z, m1.z, m2.z, m2.z, ff & FF_W3_40, ff & FF_W3_80));
     bool blendFar = !lp && !fillPass && (gf & GF_HPRAW) != 0 && (gf & GF_HPFOG) != 0
                  && (ff & FF_WATER) == 0u && (inMat.x & (1u << 23)) != 0u && mblend != 0u && gameFar;
+    bool blendClear = blendFar && mblend != 1u;
 
     /* ---- LOD handoff: .s HP drop (tn_hp_face_drop mirror) ----
      * Dropped at sum of corner SZ3 >= m_LodDistance; with hp_drop.x set, a
@@ -2652,7 +2655,7 @@ void main()
                 uv   = vec2(float(inUV.z), float(inUV.w));
                 dbg_half = 1u;
             }
-        } else {
+        } else if (!blendClear) {
             /* Per-pixel fog draws the base row and picks the row per pixel
              * (ladPP); fog off draws the base row. */
             int delta = (fogOff || fogPP) ? 0 : min(t0k >> 8, 15);
@@ -2678,7 +2681,7 @@ void main()
     if (g.hd_lad.w != 0.0 && (mat0 & (1u << 23)) != 0u) {
         uint hid = (dbg_half == 1u ? (inMat.w >> 16) : (inMat.y >> 16)) & 0xFFFFu;
         if (hid != 0u)
-            vHd = hid | ((ladderFace && !fogOff) ? 0x10000u : 0u)
+            vHd = hid | ((ladderFace && !blendClear && !fogOff) ? 0x10000u : 0u)
                       | (((ff >> 10) & 1u) << 17);
     }
     /* env UV-scroll: per-tile fractional V offset for THIS build. Flat
@@ -2701,7 +2704,7 @@ void main()
     vMat = uvec4(mat0, (clut & 0x3Fu) * 16u | (((clut >> 6) & 0x1FFu) << 16),
                  (hpFog && !waterFar && (!blendFar || (blendOff && mblend == 1u))
                   && (mat0 & (1u << 23)) != 0u) ? hqw
-                 : blendOff ? clear_words(fogPP, (ff & FF_FOGBIAS) != 0u,
+                 : blendClear ? clear_words(fogPP, (ff & FF_FOGBIAS) != 0u,
                                           ladder_t0k(m0.z, m1.z, m2.z, m3c.z, fogRef, fogscale,
                                                      (gf & GF_LADNEAR) != 0))
                  : ladPP ? uvec2(((ff & FF_FOGBIAS) != 0u) ? 0x40000000u : 0u, 0x40000000u)

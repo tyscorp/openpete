@@ -14167,10 +14167,11 @@ static int tn_game_far(const double cz[4], int quad, uint32_t w3) {
  * row 15 - (IR0 >> 8), corners DPCS-faded toward each corner's far colour
  * (Spyro 2 environment.s 80024CDC, 80024EE8-80024F28). The HQ pin's
  * neutral heavy-fog words fade its texels to the fog colour, which a
- * blended face adds onto the fogged scene behind it; the ladder fades the
- * texels instead. In a sector past the game's LOD envelope, which the ladder
- * select does not reach, the face takes the heavy-fog words when it is
- * (B+F)/2 and the clear words (tn_clear_words) otherwise. The retained cache
+ * blended face adds onto the fogged scene behind it. A (B+F)/2 face takes
+ * the ladder, which fades its texels instead, and in a sector past the game's
+ * LOD envelope, which the ladder select does not reach, the heavy-fog words;
+ * an additive or subtractive face takes the clear words (tn_clear_words) on
+ * both sides of the envelope (tn_flat_fog_words). The retained cache
  * mirrors the predicate in terrain.vert (blendFar).
  * @param pass The walk pass: 1 the sector's own HP faces, 3 the HP faces
  *        borrowed from the source level, which belong to no second-walk
@@ -14191,6 +14192,20 @@ static int tn_face_blend_far(int pass, const tscache_t* SC, const tsface_t* F, c
  * @return 1 when the select applies, else 0. */
 static int tn_hp_ladders(int blendFar) {
     return !s_hp_raw || blendFar;
+}
+
+/** @brief Returns the fog form the walk's CLUT ladder select applies to an HP face.
+ *
+ * An additive or subtractive face on the game's far model fades its texel to
+ * zero on both sides of the game's LOD envelope (tn_flat_fog_words), so the
+ * select treats it as fog off: it picks the tile half and leaves the CLUT row
+ * at the base, unmarked for the continuous pack-fog model. Every other face
+ * takes the session's fog form.
+ * @param blendFar 1 for a face on the game's far model (tn_face_blend_far).
+ * @param blend The face's material blend (ABR + 1; 0 opaque).
+ * @return OPENPETE_FOG_OFF for such a face, else s_fog_mode. */
+static int tn_ladder_fog(int blendFar, int blend) {
+    return blendFar && blend != 1 ? OPENPETE_FOG_OFF : s_fog_mode;
 }
 
 /** @brief Counts one emitted face of tn_face_blend_far's population into the hqfog census.
@@ -17693,28 +17708,31 @@ typedef struct {
 
 /** @brief Sets the fade words of a flat-path face about to be emitted and counts it into the blend census.
  *
- * A face on the game's far model that the ladder select does not reach (a
- * sector past the game's LOD envelope, where the .s draws no HP face) fades
- * on the ladder ramp all the same: a (B+F)/2 face takes the heavy-fog words,
- * its corners already faded to the far colour; an additive or subtractive
- * face takes the clear words (tn_clear_words), which fade its texel to
- * zero. A face the ladder reaches takes no heavy-fog words; every other
- * face takes tn_face_fog_words's. The original form's step reads the
- * face's ladder key, computed here for a face whose select did not run.
+ * An additive or subtractive face on the game's far model takes the clear
+ * words (tn_clear_words), which fade its texel to zero, on both sides of the
+ * game's LOD envelope: the ladder's deep rows fade a texel toward the fog
+ * colour, which such a face adds onto (or takes from) the fogged scene
+ * behind it, so a laddered face would hold a tint past full fog and appear
+ * where the select starts to reach it. A (B+F)/2 face the ladder select does
+ * not reach (a sector past the envelope, where the .s draws no HP face)
+ * takes the heavy-fog words, its corners already faded to the far colour;
+ * one it reaches takes no heavy-fog words; every other face takes
+ * tn_face_fog_words's. The original form's step reads the face's ladder key.
  * @param W The walk context.
  * @param P The face's inputs. */
 static void tn_flat_fog_words(tn_wctx* W, const tn_flat_fog_face* P) {
     const int blendOff = P->blendFar && !P->ladderRan;
-    const int blendClear = blendOff && P->F->mat.blend != 1;
+    const int blendClear = P->blendFar && P->F->mat.blend != 1;
     const int heavy = s_hp_fog && !P->noWords && (!P->blendFar || blendOff);
-    const int t0k = heavy && s_fog_mode == OPENPETE_FOG_ORIGINAL ? tn_ladder_t0k(P->cz, P->fogRef) : P->t0k;
+    const int t0k = (heavy || blendClear) && s_fog_mode == OPENPETE_FOG_ORIGINAL
+                  ? tn_ladder_t0k(P->cz, P->fogRef) : P->t0k;
     if (blendClear) {
         tn_clear_words(P->F->fogbias, t0k, W->emit_hqfog);
         W->fogcen[s_fog_mode == OPENPETE_FOG_ORIGINAL ? 1 : 2]++;
     } else {
         tn_face_fog_words(W, !heavy, P->F->fogbias, t0k, P->ladPP);
     }
-    tn_blend_census(W, P->blendFar, 0, P->ladderRan, blendClear);
+    tn_blend_census(W, P->blendFar, 0, P->ladderRan && !blendClear, blendClear);
 }
 
 /* One flat-path face's inputs to tn_lpward_census. */
@@ -19180,6 +19198,7 @@ static void walk_sector(tn_wctx* W, tn_wcfg* G, int vi) {
              * the game's LOD envelope, where the ladder does not run, the
              * heavy-fog or the clear words. */
             const int blendFar = g.blendFar;
+            const int ladFog = tn_ladder_fog(blendFar, F->mat.blend);
             tmat matSel;
             int dbg_half = 0, dbg_delta = 0;   /* fardbg: chosen tiledef half + ladder row */
             int faceT0k = 0, ladPP = 0;        /* ladder select key; per-pixel ladder face */
@@ -19208,8 +19227,8 @@ static void walk_sector(tn_wctx* W, tn_wcfg* G, int vi) {
                     /* Per-pixel fog draws the base row and picks the row at
                      * each pixel (tn_face_fog_words); fog off draws the
                      * base row. */
-                    ladPP = s_fog_mode == OPENPETE_FOG_PER_PIXEL;
-                    if (s_fog_mode != OPENPETE_FOG_ORIGINAL) delta = 0;
+                    ladPP = ladFog == OPENPETE_FOG_PER_PIXEL;
+                    if (ladFog != OPENPETE_FOG_ORIGINAL) delta = 0;
                     dbg_delta = delta;
                     if (delta > 0) {
                         matSel = F->mat;
@@ -19220,12 +19239,12 @@ static void walk_sector(tn_wctx* W, tn_wcfg* G, int vi) {
                         mat = &matSel;
                     }
                 }
-                /* Every face that reached this select fades on the published
-                 * ladder ramp - mark it (plus its fogRef bias) for the
-                 * CONTINUOUS pack-fog model. Copy-on-mark: `mat` may still
-                 * point into the shared sector cache. */
+                /* Every face that reached this select under a fog form fades
+                 * on the published ladder ramp - mark it (plus its fogRef
+                 * bias) for the CONTINUOUS pack-fog model. Copy-on-mark:
+                 * `mat` may still point into the shared sector cache. */
                 if (mat != &matSel) { matSel = *mat; mat = &matSel; }
-                if (s_fog_mode != OPENPETE_FOG_OFF)
+                if (ladFog != OPENPETE_FOG_OFF)
                     matSel.fog_delta = (matSel.fog_delta & 0xFF) | OPENPETE_TP_FOG_CONT
                                      | (F->fogbias ? OPENPETE_TP_FOG_FOGBIAS : 0);
             }
