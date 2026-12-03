@@ -211,6 +211,12 @@ idol_springs | pos=(104793, 86713, 16325) yaw=1961 pitch=246
 # its left facets to the frame bevel (sector 43) by OT key, about 2500 px,
 # though true depth puts the glass in front. Blessed pre-fix.
 sunny_beach | pos=(67066, 32020, 29757) yaw=943 pitch=-15
+# sunny_beach porthole across a PVS cell boundary: the glass (sector 0) is in
+# view at both poses and the game's verdict never lists it; the filled rule's
+# opposite-pair test admits it from cell y=17 (@porthole-y17) and drops it
+# from cell y=18 (@porthole-y18), where three single neighbour cells list it.
+sunny_beach@porthole-y17 | pos=(90723, 36814, 29868) yaw=1663 pitch=-29
+sunny_beach@porthole-y18 | pos=(90529, 37016, 29862) yaw=1633 pitch=-27
 # hurricos fan: three blade mobys of class 0x046 with colour-word bit 30 set
 # compose 12-bit angles from the colour word; their rotation holds for the
 # whole tick on sub-tick presents. Blessed pre-fix.
