@@ -901,6 +901,8 @@ typedef struct {
     uint32_t    prev_epoch;  /* canonical epoch of prev[] */
     op_time_t   prev_ref_ns; /* tick stamp of prev[]'s capture */
     op_time_t   ref_ns;      /* tick stamp of canon[]'s capture */
+    uint32_t*   keys;        /* a Moby* list row: each entry's interp key at canon[]'s capture, else NULL */
+    uint32_t*   prev_keys;   /* the keys of prev[] */
 } scratch_region_t;
 
 #define SXY_BASE 0x1F800000u  /* PSX scratchpad (Spyro SXY / NCLIP verdicts) */
@@ -908,6 +910,7 @@ typedef struct {
 static uint8_t s_colour_buf[3][0x500];   /* [0]=canon  [1]=live  [2]=prev */
 static uint8_t s_recs_buf[3][0xE00];
 static uint8_t s_shaded_buf[3][0x800];
+static uint32_t s_shaded_keys[2][0x800 / 4] OP_GUARDED_BY(sim);   /* [0]=canon  [1]=prev */
 static uint8_t s_sxy_buf[3][0x400];
 static uint8_t s_seg_buf[3][0x100];
 
@@ -921,7 +924,8 @@ static scratch_region_t s_scratch_rows[] = {
       .phase = SPHASE_ENTER, .canon = s_recs_buf[0], .live = s_recs_buf[1], .prev = s_recs_buf[2] },
     /* shaded Moby* list + lit scratch [0x2400,0x2C00) */
     { .name = "shaded", .psx_base = G_SCRATCH + 0x2400u, .len = 0x800u, .producer = SPROD_SHADED,
-      .phase = SPHASE_ENTER, .canon = s_shaded_buf[0], .live = s_shaded_buf[1], .prev = s_shaded_buf[2] },
+      .phase = SPHASE_ENTER, .canon = s_shaded_buf[0], .live = s_shaded_buf[1], .prev = s_shaded_buf[2],
+      .keys = s_shaded_keys[0], .prev_keys = s_shaded_keys[1] },
     /* Spyro's projected int16 SXY (the NCLIP cull verdict) - full 1 KB
      * hardware scratchpad */
     { .name = "sxy", .psx_base = SXY_BASE, .len = 0x400u, .producer = SPROD_SPYRO,
@@ -1198,21 +1202,44 @@ static scratch_region_t* scratch_row_by_base(uint32_t psx_addr) {
     return NULL;
 }
 
+/** @brief Key each entry of a captured Moby* list as the object capture keys it (game_interp_moby_key), up to the list's terminator.
+ *
+ * The HUD pool's records move between the two polybuf halves every tick and
+ * the pool is rebuilt in draw order, so neither a record's address nor its
+ * slot names the same moby in the next tick; the key does (a glyph's
+ * provenance, a fly-out gem's source index, a class ordinal under the pool
+ * top), and it reads the pool as the tick that built the list left it.
+ * @param list The captured list, Moby* words.
+ * @param len The list's bytes.
+ * @param keys Receives one key per entry; the entries past the terminator are 0. */
+static void scratch_list_keys(const uint8_t* list, uint32_t len, uint32_t* keys) {
+    uint32_t i = 0;
+    for (; 4u * i + 4u <= len; i++) {
+        uint32_t m;
+        memcpy(&m, list + 4u * i, 4u);
+        if (m < 0x80000000u) break;
+        keys[i] = game_interp_moby_key(m);
+    }
+    for (; 4u * i + 4u <= len; i++) keys[i] = 0u;
+}
+
 /** @brief Copies a scratch registry row's live bytes into its canon buffer and stamps the producer epoch.
  *
  * The epoch's first capture retires canon[] to prev[]; a later capture in the
- * epoch replaces canon[]. */
+ * epoch replaces canon[]. A Moby* list row keys its entries (scratch_list_keys). */
 static void scratch_row_capture(scratch_region_t* r) {
     const void* h = openpete_psx_to_host_span(r->psx_base, r->len);
     if (!h) return;
     if (r->epoch != s_canon_epoch_now) {
         uint8_t* t = r->prev; r->prev = r->canon; r->canon = t;
+        uint32_t* k = r->prev_keys; r->prev_keys = r->keys; r->keys = k;
         r->prev_epoch = r->epoch;
         r->prev_ref_ns = r->ref_ns;
         r->epoch = s_canon_epoch_now;
     }
     r->ref_ns = atomic_load_explicit(&g_openpete_tick_stamp, memory_order_relaxed);
     memcpy(r->canon, h, r->len);
+    if (r->keys) scratch_list_keys(r->canon, r->len, r->keys);
     r->captured = 1;
     s_any_captured = 1;
     s_prod_epoch[r->producer] = s_canon_epoch_now;
@@ -1293,11 +1320,12 @@ static const uint8_t* orch_prev_recs(uint32_t* len, op_time_t* ref_ns) {
     return r->prev;
 }
 
-/** @brief The retired shaded Moby* list, the set a late present's shaded pass replays its despawns from (spyro_native_canon_prev_shaded). */
-static const uint8_t* orch_prev_shaded(uint32_t* len) {
+/** @brief The retired shaded Moby* list and its entries' interp keys, the set a late present's shaded pass replays its despawns from (spyro_native_canon_prev_shaded). */
+static const uint8_t* orch_prev_shaded(uint32_t* len, const uint32_t** keys) {
     const scratch_region_t* r = scratch_row_prev(0x2400u);
     if (!r) return NULL;
     *len = r->len;
+    *keys = r->prev_keys;
     return r->prev;
 }
 

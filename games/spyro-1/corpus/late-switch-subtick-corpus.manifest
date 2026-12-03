@@ -23,3 +23,11 @@ dream-weavers-particle.bk2 | 1750-1776 | kind=moby cls=0x4d held=1 deferred=1 re
 # shaded pass draws at ticks 1970 and 1984; each one's moby leaves tick N's
 # capture, so the present before alpha 1 holds it at its tick N-1 state.
 chest-destruction.bk2 | 1966-1986 | kind=moby cls=0x53 passes=SHD held=1 deferred=0 reused=0
+#
+# Artisans level exit, the tally the shaded pass draws from the HUD pool: the
+# counter counts down one gem per tick (ticks 5148, 5150, 5152 rewrite its
+# last digit; 5148 both) and a gem joins the fly-out each tick. The pool's records
+# alternate between the two polybuf halves, so tick N-1's glyph is replayed by
+# its interp key, not its address: before alpha 1 the counter shows tick N-1's
+# digit and the new gem is absent.
+level-transition-gems.bk2 | 5148-5152 | kind=moby cls=0x53,0x104,0x105,0x106,0x107,0x108,0x109,0x10a,0x10b,0x10c,0x10d passes=SHD state=c held=1 deferred=1 reused=0 shd_deferred=1

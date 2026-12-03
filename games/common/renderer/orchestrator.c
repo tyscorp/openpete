@@ -35,8 +35,9 @@ static const uint8_t* none_prev_recs(uint32_t* len, op_time_t* ref_ns) {
     return NULL;
 }
 /** @brief Report no retired shaded-list capture. */
-static const uint8_t* none_prev_shaded(uint32_t* len) {
+static const uint8_t* none_prev_shaded(uint32_t* len, const uint32_t** keys) {
     (void)len;
+    (void)keys;
     return NULL;
 }
 /** @brief Capture nothing. */
@@ -125,7 +126,9 @@ void spyro_native_canon_capture_recs(void* cpu) OP_REQUIRES(sim) { capture_note(
 const uint8_t* spyro_native_canon_prev_recs(uint32_t* len, op_time_t* ref_ns) {
     return s_orch.prev_recs(len, ref_ns);
 }
-const uint8_t* spyro_native_canon_prev_shaded(uint32_t* len) { return s_orch.prev_shaded(len); }
+const uint8_t* spyro_native_canon_prev_shaded(uint32_t* len, const uint32_t** keys) {
+    return s_orch.prev_shaded(len, keys);
+}
 void spyro_native_canon_capture_sxy(void* cpu) OP_REQUIRES(sim) { capture_note(); s_orch.capture_sxy(cpu); }
 void spyro_native_canon_capture_camera(void* cpu, int producer) OP_REQUIRES(sim) {
     capture_note();

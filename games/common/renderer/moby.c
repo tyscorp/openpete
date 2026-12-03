@@ -16046,6 +16046,7 @@ typedef struct { int sv_off, vcount; uint32_t faces; int fcount; int cls;
                  uint32_t ctab; int ctab_len;   /* static baked colour table [model+8] (bytes); 0 len = lit */
                  moby_otk_rec_t otk;            /* the pass's paint key for this moby */
                  int ghost;                     /* a despawn a late present holds (shaded_late_ghosts) */
+                 uint32_t key;                  /* the moby's interp key on a late present, else 0 */
                } shaded_rec;   /* vzspread = model-space Z extent (max-min);
                  * a large extent means a real 3D model that self-occludes -> needs the HUD3D
                  * depth pass, vs a thin text/decal overlay that renders fine depth-off.
@@ -16405,6 +16406,7 @@ static void shaded_rec_store(CPUState* cpu, uint32_t m, const shaded_model* md, 
     R->vzspread = (ext[1] > ext[0]) ? (int)(ext[1] - ext[0]) : 0;
     R->pvzspread = (ext[3] > ext[2]) ? (float)(ext[3] - ext[2]) : 0.0f;
     R->ghost = 0;
+    R->key = 0u;
     memcpy(R->RT, M, sizeof R->RT);
 }
 
@@ -16493,24 +16495,34 @@ static void moby_idle_census_print(void) {
     s_idle_active = 0; s_idle_seeded = 0; s_idle_live = 0;
 }
 
-/** @brief Whether the shaded pass of the present in flight recorded @p m (s_shrecs).
+/** @brief Whether the shaded pass of the late present in flight recorded the moby whose interp key is @p key (s_shrecs).
  *
- * @param m The moby.
+ * @param key The interp key.
  * @return 1 when recorded, else 0. */
-static int shaded_recorded(uint32_t m) {
+static int shaded_recorded(uint32_t key) {
     for (int r = 0; r < s_nshrecs; r++)
-        if (s_shrecs[r].moby == m) return 1;
+        if (s_shrecs[r].key == key) return 1;
     return 0;
 }
 
+static int moby_late_ghost_admit_key(uint32_t moby, uint32_t key);
+
+/* Since startup: shaded-list records of tick N-1 a late present replayed, and
+ * those it refused because the object capture tracks their key neither live
+ * nor evicted (moby_late_report). */
+static unsigned long s_late_shd_held OP_GUARDED_BY(sim), s_late_shd_untracked OP_GUARDED_BY(sim);
+
 /** @brief On a late present, project the mobys of tick N-1's shaded list that tick N's capture evicted, at their tick N-1 state.
  *
- * The list is the shaded row's retired capture (spyro_native_canon_prev_shaded).
- * A moby the pass already recorded from tick N's list is skipped; each other
- * one is staged at its evicted state by moby_native_late_ghost_admit, which
- * refuses a moby the capture still tracks unless its slot took a new record in
- * tick N, and then passes the draw's radius and band culls on that state. Its
- * record is marked ghost. The staged spans stay until the walk has read the
+ * The list is the shaded row's retired capture (spyro_native_canon_prev_shaded)
+ * with each entry's interp key at that capture, the moby's identity: a HUD-pool
+ * record sits at another address in tick N (the pool alternates between the
+ * polybuf halves) and the pool is rebuilt in draw order, so neither its
+ * address nor its slot names it. A key the pass already recorded from tick N's
+ * list is skipped; each other entry is staged at its evicted state by
+ * moby_late_ghost_admit_key, which refuses a key the capture still tracks
+ * unless it took a new record in tick N, and then passes the draw's radius and
+ * band culls on that state. Its record is marked ghost. The staged spans stay until the walk has read the
  * faces (moby_native_late_unstage in build_shaded_walk_tris).
  * @param cpu The guest CPU state, read only.
  * @param V The pass's view.
@@ -16518,21 +16530,28 @@ static int shaded_recorded(uint32_t m) {
  * @param sv_off out's offset in the pass's projection array.
  * @param cap The capacity of out.
  * @return The number of vertices written. */
-static int shaded_late_ghosts(CPUState* cpu, const shaded_view* V, proj_xy* out, int sv_off, int cap) {
+static int shaded_late_ghosts(CPUState* cpu, const shaded_view* V, proj_xy* out, int sv_off, int cap)
+    OP_REQUIRES(sim) {
     uint32_t len = 0;
-    const uint8_t* prev = moby_native_late_active() ? spyro_native_canon_prev_shaded(&len) : NULL;
+    const uint32_t* keys = NULL;
+    const uint8_t* prev = moby_native_late_active() ? spyro_native_canon_prev_shaded(&len, &keys) : NULL;
     if (!prev) return 0;
     int n = 0;
     for (uint32_t r = 0; r < 256u && 4u * r + 4u <= len; r++) {
         uint32_t m;
         memcpy(&m, prev + 4u * r, 4u);
         if (m < 0x80000000u) break;
-        if (shaded_recorded(m) || !moby_native_late_ghost_admit(m)) continue;
+        const uint32_t key = (keys && keys[r]) ? keys[r] : moby_interp_key(m);
+        if (shaded_recorded(key)) continue;
+        if (!moby_late_ghost_admit_key(m, key)) {
+            if (!openpete_interp_objs_find(key) && !openpete_interp_objs_find_evicted(key)) s_late_shd_untracked++;
+            continue;
+        }
         if (cpu->read_byte(m + moby_game.render_radius_off) == 0) continue;
         if (shaded_band_cull(cpu, m, V->cam[0], V->cam[1], V->cam[2], V->PM)) continue;
         const int k = s_nshrecs;
         n += shaded_project_moby(cpu, m, V, out + n, sv_off + n, cap - n);
-        if (s_nshrecs > k) s_shrecs[k].ghost = 1;
+        if (s_nshrecs > k) { s_shrecs[k].ghost = 1; s_shrecs[k].key = key; s_late_shd_held++; }
     }
     return n;
 }
@@ -16567,7 +16586,9 @@ static int project_all_shaded(CPUState* cpu, proj_xy* out, int cap) OP_REQUIRES(
         if (cpu->read_byte(m + moby_game.render_radius_off) == 0) continue;
         if (shaded_band_cull(cpu, m, V.cam[0], V.cam[1], V.cam[2], V.PM)) continue;
         if (moby_native_late_spawned(m)) continue;   /* a late present shows tick N-1's set */
+        const int k = s_nshrecs;
         n += shaded_project_moby(cpu, m, &V, out + n, n, cap - n);
+        if (s_nshrecs > k && moby_native_late_active()) s_shrecs[k].key = moby_interp_key(m);
     }
     n += shaded_late_ghosts(cpu, &V, out + n, n, cap - n);
     moby_idle_census_print();
@@ -17015,7 +17036,7 @@ static void metal_moby_finish(mn_emit* E, int rt0, unsigned abe_flags) {
     if (s_gout.n > rt0) s_metal_cnt[4 + abe_flags - 1]++;
 }
 
-static void moby_late_trace(CPUState* cpu, uint32_t moby, const proj_xy* p, int n, int ghost);
+static void moby_late_trace(CPUState* cpu, uint32_t moby, uint32_t key, const proj_xy* p, int n, int ghost);
 /** @brief Build s_wtri[] from the shaded pass's moby records and return the triangle count.
  *
  * project_all_shaded fills the projected vertices and s_shrecs[]; each record's
@@ -17099,7 +17120,7 @@ static int build_shaded_walk_tris(CPUState* cpu) OP_REQUIRES(sim) {
                          : 0);
         proj_xy* base = sv + R->sv_off;
         int vc = R->vcount;
-        moby_late_trace(cpu, R->moby, base, vc, R->ghost);
+        moby_late_trace(cpu, R->moby, R->key, base, vc, R->ghost);
         /* Per-vertex gouraud lit colours from the inline normal stream
          * (model+0x10, 3 signed bytes/vertex: byte0=Nz, byte1=Nx, byte2=Ny -
          * same byte layout as the vertex positions). Computed for every moby;
@@ -19768,10 +19789,10 @@ static unsigned long s_late_changed, s_late_mark_d, s_late_mark_g;
 static void moby_late_report(void) {
     OP_ROLE_ASSERT(sim);
     fprintf(stderr, "[late-switch] kind=moby presents=%lu changed=%lu deferred=%lu held=%lu refused=%lu "
-                    "evdrop=%lu reborn=%lu shadow_deferred=%lu\n",
+                    "evdrop=%lu reborn=%lu shadow_deferred=%lu shd_held=%lu shd_untracked=%lu\n",
             s_late_presents, s_late_changed, s_late_deferred, s_late_ghosts, s_late_refused,
             openpete_interp_objs_evicted_dropped(), openpete_interp_objs_reborn_count(),
-            s_late_shadow_deferred);
+            s_late_shadow_deferred, s_late_shd_held, s_late_shd_untracked);
 }
 
 /** @brief Whether OPENPETE_LATE_CENSUS is set to a nonzero value, read once; registers the exit report.
@@ -19833,13 +19854,21 @@ void moby_native_late_shadow_trace(uint32_t moby, int deferred) OP_REQUIRES(sim)
             late_switch_alpha(), moby, deferred ? 1 : 0);
 }
 
-int moby_native_late_ghost_admit(uint32_t moby) {
+/** @brief moby_native_late_ghost_admit for a moby named by @p key, the interp key it held in tick N-1.
+ *
+ * A Moby* list whose records the game rebuilds at other addresses each tick
+ * keys each entry at its capture (spyro_native_canon_prev_shaded); the key
+ * the moby's address gives under tick N's state would not name it.
+ * @param moby The moby's PSX address in tick N-1, where the span is staged.
+ * @param key Its interp key.
+ * @return 1 when staged (or already staged), else 0. */
+static int moby_late_ghost_admit_key(uint32_t moby, uint32_t key) {
     if (!s_late || moby < 0x80000000u) return 0;
     /* A tracked moby is admitted only when it spawned in the newest capture
      * under a key that capture also evicted: its slot took a new record. */
-    const openpete_interp_obj_t* live = moby_interp_find(moby);
+    const openpete_interp_obj_t* live = moby_late_staged(moby) ? NULL : openpete_interp_objs_find(key);
     if (live && !openpete_interp_objs_spawned_last_tick(live)) return 0;
-    const openpete_interp_obj_t* e = openpete_interp_objs_find_evicted(moby_interp_key(moby));
+    const openpete_interp_obj_t* e = openpete_interp_objs_find_evicted(key);
     if (!e || !e->blob_len) return 0;
     if (moby_late_staged(moby)) return 1;
     /* The blob may carry the slot serial after the record: stage the record only. */
@@ -19857,6 +19886,8 @@ int moby_native_late_ghost_admit(uint32_t moby) {
     s_late_ghosts++;
     return 1;
 }
+
+int moby_native_late_ghost_admit(uint32_t moby) { return moby_late_ghost_admit_key(moby, moby_interp_key(moby)); }
 
 void moby_native_late_unstage(void) {
     for (int i = s_late_stage_n - 1; i >= 0; i--)
@@ -19916,14 +19947,17 @@ static int moby_late_trace_on(void) {
 
 /** @brief Print one `[late-moby]` line (moby_native_late_trace's form).
  *
+ * The line names the record by its moby's address and by its interp key,
+ * the identity the object capture pairs its states under.
  * @param cpu The guest CPU state, read only.
  * @param moby The record's moby.
+ * @param key The record's interp key.
  * @param cx The centroid X of its projected vertices.
  * @param cy The centroid Y.
  * @param n Its projected vertex count.
  * @param pass The pass's label.
  * @param ghost Nonzero for a despawned record a late present replays. */
-static void moby_late_trace_line(CPUState* cpu, uint32_t moby, double cx, double cy, int n,
+static void moby_late_trace_line(CPUState* cpu, uint32_t moby, uint32_t key, double cx, double cy, int n,
                                  const char* pass, int ghost) {
     const unsigned k = openpete_feed_key_now();
     /* A host-reveal game's view stages the interpolated position itself;
@@ -19934,15 +19968,14 @@ static void moby_late_trace_line(CPUState* cpu, uint32_t moby, double cx, double
         w[i] += (double)(int32_t)cpu->read_word(moby + game_layout.moby.pos_off + 4u * (uint32_t)i);
     /* The slot serial of the state drawn: the evicted entry's for a replayed
      * despawn, else the tracked pair's (prev on a held replay). */
-    const openpete_interp_obj_t* o = ghost ? openpete_interp_objs_find_evicted(moby_interp_key(moby))
-                                           : moby_interp_find(moby);
+    const openpete_interp_obj_t* o = ghost ? openpete_interp_objs_find_evicted(key) : moby_interp_find(moby);
     const uint32_t so = game_layout.moby.array_stride;
     uint32_t serial = 0u;
     if (o && (uint32_t)o->blob_len >= so + 4u)
         memcpy(&serial, ((s_rec_ref_prev && o->have_prev) ? o->prev : o->curr) + so, 4u);
-    fprintf(stderr, "[late-moby vbl=%u leg=inter a=%.4f src=%s pass=%s] m=%08x:%u cls=%03x n=%d "
+    fprintf(stderr, "[late-moby vbl=%u leg=inter a=%.4f src=%s pass=%s] m=%08x:%u k=%08x cls=%03x n=%d "
                     "c=(%.3f,%.3f) w=(%.3f,%.3f,%.3f)\n",
-            k, s_rc_alpha, ghost ? "ghost" : (s_rec_ref_prev ? "held" : "curr"), pass, moby, serial,
+            k, s_rc_alpha, ghost ? "ghost" : (s_rec_ref_prev ? "held" : "curr"), pass, moby, serial, key,
             (unsigned)cpu->read_half(moby + game_layout.moby.class_off), n, cx, cy, w[0], w[1], w[2]);
 }
 
@@ -19952,14 +19985,16 @@ static void moby_late_trace_line(CPUState* cpu, uint32_t moby, double cx, double
  * specular and shaded passes.
  * @param cpu The guest CPU state, read only.
  * @param moby The record's moby.
+ * @param key The record's interp key, 0 for the key its moby's live bytes give (moby_interp_key).
  * @param p Its projected vertices.
  * @param n Their count.
  * @param ghost Nonzero for a despawned record a late present replays. */
-static void moby_late_trace(CPUState* cpu, uint32_t moby, const proj_xy* p, int n, int ghost) {
+static void moby_late_trace(CPUState* cpu, uint32_t moby, uint32_t key, const proj_xy* p, int n, int ghost) {
     if (!s_in_reextract || !moby_late_trace_on() || n <= 0) return;
+    if (!key) key = moby_interp_key(moby);
     double cx = 0.0, cy = 0.0;
     for (int j = 0; j < n; j++) { cx += p[j].sx; cy += p[j].sy; }
-    moby_late_trace_line(cpu, moby, cx / n, cy / n, n, s_cur_mat ? s_cur_mat : "-", ghost);
+    moby_late_trace_line(cpu, moby, key, cx / n, cy / n, n, s_cur_mat ? s_cur_mat : "-", ghost);
 }
 
 void moby_native_late_trace(CPUState* cpu, uint32_t moby, const float (*v)[2], int n,
@@ -19967,7 +20002,7 @@ void moby_native_late_trace(CPUState* cpu, uint32_t moby, const float (*v)[2], i
     if (!moby_late_trace_on() || n <= 0) return;
     double cx = 0.0, cy = 0.0;
     for (int j = 0; j < n; j++) { cx += v[j][0]; cy += v[j][1]; }
-    moby_late_trace_line(cpu, moby, cx / n, cy / n, n, pass, ghost);
+    moby_late_trace_line(cpu, moby, moby_interp_key(moby), cx / n, cy / n, n, pass, ghost);
 }
 
 /* Records reextract_record_list dropped on a hold whose previous tick did not show them, since startup. */
@@ -20467,7 +20502,7 @@ static void rex_rec_commit(CPUState* cpu, int is_spec, uint32_t rec, uint32_t mo
     if (J->off != off) memmove(s_proj + off, s_proj + J->off, (size_t)got * sizeof *s_proj);
     const moby_fields* f = &J->f;
     rex_screen_trace(cpu, moby, f, s_proj + off, got);
-    moby_late_trace(cpu, moby, s_proj + off, got, s_late_ghost_pass);
+    moby_late_trace(cpu, moby, 0u, s_proj + off, got, s_late_ghost_pass);
     s_occl_prov_moby = J->prov;
     s_occl_prov_held = J->prov_held;
     if (!J->ver_check && occl_confirm(cpu, moby, s_proj + off, got, f->TR_frac, f->header)) {

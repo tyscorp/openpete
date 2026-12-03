@@ -15,14 +15,17 @@
 #   [late-part vbl=<v> leg=canon|inter a=<alpha> ep=<set> new=<newest>]
 #       id=<slot>:<serial> cls=<c> st=<x>,<y>,<z>,<size>,<angle> c=<rgb>,<rgb> v=...
 #   [late-moby vbl=<v> leg=inter a=<alpha> src=curr|ghost|held pass=<pass>]
-#       m=<moby>:<serial> cls=<class> n=<verts> c=(<x>,<y>) w=(<x>,<y>,<z>)
+#       m=<moby>:<serial> k=<key> cls=<class> n=<verts> c=(<x>,<y>) w=(<x>,<y>,<z>)
 #   [late-shadow vbl=<v> leg=inter a=<alpha>] m=<moby> deferred=0|1
 # The moby line's pass is REG, SP, SIM (record passes) or SHD (Spyro 1's
 # shaded pass); the shadow line is one moby drop-shadow a late present draws
 # (0) or leaves out (1).
 # A particle's identity is its pool slot and allocation serial; a moby's is
-# its address and its slot's allocation serial (0 on a game whose layout
-# names no moby allocator). One run per row presents every VBL of the span at alphas 0 and
+# its interp key (k=, the key the object capture pairs its states under: the
+# address of a g_LevelMobys moby, a provenance key for a Spyro 1 HUD-pool
+# moby, whose record moves between the two polybuf halves every tick) and its
+# slot's allocation serial (0 on a game whose layout names no moby
+# allocator). One run per row presents every VBL of the span at alphas 0 and
 # 0.5 (OPENPETE_INTERMEDIATE_PRE_ALPHA) and 1, intermediate captures at
 # lo - 2 .. hi step 2; a second run captures the canonical presents of the
 # same VBLs for the identity leg. The trace VBL of an intermediate capture at
@@ -45,13 +48,13 @@
 #              a state on the segment from its R0 state to its R1 state
 #              (within stol per component, colour within 1 level); a record
 #              R1 does not hold shows its R0 state
-#   every alpha  no particle slot and no moby address drawn twice in one present
+#   every alpha  no particle slot and no moby key drawn twice in one present
 #   alpha 0, 0.5 (moby rows) no drop-shadow left out whose moby a pass of the
 #              present draws (orphaned), and none drawn whose moby is one of
 #              the interval's deferred mobys and is not drawn (lead)
 # Engagement, summed over the row's intervals: held (identities of R0 absent
 # from R1), deferred (identities of R1 absent from R0) and reused (held
-# records whose slot or moby address R1 holds under another serial), and on
+# records whose slot or moby key R1 holds under another serial), and on
 # a moby row shadowed (traced drop-shadows whose moby the present draws) and
 # shd_deferred (deferred identities of the SHD pass). A row whose count is
 # below its floor is VACUOUS. A moby row also prints early (deferred
@@ -61,10 +64,13 @@
 # Input: games/<slug>/corpus/late-switch-subtick-corpus.manifest, rows
 #   <bk2> | <lo>-<hi> | kind=part|moby [cls=<hex>[,<hex>...]] [passes=<p>[,<p>...]]
 #                       [held=<n>] [deferred=<n>] [reused=<n>] [shadowed=<n>]
-#                       [shd_deferred=<n>] [vtol=<px>] [ctol=<px>] [stol=<u>]
+#                       [shd_deferred=<n>] [vtol=<px>] [ctol=<px>] [stol=<u>] [state=w|c]
 # where the span is the intermediate-capture VBLs, two apart, cls= restricts
 # a moby row's membership check to its classes and passes= to its passes
-# (default REG,SIM; the shadow check reads every pass and class). The floors
+# (default REG,SIM; the shadow check reads every pass and class), and
+# state=c judges a record both ticks hold by its centroid at alpha 0 instead
+# of its w at alpha 0 and 0.5 (a HUD-pool moby's w is its record's bytes, not
+# the lerped screen position it draws at). The floors
 # default to 1, shadowed and shd_deferred to 0.
 #
 # Usage: tests/harness/check_late_switch_subtick.sh [--game SLUG]
