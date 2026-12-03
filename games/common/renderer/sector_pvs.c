@@ -188,6 +188,47 @@ void sector_pvs_pairs(const uint8_t nb[SECTOR_PVS_RING][256], const uint8_t open
     }
 }
 
+/** @brief Returns the corner blocks around the centre cell that hold the ring point `k`, one bit per block.
+ *
+ * Block c (bit c) takes the +1 side on x when c bit 2 is set, on y with bit
+ * 1, on z with bit 0, else the -1 side; a 0 offset lies in both blocks of
+ * its axis.
+ * @param k The ring index.
+ * @return The block mask. */
+static uint32_t spvs_corner_mask(int k) {
+    const int d[3] = { k / 9 - 1, (k / 3) % 3 - 1, k % 3 - 1 };
+    uint32_t m = 0;
+    for (uint32_t c = 0; c < 8u; c++) {
+        int in = 1;
+        for (int a = 0; a < 3; a++) in &= d[a] == 0 || d[a] == (((c >> (2 - a)) & 1u) ? 1 : -1);
+        m |= (uint32_t)in << c;
+    }
+    return m;
+}
+
+int sector_pvs_corner(const uint8_t nb[SECTOR_PVS_RING][256], uint32_t n, uint8_t out[256]) {
+    if (n > 256u) n = 256u;
+    uint8_t cnt[256][8];   /* the listing points of each sector in each corner block */
+    memset(cnt, 0, sizeof cnt);
+    for (int k = 0; k < SECTOR_PVS_RING; k++) {
+        if (k == SECTOR_PVS_CENTRE) continue;
+        const uint32_t m = spvs_corner_mask(k);
+        for (uint32_t c = 0; c < 8u; c++) {
+            if (!(m & (1u << c))) continue;
+            for (uint32_t i = 0; i < n; i++) cnt[i][c] += nb[k][i] != 0;
+        }
+    }
+    int added = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        int hit = 0;
+        for (int c = 0; c < 8; c++) hit |= cnt[i][c] >= SECTOR_PVS_CORNER_MIN;
+        if (!hit || out[i]) continue;
+        out[i] = 0xFF;
+        added++;
+    }
+    return added;
+}
+
 int sector_pvs_tree_refresh(sector_pvs_tree_t* T, struct CPUState* cpu, uint32_t ptr) {
     const uint32_t flag = game_layout.env.base ? cpu->read_word(game_layout.env.base + 0x10u) : 0u;
     const uint32_t size = (ptr >= 0x80000004u) ? cpu->read_word(ptr - 4u) : 0u;
@@ -224,6 +265,31 @@ int sector_pvs_tree_refresh(sector_pvs_tree_t* T, struct CPUState* cpu, uint32_t
     return 1;
 }
 
+/** @brief Computes C' at a position: the verdict, the opposite-pair admissions and the rules F enables, minus the exempt and plus the include sectors.
+ * @param F The filled state; receives cur and the rules' added counts.
+ * @param T The tree snapshot, with a tree.
+ * @param p The tick camera position, world units.
+ * @param n The sector count, at most 256.
+ * @param base The game's verdict, 0xFF per visible sector. */
+static void spvs_filled_compute(sector_pvs_filled_t* F, const sector_pvs_tree_t* T, const int32_t p[3], uint32_t n,
+                                const uint8_t base[256]) {
+    uint8_t nb[SECTOR_PVS_RING][256], open[SECTOR_PVS_RING];
+    memcpy(F->cur, base, sizeof F->cur);
+    sector_pvs_ring(T->b, T->len, 0, p, nb, open);
+    sector_pvs_pairs((const uint8_t (*)[256])nb, open, 1, n, F->cur);
+    F->col_added = F->column ? sector_pvs_column(T->b, T->len, 0, p, n, F->cur) : -1;
+    F->leaf_added = F->leaf ? sector_pvs_leaf_ring(T->b, T->len, 0, p, n, F->cur) : -1;
+    F->corner_added = F->corner ? sector_pvs_corner((const uint8_t (*)[256])nb, n, F->cur) : -1;
+    F->exempt_dropped = 0;
+    for (uint32_t i = 0; F->exempt_n && i < n; i++) {
+        if (!F->cur[i] || !F->exempt[i]) continue;
+        F->cur[i] = 0;
+        F->exempt_dropped++;
+    }
+    for (uint32_t i = 0; F->include_n && i < n; i++)
+        if (F->include[i]) F->cur[i] = 0xFF;
+}
+
 int sector_pvs_filled_step(sector_pvs_filled_t* F, const sector_pvs_tree_t* T, const int32_t p[3],
                            uint32_t n, const uint8_t base[256]) {
     const int32_t cell[3] = { p[0] >> 11, p[1] >> 11, p[2] >> 11 };
@@ -235,20 +301,7 @@ int sector_pvs_filled_step(sector_pvs_filled_t* F, const sector_pvs_tree_t* T, c
     /* The game's verdict changes only with the cell; recompute on a new cell
      * or tree, else the previous tick's C' is this tick's too. */
     if (!F->cur_ok || F->cur_gen != T->gen || memcmp(cell, F->cur_cell, sizeof cell)) {
-        uint8_t nb[SECTOR_PVS_RING][256], open[SECTOR_PVS_RING];
-        memcpy(F->cur, base, sizeof F->cur);
-        sector_pvs_ring(T->b, T->len, 0, p, nb, open);
-        sector_pvs_pairs((const uint8_t (*)[256])nb, open, 1, n, F->cur);
-        F->col_added = F->column ? sector_pvs_column(T->b, T->len, 0, p, n, F->cur) : -1;
-        F->leaf_added = F->leaf ? sector_pvs_leaf_ring(T->b, T->len, 0, p, n, F->cur) : -1;
-        F->exempt_dropped = 0;
-        for (uint32_t i = 0; F->exempt_n && i < n; i++) {
-            if (!F->cur[i] || !F->exempt[i]) continue;
-            F->cur[i] = 0;
-            F->exempt_dropped++;
-        }
-        for (uint32_t i = 0; F->include_n && i < n; i++)
-            if (F->include[i]) F->cur[i] = 0xFF;
+        spvs_filled_compute(F, T, p, n, base);
         memcpy(F->cur_cell, cell, sizeof cell);
         F->cur_gen = T->gen;
         F->cur_ok = 1;

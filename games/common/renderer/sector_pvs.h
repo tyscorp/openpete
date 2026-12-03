@@ -129,6 +129,27 @@ int sector_pvs_column(const uint8_t* b, uint32_t len, uint32_t tree, const int32
 int sector_pvs_leaf_ring(const uint8_t* b, uint32_t len, uint32_t tree, const int32_t p[3], uint32_t n,
                          uint8_t out[256]);
 
+/* The listing points sector_pvs_corner needs inside one corner block. */
+#define SECTOR_PVS_CORNER_MIN 3
+
+/** @brief Admits a sector that SECTOR_PVS_CORNER_MIN or more neighbour points inside one 2x2x2 corner block of cells list, whatever the opposite points list.
+ *
+ * A corner block is the 8 cells sharing one corner of the camera's cell,
+ * the camera's own cell among them; the ring has 8 such blocks. A sector
+ * that at least SECTOR_PVS_CORNER_MIN of a block's 7 other points list is
+ * one the region around that corner is authored to see, and the camera's
+ * cell touches that region, so the sector is admitted even where an
+ * opposite point is populated and omits it (the case sector_pvs_pairs
+ * leaves out). The test reads the ring of the camera's cell only, so its
+ * verdict is the same at every position inside the cell. An open point
+ * lists nothing (sector_pvs_ring zeroes it); the camera's own point never
+ * counts. `out` is only set, never cleared.
+ * @param nb The ring's lists, SECTOR_PVS_CENTRE the camera's own.
+ * @param n The sector count to test, at most 256.
+ * @param out The set to add to, 0xFF per admitted sector.
+ * @return The sectors set that `out` did not hold. */
+int sector_pvs_corner(const uint8_t nb[SECTOR_PVS_RING][256], uint32_t n, uint8_t out[256]);
+
 struct CPUState;
 
 /* A host copy of one PVS tree and the key it was taken under. */
@@ -169,6 +190,8 @@ typedef struct {
     int col_added;                /* the sectors the column added to C' at the last recompute (-1: gate closed) */
     int leaf;                     /* nonzero: C' also takes sector_pvs_leaf_ring */
     int leaf_added;               /* the sectors the leaf ring added to C' at the last recompute (-1: one-cell leaf) */
+    int corner;                   /* nonzero: C' also takes sector_pvs_corner */
+    int corner_added;             /* the sectors it added to C' at the last recompute (-1: off) */
     uint8_t exempt[256];          /* 0xFF: C' never holds the sector, whatever the verdict or the rules list */
     int exempt_n;                 /* the sectors exempt holds (0: none) */
     uint8_t include[256];         /* 0xFF: C' always holds the sector (the frustum test then decides) */
@@ -185,7 +208,8 @@ typedef struct {
  *
  * C' (`base` plus the opposite-pair admissions, an open partner agreeing,
  * plus sector_pvs_column's admissions when F->column is set and
- * sector_pvs_leaf_ring's when F->leaf is set) is recomputed
+ * sector_pvs_leaf_ring's when F->leaf is set, plus sector_pvs_corner's
+ * when F->corner is set) is recomputed
  * when the cell or the tree generation changed, minus the exempt sectors
  * and plus the include sectors (sector_pvs_filled_lists_env), else the
  * previous tick's C'

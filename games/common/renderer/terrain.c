@@ -9687,7 +9687,11 @@ static void tvis_calibrate(CPUState* cpu, const tvis_sphere* S, uint32_t list, u
  * below the camera's cell list when a cell 1 or 2 straight above it is open
  * (sector_pvs_column), and, when the camera's leaf spans more than one cell,
  * what the opposite pairs of the ring at that leaf's size admit
- * (sector_pvs_leaf_ring). U also holds every second-walk sector
+ * (sector_pvs_leaf_ring), and every sector that 3 or more of the points in
+ * one 2x2x2 corner block of cells around the camera's cell list, whatever
+ * their opposite points list (sector_pvs_corner); the corner test reads the
+ * camera cell's ring only, so C' does not change inside a cell. U also holds
+ * every second-walk sector
  * (sf_admit_second_walk) at every camera position. The sky draw applies the
  * same rule to the sky tree (cyclorama.c) and reports into this file's load
  * windows (terrain_sector_filled_note_sky). Everything here runs on the sim
@@ -9713,6 +9717,7 @@ static unsigned long s_sf_ticks OP_GUARDED_BY(sim), s_sf_computes OP_GUARDED_BY(
 static unsigned long s_sf_water OP_GUARDED_BY(sim);   /* the sectors sf_admit_second_walk added to U, run total */
 static unsigned long s_sf_col OP_GUARDED_BY(sim);     /* the sectors sector_pvs_column added to C', run total */
 static unsigned long s_sf_leaf OP_GUARDED_BY(sim);    /* the sectors sector_pvs_leaf_ring added to C', run total */
+static unsigned long s_sf_corner OP_GUARDED_BY(sim);  /* the sectors sector_pvs_corner added to C', run total */
 
 /* One load window: the canonical walks between two changes of (level,
  * sub-area). `notree` counts the walks that ran frustum because the level
@@ -9723,13 +9728,15 @@ static unsigned long s_sf_leaf OP_GUARDED_BY(sim);    /* the sectors sector_pvs_
  * to C' at a recompute, `col_walks` counts the recomputes where it added one
  * and `col_gates` those where a cell above the camera's was open; `leaf`,
  * `leaf_walks` and `leaf_gates` count sector_pvs_leaf_ring the same way, its
- * gate being a camera leaf of more than one cell. */
+ * gate being a camera leaf of more than one cell; `corner` and
+ * `corner_walks` count sector_pvs_corner the same way. */
 typedef struct {
     int32_t level, area;
     unsigned long walks, notree, ticks, computes, walks_differ, added, pred, pred_rej;
     unsigned long water, water_walks;   /* second-walk sectors added to U */
     unsigned long col, col_walks, col_gates;   /* column sectors added to C' */
     unsigned long leaf, leaf_walks, leaf_gates;   /* leaf-ring sectors added to C' */
+    unsigned long corner, corner_walks, corner_gates;   /* corner-block sectors added to C' */
     unsigned long sky, sky_computes, sky_differ, sky_added;   /* filled sky draws */
     unsigned long contain, contain_rej;   /* terrain_point_admitted answers and rejections */
 } sf_window_t;
@@ -9751,11 +9758,11 @@ static void sf_window_close(void) OP_REQUIRES(sim) {
                     "computes=%lu walks_differ=%lu added=%lu pred=%lu pred_rejected=%lu sky=%lu "
                     "sky_computes=%lu sky_differ=%lu sky_added=%lu contain=%lu contain_rejected=%lu water=%lu "
                     "water_walks=%lu col=%lu col_walks=%lu col_gates=%lu leaf=%lu leaf_walks=%lu leaf_gates=%lu "
-                    "engaged=%d\n",
+                    "corner=%lu corner_walks=%lu engaged=%d\n",
             openpete_frame, w->level, w->area, w->walks, w->notree, w->ticks, w->computes,
             w->walks_differ, w->added, w->pred, w->pred_rej, w->sky, w->sky_computes, w->sky_differ,
             w->sky_added, w->contain, w->contain_rej, w->water, w->water_walks, w->col, w->col_walks,
-            w->col_gates, w->leaf, w->leaf_walks, w->leaf_gates, engaged);
+            w->col_gates, w->leaf, w->leaf_walks, w->leaf_gates, w->corner, w->corner_walks, engaged);
     s_sf_windows++;
     s_sf_windows_engaged += (unsigned long)engaged;
     s_sf_total.walks += w->walks; s_sf_total.notree += w->notree; s_sf_total.ticks += w->ticks;
@@ -9766,6 +9773,8 @@ static void sf_window_close(void) OP_REQUIRES(sim) {
     s_sf_total.water += w->water; s_sf_total.water_walks += w->water_walks;
     s_sf_total.col += w->col; s_sf_total.col_walks += w->col_walks; s_sf_total.col_gates += w->col_gates;
     s_sf_total.leaf += w->leaf; s_sf_total.leaf_walks += w->leaf_walks; s_sf_total.leaf_gates += w->leaf_gates;
+    s_sf_total.corner += w->corner; s_sf_total.corner_walks += w->corner_walks;
+    s_sf_total.corner_gates += w->corner_gates;
     s_sf_win_open = 0;
 }
 
@@ -9779,13 +9788,13 @@ static void sf_exit_report(void) {
     fprintf(stderr, "sector-filled: windows=%lu engaged=%lu walks=%lu notree=%lu ticks=%lu computes=%lu "
                     "refreshes=%lu unions=%lu walks_differ=%lu added=%lu pred=%lu pred_rejected=%lu sky=%lu "
                     "sky_computes=%lu sky_differ=%lu sky_added=%lu water=%lu water_walks=%lu col=%lu col_walks=%lu "
-                    "col_gates=%lu leaf=%lu leaf_walks=%lu leaf_gates=%lu\n",
+                    "col_gates=%lu leaf=%lu leaf_walks=%lu leaf_gates=%lu corner=%lu corner_walks=%lu\n",
             s_sf_windows, s_sf_windows_engaged, s_sf_total.walks, s_sf_total.notree, s_sf_total.ticks,
             s_sf_total.computes, s_sf_refreshes, s_sf_unions, s_sf_total.walks_differ, s_sf_total.added,
             s_sf_total.pred, s_sf_total.pred_rej, s_sf_total.sky, s_sf_total.sky_computes,
             s_sf_total.sky_differ, s_sf_total.sky_added, s_sf_total.water, s_sf_total.water_walks,
             s_sf_total.col, s_sf_total.col_walks, s_sf_total.col_gates, s_sf_total.leaf,
-            s_sf_total.leaf_walks, s_sf_total.leaf_gates);
+            s_sf_total.leaf_walks, s_sf_total.leaf_gates, s_sf_total.corner, s_sf_total.corner_walks);
 }
 
 /** @brief Opens a new load window when the level or sub-area differs from the open one's, closing that first; counts the walk.
@@ -9897,6 +9906,7 @@ static void sf_tick(CPUState* cpu, uint32_t sectorCnt) OP_REQUIRES(sim) {
     s_sf_win.ticks++;
     s_sf.column = 1;
     s_sf.leaf = 1;
+    s_sf.corner = 1;
     const int r = sector_pvs_filled_step(&s_sf, &s_sf_tree, p, n, v);
     const int water = sf_admit_second_walk(cpu, n);
     s_sf_water += (unsigned long)water;
@@ -9907,6 +9917,8 @@ static void sf_tick(CPUState* cpu, uint32_t sectorCnt) OP_REQUIRES(sim) {
         s_sf_win.computes++;
         sf_note_rule(s_sf.col_added, &s_sf_col, &s_sf_win.col, &s_sf_win.col_walks, &s_sf_win.col_gates);
         sf_note_rule(s_sf.leaf_added, &s_sf_leaf, &s_sf_win.leaf, &s_sf_win.leaf_walks, &s_sf_win.leaf_gates);
+        sf_note_rule(s_sf.corner_added, &s_sf_corner, &s_sf_win.corner, &s_sf_win.corner_walks,
+                     &s_sf_win.corner_gates);
     }
     if (r & SECTOR_PVS_UNIONED) s_sf_unions++;
     int added = 0;
@@ -9919,9 +9931,9 @@ static void sf_tick(CPUState* cpu, uint32_t sectorCnt) OP_REQUIRES(sim) {
     const char* e = op_envrow_get("OPENPETE_SECTOR_FILLED_CENSUS");
     if (e && *e && *e != '0' && (s_sf_ticks % 300u) == 1u)
         fprintf(stderr, "[sector-filled] frame=%u ticks=%lu computes=%lu refreshes=%lu "
-                        "unions=%lu walks_differ=%lu added=%lu water=%lu water_now=%d col=%lu leaf=%lu gen=%u\n",
+                        "unions=%lu walks_differ=%lu added=%lu water=%lu water_now=%d col=%lu leaf=%lu corner=%lu gen=%u\n",
                 openpete_frame, s_sf_ticks, s_sf_computes, s_sf_refreshes, s_sf_unions,
-                s_sf_walks_differ, s_sf_added, s_sf_water, water, s_sf_col, s_sf_leaf, s_sf_tree.gen);
+                s_sf_walks_differ, s_sf_added, s_sf_water, water, s_sf_col, s_sf_leaf, s_sf_corner, s_sf_tree.gen);
 }
 
 void terrain_sector_filled_note_sky(int computed, int added) OP_REQUIRES(sim) {
@@ -9982,9 +9994,11 @@ int terrain_sector_admitted(uint32_t i) OP_REQUIRES(sim) {
  * 26 neighbours), C (pairs that both list a sector) and C' (as C, an open
  * partner agreeing), with each extra sector's Chebyshev lattice distance to
  * the nearest listing point and, for a sector only D1 admits, the listing
- * neighbours' direction. =cal prints a [secvis-cal] line per walk instead.
+ * neighbours' direction, and RK / RK_out: the sectors sector_pvs_corner adds
+ * beyond C2 inside and outside the frustum (flag k). =cal prints a [secvis-cal] line per walk instead.
  * OPENPETE_SECTOR_VIS_SWEEP=<vbl> prices V, C, C', D1 and the column rule
- * (sector_pvs_column) and the leaf ring (sector_pvs_leaf_ring), each as cells
+ * (sector_pvs_column), the leaf ring (sector_pvs_leaf_ring) and the corner
+ * blocks (sector_pvs_corner), each as cells
  * changed and sectors added, over every cell of
  * the level's tree once ([secvis-sweep], [secvis-edge]). OPENPETE_SECVIS_OWNER=1
  * keys the effect pools ([secvis-owner]). Reads guest RAM only; never
@@ -9995,6 +10009,7 @@ int terrain_sector_admitted(uint32_t i) OP_REQUIRES(sim) {
 /* The census sets at the presented camera. */
 typedef struct {
     uint8_t g[256], v[256], d1[256], cl[256], c2[256], dist[256];
+    uint8_t rk[256];   /* C2 plus sector_pvs_corner */
     uint8_t nb[SECTOR_PVS_RING][256], open[SECTOR_PVS_RING];
     int32_t p[3], tick[3];
     int cal, nopen;
@@ -10063,6 +10078,8 @@ static int secvis_compute(CPUState* cpu, uint32_t n, secvis_sets_t* R) OP_REQUIR
     sector_pvs_pairs((const uint8_t (*)[256])R->nb, R->open, 0, n, R->cl);
     memcpy(R->c2, R->v, 256);
     sector_pvs_pairs((const uint8_t (*)[256])R->nb, R->open, 1, n, R->c2);
+    memcpy(R->rk, R->c2, 256);
+    sector_pvs_corner((const uint8_t (*)[256])R->nb, n, R->rk);
     secvis_distance(R->p, R->v, R->dist);
     return 0;
 }
@@ -10100,27 +10117,31 @@ static void secvis_dir(CPUState* cpu, const tvis_sphere* S, const secvis_sets_t*
  * @param n The guest sector count, at most 256.
  * @param R The sets. */
 static void secvis_print(CPUState* cpu, const tvis_sphere* S, uint32_t n, const secvis_sets_t* R) {
-    int nf = 0, nv = 0, nd = 0, nc = 0, nc2 = 0, tickdiff = 0;
+    int nf = 0, nv = 0, nd = 0, nc = 0, nc2 = 0, tickdiff = 0, rk[2] = { 0, 0 };
     char buf[8192];
     size_t o = 0;
     buf[0] = 0;
     for (uint32_t i = 0; i < n; i++) {
         tickdiff += (R->g[i] != 0) != (R->v[i] != 0);
-        if (!tvis_sphere_in(cpu, S, i)) continue;
+        const int in = tvis_sphere_in(cpu, S, i) != 0;
+        rk[in] += R->rk[i] && !R->c2[i];
+        if (!in) continue;
         nf++;
         nv += R->v[i] != 0;
         nd += R->d1[i] != 0;
         nc += R->cl[i] != 0;
         nc2 += R->c2[i] != 0;
         if (R->v[i] || o >= sizeof buf - 64) continue;
-        o += (size_t)snprintf(buf + o, sizeof buf - o, " %u:%u%s%s%s", i, R->dist[i],
-                              R->d1[i] ? "d" : "", R->cl[i] ? "c" : "", R->c2[i] ? "2" : "");
+        o += (size_t)snprintf(buf + o, sizeof buf - o, " %u:%u%s%s%s%s", i, R->dist[i],
+                              R->d1[i] ? "d" : "", R->cl[i] ? "c" : "", R->c2[i] ? "2" : "",
+                              R->rk[i] && !R->c2[i] ? "k" : "");
         if (R->d1[i] && !R->c2[i]) secvis_dir(cpu, S, R, i, buf, sizeof buf, &o);
     }
     fprintf(stderr, "[secvis] frame=%u cam=(%d,%d,%d) tick=(%d,%d,%d) sectors=%u cal_mismatch=%d "
-                    "tick_vs_present=%d self_open=%d open_nbrs=%d F=%d V=%d D1=%d C=%d C2=%d extra:%s\n",
+                    "tick_vs_present=%d self_open=%d open_nbrs=%d F=%d V=%d D1=%d C=%d C2=%d RK=%d RK_out=%d "
+                    "extra:%s\n",
             openpete_frame, R->p[0], R->p[1], R->p[2], R->tick[0], R->tick[1], R->tick[2], n,
-            R->cal, tickdiff, R->open[SECTOR_PVS_CENTRE], R->nopen, nf, nv, nd, nc, nc2, buf);
+            R->cal, tickdiff, R->open[SECTOR_PVS_CENTRE], R->nopen, nf, nv, nd, nc, nc2, rk[1], rk[0], buf);
 }
 
 /** @brief Prints one [secvis-cal] line: the host lookup at the guest's draw-time position against the guest's verdict.
@@ -10169,6 +10190,10 @@ typedef struct {
     int col_max;
     long leaf_cells;              /* cells where sector_pvs_leaf_ring adds to those and the column's */
     double leaf_added;            /* the sectors it adds there */
+    long corner_cells;            /* cells where sector_pvs_corner adds to all of those */
+    double corner_added;          /* the sectors it adds there */
+    int corner_max;
+    long v_diff;                  /* cells whose own list differs after the rules ran (must stay 0) */
 } secvis_sweep_sums_t;
 
 /** @brief Returns the id of `vis` in the interned lists, adding it when new (0 when the table is full).
@@ -10251,10 +10276,10 @@ static void secvis_sweep_rank(secvis_sweep_sums_t* S, int no, int sec, const int
  * @param v The cell's list.
  * @param cp The cell's pair admissions, an open partner agreeing.
  * @param n The sector count, at most 256.
- * @param S The sums, accumulated. */
+ * @param S The sums, accumulated.
+ * @param b Receives V, the pair admissions, the water sectors and both rules' admissions. */
 static void secvis_sweep_column(const int c[3], const uint8_t v[256], const uint8_t cp[256], uint32_t n,
-                                secvis_sweep_sums_t* S) OP_REQUIRES(sim) {
-    uint8_t b[256];
+                                secvis_sweep_sums_t* S, uint8_t b[256]) OP_REQUIRES(sim) {
     for (int i = 0; i < 256; i++) b[i] = v[i] | cp[i] | S->water[i];
     const int32_t q[3] = { c[0] * SECTOR_PVS_CELL + 1024, c[1] * SECTOR_PVS_CELL + 1024,
                            c[2] * SECTOR_PVS_CELL + 1024 };
@@ -10267,6 +10292,22 @@ static void secvis_sweep_column(const int c[3], const uint8_t v[256], const uint
     const int leaf = sector_pvs_leaf_ring(s_sf_tree.b, s_sf_tree.len, 0, q, n, b);
     S->leaf_cells += leaf > 0;
     S->leaf_added += leaf > 0 ? leaf : 0;
+}
+
+/** @brief Counts what sector_pvs_corner adds at a cell beyond its other admissions.
+ * @param nb The cell's ring.
+ * @param n The sector count, at most 256.
+ * @param b The cell's other admissions.
+ * @param S The sums, accumulated. */
+static void secvis_sweep_corner(const uint8_t nb[SECTOR_PVS_RING][256], uint32_t n, const uint8_t b[256],
+                                secvis_sweep_sums_t* S) {
+    uint8_t r[256];
+    memcpy(r, b, sizeof r);
+    const int added = sector_pvs_corner(nb, n, r);
+    if (added <= 0) return;
+    S->corner_cells++;
+    S->corner_added += added;
+    if (added > S->corner_max) S->corner_max = added;
 }
 
 /** @brief Prices one non-open cell: |V| and C, C', D1 minus V, the open-only admissions, the edge rank.
@@ -10295,7 +10336,11 @@ static void secvis_sweep_cell(const secvis_lattice_t* L, const int c[3], uint32_
     }
     S->v += nv; S->c += nc; S->c2 += nc2; S->d1 += nd; S->open_only += no;
     S->cells++;
-    secvis_sweep_column(c, v, cp, n, S);
+    uint8_t v0[256], b[256];
+    memcpy(v0, v, sizeof v0);
+    secvis_sweep_column(c, v, cp, n, S, b);
+    secvis_sweep_corner((const uint8_t (*)[256])nb, n, b, S);
+    S->v_diff += memcmp(v0, v, sizeof v0) != 0;
     S->cells_c2 += nc2 > nc;
     S->cells_d1 += nd > 0;
     if (first_no >= 0) secvis_sweep_rank(S, no, first_no, c);
@@ -10350,11 +10395,12 @@ static void secvis_sweep(CPUState* cpu, const tvis_sphere* T, uint32_t sectorCnt
         fprintf(stderr, "[secvis-sweep] level=0 sectors=%u tree=%u lists=%d%s maxidx=%d points=%ld open=%ld "
                         "cells=%ld mean|V|=%.2f mean|C\\V|=%.3f mean|C'\\V|=%.3f mean|D1\\V|=%.3f "
                         "mean_open_only=%.3f cells_C'>C=%ld cells_D1>V=%ld col_cells=%ld col_added=%.0f "
-                        "col_max=%d leaf_cells=%ld leaf_added=%.0f\n",
+                        "col_max=%d leaf_cells=%ld leaf_added=%.0f corner_cells=%ld corner_added=%.0f "
+                        "corner_max=%d v_diff=%ld\n",
                 sectorCnt, s_sf_tree.len, L.nl - 1, L.nl >= SW_MAXL ? "(cap)" : "", L.maxidx,
                 (long)SW_N * SW_N * SW_N, L.open, S.cells, S.v / cells, S.c / cells, S.c2 / cells,
                 S.d1 / cells, S.open_only / cells, S.cells_c2, S.cells_d1, S.col_cells, S.col_added, S.col_max,
-                S.leaf_cells, S.leaf_added);
+                S.leaf_cells, S.leaf_added, S.corner_cells, S.corner_added, S.corner_max, S.v_diff);
         secvis_sweep_edges(cpu, T, &S);
     }
     free(L.id); free(L.lists); free(L.hash);
