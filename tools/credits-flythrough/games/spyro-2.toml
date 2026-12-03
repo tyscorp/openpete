@@ -101,5 +101,8 @@ env = { OPENPETE_HIDE_CLASSES = "500,525" }
 
 [[scene]]
 level = "cloud_temples"
-# the door block the path flies through (class 30) hidden
-env = { OPENPETE_HIDE_CLASSES = "30" }
+# the door block the path flies through (class 30) hidden; the gabled door
+# (class 31, moby 40 at (130560, 69632, 19968)) filling the view at keys 4-16
+# hidden, as the credits show the doorway open; class 31's other two
+# instances change no pixel at every fourth key 20-932
+env = { OPENPETE_HIDE_CLASSES = "30,31" }
