@@ -236,6 +236,10 @@ glimmer@sphere4x3 | pos=(29329, 38785, 9174) yaw=1183 pitch=249 | | --aspect 4:3
 # full-size lower in the next; the intermediate leg draws them along the
 # game's own keyframe blend between the two.
 skelos_badlands@wizardfx | pos=(95730, 55975, 28402) yaw=86 pitch=69
+# skelos_badlands Lava Toad seen from below the ledge it stands on: the moby's
+# base draws over the ledge's top face, which true depth puts in front;
+# OPENPETE_TERRAIN_OT_BIAS=0 hides it.
+skelos_badlands@toad-below | pos=(125074, 73399, 28646) yaw=-1806 pitch=-177
 # autumn_plains@notch: at the corner of the paved aqueduct's tan rim a stone
 # wall face farther from the camera (view-Z 4126) hides the nearer rim face
 # (view-Z 3691-3891), cutting a notch into the rim; the PSX paints the same
