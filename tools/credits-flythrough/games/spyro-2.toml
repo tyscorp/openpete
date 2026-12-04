@@ -99,8 +99,9 @@ env = { OPENPETE_HIDE_CLASSES = "50", OPENPETE_VIDEO_OPEN_PANIM = "1" }
 level = "shady_oasis"
 # the credits terrain is Shady Oasis translated: level = credits + 5120 camera units in x
 offset = [5120, 0, 0]
-# the barred gate (classes 500, 525) hidden
-env = { OPENPETE_HIDE_CLASSES = "500,525" }
+# the barred gate (classes 500, 525) hidden; frustum sector visibility, as
+# the filled set pops sectors in along this path
+env = { OPENPETE_HIDE_CLASSES = "500,525", OPENPETE_SECTOR_VISIBILITY = "frustum" }
 
 [[scene]]
 level = "cloud_temples"
