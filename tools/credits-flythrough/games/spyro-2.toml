@@ -38,6 +38,8 @@ fade_ticks = 16
 fade_grey = 16
 music_fade_out = 4.0  # the 343.5 s music cut at the video end with a 4 s fade-out
 crf = 14
+# 10-bit master: an 8-bit encode merges the cyclorama gradients into wide bands
+pix_fmt = "yuv420p10le"
 
 [music]
 end_sample = 9171036

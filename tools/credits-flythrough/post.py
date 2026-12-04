@@ -112,14 +112,23 @@ def video_graph(pieces, pcfg):
         parts.append(scene_filter(i, sc, l0, l1, pcfg))
     n = len(parts)
     fc = ";".join(parts) + ";" + "".join(f"[v{i}]" for i in range(n)) + \
-        f"concat=n={n}:v=1:a=0,setpts=N/({FPS}*TB),format=yuv420p[vout]"
+        f"concat=n={n}:v=1:a=0,setpts=N/({FPS}*TB),format={pix_fmt(pcfg)}[vout]"
     return ins, fc
 
 
+def pix_fmt(pcfg):
+    """The master's pixel format: the [post] table's pix_fmt, yuv420p when unset.
+
+    A 10-bit format (yuv420p10le) keeps the sub-level variation of the SSAA
+    capture in smooth gradients, which an 8-bit encode merges into wider bands."""
+    return pcfg.get("pix_fmt", "yuv420p")
+
+
 def x264(pcfg):
-    """The master's video encoder arguments."""
+    """The master's video encoder arguments; the High 10 profile for a 10-bit pixel format."""
+    profile = "high10" if "10" in pix_fmt(pcfg) else "high"
     return ["-r", str(FPS), "-c:v", "libx264", "-preset", "slow", "-crf", str(pcfg["crf"]),
-            "-profile:v", "high"]
+            "-profile:v", profile]
 
 
 def duration(path):
