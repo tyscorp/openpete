@@ -27,6 +27,9 @@ window = "3840x2160"
 ssaa = 4
 lod = "extended"
 use_bk2 = false       # no entry speech blocks the freecam
+# game flags added to every scene: the near-band translucent form at every
+# distance (no opaque-to-translucent pop on gems and the Glimmer crystals)
+args = ["--lod-translucent-far", "1"]
 
 [render.env]
 OPENPETE_D1 = "1"             # every moby passes the update gate, gems spin

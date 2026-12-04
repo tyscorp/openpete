@@ -46,7 +46,7 @@ def scene_argv(cfg, sc, a, out_dir, nkeys, conv):
     level = ["--skip-to-area", sc["level"]] if ":" in sc["level"] else ["--skip-to-level", sc["level"]]
     argv = ["--game", cfg["game"], "--no-config", "--disc", conv(a.disc or config.default_disc(cfg["game"])),
             "--renderer", "vk", "--window", a.window or r["window"], "--lod", r["lod"], "--no-card",
-            "--mute", "1", "--hide-player", "1"] + level
+            "--mute", "1", "--hide-player", "1"] + level + list(r.get("args", []))
     if r.get("use_bk2"):
         if not a.bk2:
             raise SystemExit(f"{cfg['game']} needs --bk2 (the speech movie: credits.py bk2)")
