@@ -191,7 +191,7 @@ static struct {
     unsigned  trimmed;                /* spans whose render-grid slot was pulled back to within a period of now */
     op_time_t anchor_age;             /* now - the span anchor at the last plan: 0 when anchored on now */
     op_time_t last_target;            /* the previous span's final display instant */
-    op_time_t last_slot;              /* the instant the next span continues after: a fill span's last slot, any other span's last target */
+    op_time_t last_slot;              /* the instant the next span continues after: a grid span's last slot, a free or greedy span's last target */
     int       phase;                  /* slots from the next span's first slot to its first scene (op_eager_span_place) */
     int       span_ns;                /* the open fill span's slot count */
     int       span_ns_lo;             /* floor(tick / slot period): the fewest slots a fill span of the tick takes */
@@ -512,15 +512,15 @@ typedef struct { op_time_t first, end, prev; int ns, cont; op_time_t slots[EAGER
  *
  * Raises span_end to first, puts first on the vblank lattice (no earlier than
  * EAGER_PUBLISH_LEAD_NS past now) when one is fitted, extends span_end by the
- * lag and, when the previous span's last_slot (a fill span's last
- * enumerated slot, any other span's last target) plus a period lies past
- * first, continues on the previous span's grid after that instant, keeping
- * only its phase when it lies past both the extended span_end and a period
- * past first (op_eager_span_continue_in), and records the old grid's
- * instant before first as the span's prev and whether the grid ran on
- * unbroken as cont. Consecutive fill spans thus tile the display slots; a
- * decimated even span's skipped tail slots are enumerated again by the
- * next span. The slots step period from first through span_end; a span holds at least
+ * lag and, when the previous span's last_slot (its last enumerated slot on
+ * a display grid, its last target on a free or greedy span) plus a period
+ * lies past first, continues on the previous span's grid after that
+ * instant, keeping only its phase when it lies past both the extended
+ * span_end and a period past first (op_eager_span_continue_in), and records
+ * the old grid's instant before first as the span's prev and whether the
+ * grid ran on unbroken as cont. Consecutive grid spans thus tile the display
+ * slots, and a decimated span's skipped tail slots are not enumerated again.
+ * The slots step period from first through span_end; a span holds at least
  * the slot at first. Reads s_eager.lag and s_eager.last_slot and writes
  * nothing else.
  * @param now The plan instant.
@@ -1029,7 +1029,8 @@ static op_time_t eager_span_count(int free_grid, int fill, int afford, op_time_t
  *
  * Runs after the span's scenes are placed and before the previous span's
  * books are reset, so the record carries this span's plan (the FILL flag,
- * and the scenes placed, s_eager.n) beside the previous span's cut flags, its
+ * and the scenes placed, s_eager.n, which a carried grid phase can leave one
+ * below ceil(ns / level)) beside the previous span's cut flags, its
  * published scene count, its spare, its capacity and its final planned
  * count (after any re-plan).
  * @param now The plan instant.
@@ -1138,12 +1139,12 @@ static void eager_prof_plan(op_time_t budget, int afford, int ns, op_time_t peri
  * cadence eager_fill_span's count; otherwise it moves the level
  * (eager_ladder_step). Records whether the span follows a stalled tick
  * start. Stores afford evenly spaced instants (policy 1), or otherwise the
- * slots op_eager_span_place chooses: under the fill cadence fill_k scenes on
- * one scene grid that runs on across fill spans, its phase restarted at 0
- * unless the span continues the previous span's grid; otherwise every
- * level-th slot from the span's first; in s_eager.target; sets last_target,
- * last_slot (where the next span continues: a fill span's last slot, any
- * other span's last target) and the free span's seed count (span_seed; eager_replan may change the count of
+ * slots of one scene grid that runs on across spans (op_eager_span_place):
+ * step fill_k over ns slots under the fill cadence, the level otherwise, its
+ * phase restarted at 0 unless the span continues the previous span's grid
+ * (a free span's always), in s_eager.target; sets last_target, last_slot
+ * (where the next span continues: a grid span's last slot, a free or greedy
+ * span's last target) and the free span's seed count (span_seed; eager_replan may change the count of
  * unproduced instants after the update VBL, never last_target), writes the
  * profiler counters (eager_prof_plan) and counts the span.
  * @param now Current time on the op_now() clock.
@@ -1208,10 +1209,10 @@ static void eager_plan(op_time_t now, op_time_t first, op_time_t period,
         for (int q = 0; q < k; q++) s_eager.target[s_eager.n++] = sp.first + (len * q) / k;
     } else {
         int slot[EAGER_MAX_TARGETS], tail = 0;
-        int phase = sp.cont ? s_eager.phase : 0;
+        int phase = sp.cont && !free_grid ? s_eager.phase : 0;
         s_eager.n = op_eager_span_place(ns, s_eager.level, s_eager.span_fill ? s_eager.fill_k : 0, &phase, slot, &tail);
         for (int q = 0; q < s_eager.n; q++) s_eager.target[q] = sp.slots[slot[q]];
-        s_eager.phase = phase;
+        s_eager.phase = free_grid ? 0 : phase;
         cont_at = sp.slots[tail];
         if (s_eager.span_fill) {   /* eager_fill_replan re-spreads the scenes over these slots */
             memcpy(s_eager.tslot, slot, sizeof(int) * (size_t)s_eager.n);
@@ -1232,8 +1233,9 @@ static void eager_plan(op_time_t now, op_time_t first, op_time_t period,
     s_eager.spare = 0;
     s_eager.stop = OP_EAGER_CUT_NONE;
     s_eager.last_target = s_eager.n ? s_eager.target[s_eager.n - 1] : 0;
-    /* A greedy span's instants lie off the grid: the next span continues after its last target. */
-    s_eager.last_slot = s_eager.policy == 1 ? s_eager.last_target : cont_at;
+    /* A free span's instants are its own (the re-plan reshapes them after its last kept one) and
+     * a greedy span's lie off the grid: the next span continues after the last target. */
+    s_eager.last_slot = (free_grid || s_eager.policy == 1) ? s_eager.last_target : cont_at;
     s_eager.span_seed = s_eager.n;
     s_eager.span_replanned = 0;
     eager_shed_unplanned(sp.first, sp.end, grid_period, period, ns);

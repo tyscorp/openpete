@@ -46,16 +46,13 @@
  * guard's remainder in the span's second window, must match the capacity;
  * the sum price of the whole budget is the control, which overcounts it.
  *
- * The spread rows are the fill cadence's slot placement
- * (op_eager_grid_spread) over consecutive spans: k scenes of ns slots for the
+ * The spread rows are the scene grid's slot placement
+ * (op_eager_span_place) over consecutive spans: k scenes of ns slots for the
  * named cases, for every k of every ns up to the ladder's bound, for k 1
  * to 6 over alternating 5/6- and 4/5-slot spans (165 and 144 Hz) from every
- * incoming phase, and identity at k = ns, with the previous placement (first and last slot kept,
- * the next span one slot after the last scene) as the control. The even
- * rows are the divisor ladder's placement (op_eager_span_place): every
- * level-th slot from slot 0 from any incoming phase, and a level-2 run of
- * 16- and 17-slot spans with fill spans between, with the scene grid whose
- * phase runs on across spans as the control; the fill
+ * incoming phase, the ladder's level 2 over 16- and 17-slot spans, and identity at k = ns, with
+ * the previous placement (first and last slot kept, the next span one slot
+ * after the last scene) as the control; the fill
  * count rows are its controller (op_eager_fill_step) against a fixed
  * capacity and through a stall, with the free span's count step as the
  * control.
@@ -1254,11 +1251,20 @@ static void test_spread(void)
     snprintf(what, sizeof what, "spread: every k of every ns up to %d over 3 spans (%d bad; first ns %d k %d)",
              OP_EAGER_LADDER_MAX_AFFORD, bad, first_ns, first_k);
     check(bad == 0, what);
-    /* Fill k = 2 at 120 Hz over 4- and 5-slot spans: each interval within 1 of its span's ns / 2. */
+    /* The ladder at level 2 on a 480 Hz run of 16- and 17-slot spans: every interval 2. */
     {
+        const int ns[8] = { 16, 17, 16, 16, 17, 16, 17, 16 }, k[8] = { 0 };
+        int n = spread_run(ns, k, 8, 2, 0, 0, pos, per);
+        int ok = spread_even(pos, n, 2, 1, seq, sizeof seq);
+        snprintf(what, sizeof what, "ladder: level 2 over 16/17-slot spans, every interval 2 (%s)", ok ? "yes" : seq);
+        check(ok, what);
+        n = spread_run(ns, k, 8, 2, 1, 0, pos, NULL);
+        ok = spread_even(pos, n, 2, 1, seq, sizeof seq);
+        check(!ok, "control: the previous continuation at level 2 over 16/17-slot spans has a 1-slot interval");
+        /* Fill k = 2 at 120 Hz over 4- and 5-slot spans: each interval within 1 of its span's ns / 2. */
         const int ns2[6] = { 4, 5, 4, 4, 5, 4 }, k2[6] = { 2, 2, 2, 2, 2, 2 };
-        const int n = spread_run(ns2, k2, 6, 1, 0, 0, pos, per);
-        const int ok = spread_even(pos, n, 5, 2, seq, sizeof seq);
+        n = spread_run(ns2, k2, 6, 1, 0, 0, pos, per);
+        ok = spread_even(pos, n, 5, 2, seq, sizeof seq);
         snprintf(what, sizeof what, "spread: 2 of 4 or 5 slots over 6 spans, intervals %s, each 2 or 3", seq);
         check(ok, what);
     }
@@ -1376,67 +1382,6 @@ static void test_spread_fractional(int print)
 {
     frac_row(5, 6, "165", print);
     frac_row(4, 5, "144", print);
-}
-
-/** @brief Return 1 when slot[0..n) is the divisor ladder's plan of an ns-slot span at level lvl: every lvl-th slot from slot 0.
- * @param slot The placed slots.
- * @param n Their count.
- * @param ns The span's slot count.
- * @param lvl The level.
- * @return 1 when the plan matches, else 0. */
-static int ladder_plan_is(const int *slot, int n, int ns, int lvl)
-{
-    int q = 0;
-    for (int s = 0; s < ns; s += lvl, q++)
-        if (q >= n || slot[q] != s) return 0;
-    return q == n;
-}
-
-/** @brief Check that an even span places every level-th slot from slot 0 and continues after its last scene from any incoming phase, across spans and after fill spans; the carried-phase ladder grid is the control. */
-static void test_even_place(void)
-{
-    char what[200];
-    int bad = 0, first_ns = 0, first_lvl = 0, first_ph = 0;
-    for (int ns = 1; ns <= OP_EAGER_LADDER_MAX_AFFORD; ns++)
-        for (int lvl = 1; lvl <= 8; lvl++)
-            for (int ph_in = 0; ph_in < 20; ph_in++) {
-                int slot[OP_EAGER_LADDER_MAX_AFFORD], ph = ph_in, tail = -1;
-                const int n = op_eager_span_place(ns, lvl, 0, &ph, slot, &tail);
-                const int ok = ladder_plan_is(slot, n, ns, lvl) && ph == 0 && tail == slot[n - 1];
-                if (!ok && !bad++) { first_ns = ns; first_lvl = lvl; first_ph = ph_in; }
-            }
-    snprintf(what, sizeof what, "even: every level-th slot from 0, phase 0, continue after the last scene, "
-             "every ns, level 1-8, phase 0-19 in (%d bad; first ns %d level %d phase %d)",
-             bad, first_ns, first_lvl, first_ph);
-    check(bad == 0, what);
-    /* A 480 Hz run at level 2 with fill spans between: the even spans plan master's slots and count, the
-     * timeline continuing after each even span's last scene; a fill span after an even one starts at slot 0. */
-    static const int ns[10] = { 16, 17, 16, 13, 15, 16, 17, 16, 17, 16 };
-    static const int k[10] = { 0, 0, 0, 11, 7, 0, 0, 0, 2, 0 };
-    int phase = 0, even_bad = 0, fill_bad = 0, ctl_differs = 0, ctl_phase = 0, prev_even = 1;
-    unsigned evens = 0, scenes = 0, master_scenes = 0;
-    for (int s = 0; s < 10; s++) {
-        int slot[OP_EAGER_LADDER_MAX_AFFORD], ctl[OP_EAGER_LADDER_MAX_AFFORD], tail = -1;
-        const int n = op_eager_span_place(ns[s], 2, k[s], &phase, slot, &tail);
-        if (!k[s]) {
-            evens++; scenes += (unsigned)n; master_scenes += (unsigned)(ns[s] + 1) / 2;
-            even_bad += !(ladder_plan_is(slot, n, ns[s], 2) && phase == 0 && tail == slot[n - 1]);
-            /* Control: the ladder on a scene grid whose phase runs on across spans. */
-            const int m = op_eager_grid_spread(ns[s], 2, 1, &ctl_phase, ctl);
-            ctl_differs += !ladder_plan_is(ctl, m, ns[s], 2);
-        } else {
-            fill_bad += n != k[s] || tail != ns[s] - 1 || (prev_even && slot[0] != 0);
-            ctl_phase = 0;
-        }
-        prev_even = !k[s];
-    }
-    snprintf(what, sizeof what, "even: level 2 over 16/17-slot spans with fill spans between, %u even spans plan "
-             "master's slots (%d differ), %u scenes against %u; fill spans %d bad",
-             evens, even_bad, scenes, master_scenes, fill_bad);
-    check(even_bad == 0 && fill_bad == 0 && scenes == master_scenes, what);
-    snprintf(what, sizeof what, "control: the carried-phase ladder grid differs from master's plan on %d of %u even spans",
-             ctl_differs, evens);
-    check(ctl_differs > 0, what);
 }
 
 /** @brief Return nonzero when iv is floor(ns / k) or ceil(ns / k), computed by integer division: the oracle of test_grid_replan_oracle.
@@ -2279,7 +2224,6 @@ int main(int argc, char **argv)
     test_cost_ema(argc > 1 && !strcmp(argv[1], "replay"));
     test_spread();
     test_spread_fractional(argc > 1 && !strcmp(argv[1], "replay"));
-    test_even_place();
     test_grid_replan();
     test_grid_replan_oracle(argc > 1 && !strcmp(argv[1], "oracle"));
     test_grid_replan_spans(argc > 1 && !strcmp(argv[1], "oracle"));

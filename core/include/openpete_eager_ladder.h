@@ -453,8 +453,8 @@ static inline op_eager_cut_t op_eager_seed_view(op_eager_cut_t cause, int seed, 
  * deadline cut removes scenes from the span's tail, and a cut of a last
  * scene that sat before a skipped slot would leave a three-slot hole. The fill cadence passes num = ns and den
  * = k: k scenes take the span (q = k lands on phase + ns) and the phase
- * carries unchanged. A step of L slots is num = L and den = 1: the span
- * holds the steps of L that fit after the phase. phase is first
+ * carries unchanged. The divisor ladder at level L passes num = L and den =
+ * 1: the span holds the steps of L that fit after the phase. phase is first
  * lowered to floor(num / den) - 1, which a change of step can leave it above
  * (a higher phase plans fewer than k scenes), and to ns - 1, so the span
  * holds at least its canonical scene. While no clamp applies, consecutive
@@ -596,37 +596,29 @@ static inline int op_eager_grid_replan(int *slot, int i, int n, int m, int ns, i
     return i + r;
 }
 
-/** @brief Place a grid span's scenes and return their count: fill_k scenes on the carried scene grid, or every level-th slot from slot 0.
+/** @brief Place a grid span's scenes on one scene grid that runs on across spans and return their count: fill_k scenes, or every level-th slot.
  *
- * A fill span (fill_k at least 1) places fill_k scenes on one grid of step
- * ns / fill_k slots that runs on from the previous span
- * (op_eager_grid_spread, *phase carried), and *tail receives ns - 1: the
- * next span continues after the span's last slot, so consecutive fill spans
- * tile the slots. Otherwise (fill_k 0: the divisor ladder, or a free span)
- * the scenes take slots 0, level, 2 * level, ... below ns, *phase receives
- * 0 and *tail the last scene's slot: the next span continues after the last
- * scene, so the slots a decimated span skips at its tail are enumerated
- * again by the next span.
+ * The step is ns / fill_k slots on a fill span (fill_k at least 1) and
+ * level slots otherwise (fill_k 0: the divisor ladder, or a free span), on
+ * the grid of op_eager_grid_spread with *phase carried, and *tail receives
+ * ns - 1: the next span continues after the span's last slot, so
+ * consecutive spans tile the slots and the slots a decimated span skips at
+ * its tail are not enumerated again. A change of level lowers the carried
+ * phase to level - 1, and a phase above 0 can leave the span one scene
+ * below ceil(ns / level).
  * @param ns The span's slot count, at least 1.
  * @param level The divisor ladder's level where fill_k is 0, raised to 1 when below it.
  * @param fill_k The fill cadence's scene count, or 0 for every level-th slot.
- * @param phase The slot of the span's first scene, read on a fill span; receives the next span's.
+ * @param phase The slot of the span's first scene; receives the next span's.
  * @param slot Receives the scenes' slots, ascending; room for ns.
  * @param tail Receives the slot the next span continues after.
  * @return The number of scenes, 1 to ns. */
 static inline int op_eager_span_place(int ns, int level, int fill_k, int *phase, int *slot, int *tail)
 {
     if (ns < 1) ns = 1;
-    if (fill_k > 0) {
-        *tail = ns - 1;
-        return op_eager_grid_spread(ns, ns, fill_k, phase, slot);
-    }
     if (level < 1) level = 1;
-    int k = 0;
-    for (int s = 0; s < ns; s += level) slot[k++] = s;
-    *phase = 0;
-    *tail = slot[k - 1];
-    return k;
+    *tail = ns - 1;
+    return fill_k > 0 ? op_eager_grid_spread(ns, ns, fill_k, phase, slot) : op_eager_grid_spread(ns, level, 1, phase, slot);
 }
 
 /** @brief Return the scenes a fill span plans on a display grid of ns slots: the count controller's plan of min(afford, ns), at most ns.
