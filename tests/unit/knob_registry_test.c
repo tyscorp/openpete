@@ -101,6 +101,7 @@ static int   s_native_vsnap  = 0;
 static int   s_native_rquant = 0;
 static int   s_native_dither = 0;
 static int   s_native_texmap = 0;
+static int   s_native_ltfar  = 0;
 
 bool   openpete_native_render_enabled(void)    { return s_native_up; }
 void   openpete_native_set_aspect(float a)     { s_native_aspect = (a > 0.0f) ? a : 0.0f; }
@@ -112,6 +113,8 @@ void   openpete_native_set_resolution(int packed) { s_native_resolution = packed
 int    openpete_native_get_resolution(void)    { return s_native_resolution; }
 void   openpete_native_set_vsync(int on)       { s_native_vsync = on ? 1 : 0; }
 int    openpete_native_get_vsync(void)         { return s_native_vsync; }
+void   openpete_native_set_lod_translucent_far(int on) { s_native_ltfar = on ? 1 : 0; }
+int    openpete_native_get_lod_translucent_far(void)   { return s_native_ltfar; }
 void   openpete_native_set_perf_stats(int level) { s_native_showfps = level; }
 static int s_native_perf_anchor = 0;
 void   openpete_native_set_perf_anchor(int a) { s_native_perf_anchor = a; }
