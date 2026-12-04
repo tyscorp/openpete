@@ -330,6 +330,8 @@ enum { OP_ROLE_LIST(OP_ROLE_ENUM_) };
     ROW("c:glow.c@F@glow_apply_options", "init:feature_module_t", "sim") /* thread-roles: feature module callback, run by the host loop on the thread holding sim */ \
     ROW("c:kf_anim_ctl.c@F@kfa_apply_options", "init:feature_module_t", "sim") /* thread-roles: feature module callback, run by the host loop on the thread holding sim */ \
     ROW("c:levelwarp.c@F@levelwarp_apply_options", "init:feature_module_t", "sim") /* thread-roles: feature module callback, run by the host loop on the thread holding sim */ \
+    ROW("c:video_unlocks.c@F@vu_apply_options", "init:feature_module_t", "sim") /* thread-roles: feature module callback, run by the host loop on the thread holding sim */ \
+    ROW("c:video_unlocks.c@F@vu_on_builder", "init:feature_dispatch_entry_t", "sim") /* thread-roles: guest dispatch hook, run on the game fiber */ \
     ROW("c:moby.c@F@moby_apply_options", "init:feature_module_t", "sim") /* thread-roles: feature module callback, run by the host loop on the thread holding sim */ \
     ROW("c:moby_update_all.c@F@mua_apply_options", "init:feature_module_t", "sim") /* thread-roles: feature module callback, run by the host loop on the thread holding sim */ \
     ROW("c:particles.c@F@particles_apply_options", "init:feature_module_t", "sim") /* thread-roles: feature module callback, run by the host loop on the thread holding sim */ \

@@ -2876,6 +2876,11 @@ static const knob_desc_t g_builtin_debug[] = {
         "1 = with OPENPETE_D1, the companion's class stays off the moby "
         "update list, so Sparx and his sparkles and glow are absent. Without "
         "OPENPETE_D1 it changes nothing and a warning says so."),
+    ENVROW_LATCHED("VIDEO_UNLOCKS", "Debug", "",
+        "Comma list of progress-table entry indices 0 to 38 (Spyro 2): each "
+        "entry's flag is set before every moby update, as the game sets it "
+        "on the event; 13 is Crush defeated, which turns Summer Forest's "
+        "banners to Avalar's. For the credits fly-through video."),
     ENVROW_LATCHED("VIDEO_OPEN_PANIM", "Debug", "",
         "Comma list of keyframe animation ids (Spyro 2 and 3): each "
         "animated sector (door) with that id that rests at keyframe 0 is "

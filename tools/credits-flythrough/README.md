@@ -109,6 +109,7 @@ state, so a clip recorded with them is not a replay of the unmodified game:
 | `OPENPETE_D1` | 2, 3 | every moby passes the update-list gate each tick (gems spin at any range) |
 | `OPENPETE_VIDEO_ZOE_NEAR` | 3 | Zoe's distance reads take the near branch |
 | `OPENPETE_VIDEO_NOSPARX` | 2 | with `OPENPETE_D1`, class 0x78 off the update list (no Sparx sparkles or glow) |
+| `OPENPETE_VIDEO_UNLOCKS` | 2 | progress-table entries by index set before every moby update; 13 = Crush defeated (Summer Forest's Avalar banners) |
 | `OPENPETE_VIDEO_OPEN_PANIM` | 2, 3 | keyframe-animated sectors (doors) by id run open once from keyframe 0 |
 | `OPENPETE_VIDEO_HOME_PANIM` | 2, 3 | keyframe-animated sectors by id sent to keyframe 0 and held there |
 | `OPENPETE_VIDEO_HIDE_FACES` | 2, 3 | terrain faces made degenerate before each keyframe walk: `SEC` (every face), `SEC/h` or `SEC/l` (every HP or LP face), `SEC/h/F`, `SEC/h/A-B` |
