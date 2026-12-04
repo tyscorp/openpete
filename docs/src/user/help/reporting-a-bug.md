@@ -6,8 +6,8 @@
 [bug report](glossary.md#bug-report) zip.
 Nothing is uploaded: you send the file, with what happened (the level,
 what you did, what you expected, and what you saw instead). The dev
-overlay's **Bug report** row has a **Write** button
-<!-- id: knob:bug_report home --> that writes the same zip.
+overlay's **Report bug** button, beside **Save settings**,
+<!-- id: knob:bug_report home --> writes the same zip.
 
 ### What it holds
 

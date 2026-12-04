@@ -68,8 +68,8 @@ screenshots folder ([File locations](../help/file-locations.md)).
 
 The image is the native renderer's output: widescreen, mods and the in-game
 overlays it draws are in it. The dev overlay panel is not. The dev overlay's
-**Screenshot** row has a **Save PNG** button <!-- id: knob:screenshot home -->
-that takes the same screenshot.
+**Screenshot** button, beside **Save settings**,
+<!-- id: knob:screenshot home --> takes the same screenshot.
 
 The log line for the shot ends in `key=N`; `--screenshot-on-frame N` in a
 later run of the same start captures that tick

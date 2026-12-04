@@ -1275,12 +1275,15 @@ static double knob_num(const knob_desc_t *k)
     return k->get_num ? k->get_num(k) : k->stored_num;
 }
 
-/** @brief Draw a bool knob as a checkbox applied through its setter on each click. */
+/** @brief Draw a bool knob as a checkbox applied through its setter on each click.
+ *
+ * @param k The bool row.
+ * @param caption The checkbox's imgui label; "##v" draws no caption. */
 // host-control: drawer
-static void knob_widget_bool(knob_desc_t *k)
+static void knob_widget_bool(knob_desc_t *k, const char *caption)
 {
     bool b = knob_num(k) != 0.0;
-    if (ImGui::Checkbox("##v", &b) && k->set_num) {
+    if (ImGui::Checkbox(caption, &b) && k->set_num) {
         if (knob_request_num(k, b ? 1.0 : 0.0, knob_writer(KNOB_WRITER_OVERLAY)) == 0)
             OPL_INFO_F("devui", "%s = %s", k->id, b ? "on" : "off");
     }
@@ -1321,20 +1324,29 @@ static void knob_widget_enum(knob_desc_t *k)
     }
 }
 
-/** @brief Draw an action knob as a button that fires its setter with 1.0; its status text is the button's tooltip.
+/** @brief Draw an action knob as a captioned button that fires its setter with 1.0; its status text is the button's tooltip.
  *
- * get_num, when present, gates the button: 0 draws it disabled. */
+ * get_num, when present, gates the button: 0 draws it disabled.
+ * @param k The action row.
+ * @param caption The button caption.
+ * @param w The button width; 0 fits the caption. */
 // host-control: drawer
-static void knob_widget_action(knob_desc_t *k)
+static void action_button(knob_desc_t *k, const char *caption, float w)
 {
     const bool ready = !k->get_num || k->get_num(k) != 0.0;
     if (!ready) ImGui::BeginDisabled();
-    if (ImGui::Button(k->action_label ? k->action_label : "Apply") && k->set_num) {
+    if (ImGui::Button(caption, ImVec2(w, 0.0f)) && k->set_num) {
         if (knob_request_num(k, 1.0, knob_writer(KNOB_WRITER_OVERLAY)) == 0)
             OPL_INFO_F("devui", "%s fired", k->id);
     }
     if (!ready) ImGui::EndDisabled();
     action_tooltip(k);
+}
+
+/** @brief Draw an action knob as a button captioned with its action label. */
+static void knob_widget_action(knob_desc_t *k)
+{
+    action_button(k, k->action_label ? k->action_label : "Apply", 0.0f);
 }
 
 /** @brief Draw a string knob as a text field, editable and committed on release only for a live row with a setter.
@@ -1359,13 +1371,15 @@ static void knob_widget_string(knob_desc_t *k)
 /** @brief Draw a knob's type-specific value widget, disabled unless the knob is live, with its tooltip.
  *
  * An action row's tooltip carries its status (action_tooltip). The caller
- * sets the item width. */
-static void knob_widget(knob_desc_t *k)
+ * sets the item width.
+ * @param k The row.
+ * @param bool_caption A bool row's checkbox label; "##v" draws none. */
+static void knob_widget(knob_desc_t *k, const char *bool_caption = "##v")
 {
     const bool disabled = (k->mut != KNOB_LIVE);
     if (disabled) ImGui::BeginDisabled();
     switch (k->type) {
-    case KNOB_BOOL:   knob_widget_bool(k);   break;
+    case KNOB_BOOL:   knob_widget_bool(k, bool_caption); break;
     case KNOB_INT:    knob_widget_int(k);    break;
     case KNOB_FLOAT:  knob_row_float(k);     break;
     case KNOB_ENUM:   knob_widget_enum(k);   break;
@@ -2503,11 +2517,13 @@ static const lay_row k_lay_display[] = {
     { LAY_ROW,    nullptr, { "fog" } },
     { LAY_REST,   "Display" },
     { LAY_SUB,    "Advanced" },
+    { LAY_ROW,    nullptr, { "gpu" } },
+    { LAY_ROW,    nullptr, { "monitor" } },
     { LAY_SEG,    nullptr, { "cadence" } },
     { LAY_INLINE, "Notifications", { "osd", "osd_position", "osd_timeout" } },
+    { LAY_ROW,    nullptr, { "lod_translucent_far" } },
     { LAY_ROW,    nullptr, { "fog_scale" } },
     { LAY_DRAWMODE, "Render mode", { "notex", "wireframe" } },
-    { LAY_ROW,    nullptr, { "terrain_cache" } },
     { LAY_SEG,    nullptr, { "sector_visibility" } },
     { LAY_TOKENS, nullptr, { "render_paths" } },
     { LAY_SUB_END, nullptr },
@@ -2515,16 +2531,12 @@ static const lay_row k_lay_display[] = {
 
 
 static const lay_row k_lay_gameplay[] = {
-    { LAY_ROW,    nullptr, { "freecam" } },
-    { LAY_ROW,    nullptr, { "freecam_speed" } },
-    { LAY_ROW,    nullptr, { "teleport" } },
+    { LAY_INLINE, "Freecam", { "freecam", "teleport" } },
     { LAY_PICK,   "Savestate", { "state_slot", "state_save", "state_load" } },
-    { LAY_ROW,    nullptr, { "tick_scale" } },
+    { LAY_INLINE, nullptr, { "tick_scale", "turbo" } },
     { LAY_INLINE, nullptr, { "pause", "frame_step" } },
-    { LAY_ROW,    nullptr, { "turbo" } },
     { LAY_DEPTH,  nullptr, { "runahead" } },
     { LAY_ONOFF,  "Rewind", { "rewind" }, nullptr, nullptr, 0, "", 30 },
-    { LAY_ROW,    nullptr, { "rewind_hold" } },
     { LAY_REST,   "Gameplay" },
     { LAY_PICK,   "Level warp", { "warp_level", "warp_go" } },
     { LAY_PICK,   "Area warp", { "warp_area", "warp_area_go" } },
@@ -2551,6 +2563,7 @@ static const lay_row k_lay_info[] = {
     { LAY_ROW,    nullptr, { "bk2_frame_offset" } },
     { LAY_ROW,    nullptr, { "bk2_record" } },
     { LAY_ROW,    nullptr, { "renderer" } },
+    { LAY_ROW,    nullptr, { "terrain_cache" } },
     { LAY_ROW,    nullptr, { "extract_threads" } },
     { LAY_ROW,    nullptr, { "window" } },
     { LAY_SUB,    "Paths" },
@@ -2583,6 +2596,11 @@ static const char *const k_lay_hidden[] = {
     "background", "version_osd", "mouse", "input_lock", "camlock", "bk2_stop_on_end", "cheats",
     "launcher_fullscreen", "launcher_window", "hide_player",
     "update_check", "update_auto_check", "update_check_interval",
+    /* Reached through their keys (speed_up/speed_down, rewind, quit) and
+     * the mod host controls. */
+    "freecam_speed", "rewind_hold", "quit",
+    /* Drawn as buttons beside Save settings. */
+    "screenshot", "bug_report",
     /* Drawn by the fill-tag inspector's panel and by each custom level's
      * line in the Mods list, through these rows. */
     "fillpick_fill", "fillpick_nofill", "fillpick_none", "fillpick_undo",
@@ -2735,28 +2753,35 @@ static void seg_widget(knob_desc_t *k, const lay_row &r)
 
 /** @brief Draw up to three knobs side by side; while the first reads 0 only the first is drawn.
  *
- * A checkbox takes its natural width; the other widgets share the remaining
- * width equally, split as a button group splits its row (seg_widget), so
- * the edges line up with a group of as many buttons. */
+ * A checkbox takes its natural width; one after the first knob is captioned
+ * with its row's label, since the row title names only the first. The
+ * other widgets share the width the checkboxes leave equally, split as a
+ * button group splits its row (seg_widget), so the edges line up with a
+ * group of as many buttons. */
 static void inline_widget(knob_desc_t *const *ks, int n)
 {
     if (knob_num(ks[0]) == 0.0) n = 1;
+    const ImGuiStyle &st = ImGui::GetStyle();
+    const float sp = st.ItemInnerSpacing.x;
     int flex = 0;
-    for (int i = 0; i < n; i++)
+    float boxes = 0.0f;   /* checkboxes after the first other widget, with their gaps */
+    for (int i = 0; i < n; i++) {
         if (ks[i]->type != KNOB_BOOL) flex++;
-    const float sp = ImGui::GetStyle().ItemInnerSpacing.x;
+        else if (flex > 0)
+            boxes += sp + ImGui::GetFrameHeight() + sp + ImGui::CalcTextSize(ks[i]->label).x;
+    }
     float w = 0.0f;   /* per-widget width, fixed at the first non-checkbox */
     for (int i = 0; i < n; i++) {
         if (i > 0) same_line_inner();
         ImGui::PushID(i);
         if (ks[i]->type != KNOB_BOOL) {
             if (w == 0.0f)
-                w = (ImGui::GetContentRegionAvail().x - sp * (float)(flex - 1)) /
+                w = (ImGui::GetContentRegionAvail().x - boxes - sp * (float)(flex - 1)) /
                     (float)flex;
-            ImGui::SetNextItemWidth(flex > 1 ? w : -FLT_MIN);
+            ImGui::SetNextItemWidth(flex > 1 || boxes > 0.0f ? w : -FLT_MIN);
             flex--;
         }
-        knob_widget(ks[i]);
+        knob_widget(ks[i], (i > 0 && ks[i]->type == KNOB_BOOL) ? ks[i]->label : "##v");
         ImGui::PopID();
     }
 }
@@ -3157,8 +3182,11 @@ static void lay_draw_unplaced(const lay_ctx &c)
     }
 }
 
-/** @brief Draw the search field and the Save settings button on one line spanning the section headers' width, a magnifier drawn inside the field's left edge.
+/** @brief Draw the search field and the Save settings, Screenshot and Report bug buttons on one line spanning the section headers' width.
  *
+ * A magnifier is drawn inside the field's left edge. Screenshot and Report
+ * bug fire the screenshot and bug_report action rows; a missing row draws
+ * no button.
  * @param f The panel's filter; rebuilt when the text changes.
  * @param hint The field's text while empty. */
 static void draw_search(ImGuiTextFilter &f, const char *hint)
@@ -3168,10 +3196,17 @@ static void draw_search(ImGuiTextFilter &f, const char *hint)
      * same width, the button at the right end. */
     const ImGuiStyle &st = ImGui::GetStyle();
     const float half = IM_TRUNC(st.WindowPadding.x * 0.5f);
-    const float save_w = ImGui::CalcTextSize("Save settings").x + st.FramePadding.x * 2.0f;
+    struct { const char *caption; knob_desc_t *row; } acts[] = {
+        { "Screenshot", knob_registry_find("screenshot") },
+        { "Report bug", knob_registry_find("bug_report") },
+    };
+    const float pad2 = st.FramePadding.x * 2.0f;
+    const float save_w = ImGui::CalcTextSize("Save settings").x + pad2;
+    float buttons_w = save_w + st.ItemInnerSpacing.x;
+    for (const auto &a : acts)
+        if (a.row) buttons_w += ImGui::CalcTextSize(a.caption).x + pad2 + st.ItemInnerSpacing.x;
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() - half);
-    const float search_w = ImGui::GetContentRegionAvail().x + half - save_w -
-                           st.ItemInnerSpacing.x;
+    const float search_w = ImGui::GetContentRegionAvail().x + half - buttons_w;
 
     const float icon = ImGui::GetFontSize();
     const ImVec2 pad = st.FramePadding;
@@ -3198,6 +3233,11 @@ static void draw_search(ImGuiTextFilter &f, const char *hint)
 
     ImGui::SameLine(0.0f, st.ItemInnerSpacing.x);
     draw_save_button(save_w);
+    for (const auto &a : acts) {
+        if (!a.row) continue;
+        ImGui::SameLine(0.0f, st.ItemInnerSpacing.x);
+        action_button(a.row, a.caption, 0.0f);
+    }
 }
 
 /* ------------------------------------------------------------------ */

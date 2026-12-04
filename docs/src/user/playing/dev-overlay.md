@@ -54,6 +54,10 @@ result of the last save. Changes made in the panel are saved only by this
 button, and closing the panel writes nothing; changes made in the settings
 menu are saved as they are made. See
 [Saving your settings](settings-menu.md#saving-your-settings).
+**Screenshot** and **Report bug**, beside it, take a
+[screenshot](recording.md#screenshots) and write a
+[bug report](../help/reporting-a-bug.md#the-bug-report-zip) zip, as their
+keys do.
 
 ## Sections
 
@@ -64,14 +68,14 @@ it.
 
 | Section | Rows |
 | --- | --- |
-| Display | Fullscreen, Aspect ratio, Render FPS, [Interpolate](../graphics/smoothness.md#interpolation), Field of view, Supersampling, VSync, [Variable refresh](../graphics/display.md#variable-refresh), Performance stats (level and position), Vertex precision, Raster quantize, Color depth, Texture mapping, LOD, Fog |
-| Display, Advanced (collapsed) | [Cadence](../graphics/smoothness.md#cadence), Notifications (on, position, timeout), Fog scale, Render mode, Terrain GPU cache, Sector visibility, Render paths |
-| Gameplay | Freecam, [Freecam speed](practice-tools.md#free-camera), [Teleport player](practice-tools.md#teleport), [Savestate](saves.md#savestates), Tick scale, Pause sim, [Turbo](practice-tools.md#fast-forward), Runahead, Rewind, [Rewind ticks](saves.md#rewind), [Screenshot](recording.md#screenshots), [Bug report](../help/reporting-a-bug.md#the-bug-report-zip), [Quit](controls.md#openpete-keys), Level warp, Area warp (Spyro 3) |
+| Display | Fullscreen, Aspect ratio, Render FPS, [Interpolate](../graphics/smoothness.md#interpolation), Field of view, Supersampling, VSync, [Variable refresh](../graphics/display.md#variable-refresh), Performance stats (level and position), Vertex precision, Raster quantize, Color depth, Texture mapping, LOD, Fog, Resolution |
+| Display, Advanced (collapsed) | [GPU](../graphics/display.md#graphics-device), [Monitor](../graphics/display.md#window), [Cadence](../graphics/smoothness.md#cadence), Notifications (on, position, timeout), [Far translucency](../graphics/quality.md#far-translucency), Fog scale, Render mode, Sector visibility, Render paths |
+| Gameplay | Freecam (with [Teleport](practice-tools.md#teleport) beside it), [Savestate](saves.md#savestates), Tick scale (with [Turbo](practice-tools.md#fast-forward) beside it), Pause sim, Runahead, Rewind, Level warp, Area warp (Spyro 3) |
 | Gameplay, Cheats (collapsed) | one button per cheat, on games that have them |
 | Audio (collapsed) | Mute, SFX volume, Music volume |
 | Input (collapsed) | Vibration, Pad while unfocused, Mouse sensitivity |
 | Controls (collapsed) | every binding of the PlayStation pad in port 1 and of OpenPete's keys; see [below](#controls) |
-| Info (collapsed) | the launch-only rows: Skip to level, Skip to cutscene, Skip to sub-area, Freecam pose, Player pose, bk2 replay, bk2 frame offset, bk2 recording, Renderer, Extraction threads, Window size |
+| Info (collapsed) | the launch-only rows: Skip to level, Skip to cutscene, Skip to sub-area, Freecam pose, Player pose, bk2 replay, bk2 frame offset, bk2 recording, Renderer, [Terrain GPU cache](../graphics/performance.md#engine-settings), Extraction threads, Window size |
 | Info, Paths (collapsed) | every path and memory card row |
 | Recording | the video capture rows, shown only while recording |
 | Debug, Debug diagnostics (collapsed) | diagnostic settings |
