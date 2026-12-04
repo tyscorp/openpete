@@ -76,16 +76,16 @@ def rot(layer, deg):
     return layer.rotate(deg, resample=Image.BICUBIC, expand=True)
 
 
-def build(frame, title, mark, logo, layout):
-    """One layout's 3840x2160 composite."""
+def build(frame, title, mark, logo, layout, title_dy=0):
+    """One layout's 3840x2160 composite; title_dy moves the title and its vignette down by that many pixels."""
     c = frame.copy()
     band = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     bb = title.getbbox()
     vign = Image.new("RGBA", (bb[2] - bb[0] + 400, bb[3] - bb[1] + 300), (0, 0, 0, 90))
-    band.alpha_composite(vign, (bb[0] - 200, bb[1] - 150))
+    band.alpha_composite(vign, (bb[0] - 200, bb[1] - 150 + title_dy))
     c.alpha_composite(band.filter(ImageFilter.GaussianBlur(120)))
     t2 = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    t2.alpha_composite(title, (0, 140 if layout == "B" else 0))
+    t2.alpha_composite(title, (0, (140 if layout == "B" else 0) + title_dy))
     place(c, t2, (0, 0), (10, 14, 0.75))
     m = mark.resize((560, 560), Image.NEAREST)
     s = logo.resize((900, round(900 * logo.height / logo.width)), Image.LANCZOS)
@@ -247,7 +247,7 @@ def cmd_compose(a):
     mark, logo = Image.open(a.mark), Image.open(a.logo)
     os.makedirs(a.out_dir, exist_ok=True)
     for lay in a.layout or ["A", "B"]:
-        im = build(frame, title, mark, logo, lay)
+        im = build(frame, title, mark, logo, lay, a.title_dy)
         base = os.path.join(a.out_dir, f"thumb-{a.tag}-{lay}")
         im.save(base + "-3840x2160.png")
         small = im.resize((1280, 720), Image.LANCZOS)
@@ -280,6 +280,7 @@ def main():
     c.add_argument("--out-dir", required=True)
     c.add_argument("--tag", required=True)
     c.add_argument("--layout", choices=["A", "B"], action="append")
+    c.add_argument("--title-dy", type=int, default=0, help="move the title down by this many pixels at 3840x2160")
     a = ap.parse_args()
     (cmd_title if a.cmd == "title" else cmd_compose)(a)
 
