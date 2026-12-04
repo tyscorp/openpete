@@ -9949,6 +9949,26 @@ int terrain_sector_pvs_shown(uint32_t i) OP_REQUIRES(sim) {
     return i < s_sf_v_n ? s_sf_v[i] != 0 : -1;
 }
 
+/** @brief Whether a point lies inside the bounding sphere of sector `i` of the last canonical walk.
+ *
+ * The sphere is the sector header's centre (words 0 and 1, sixteenths of a
+ * world unit) and radius (thdr_radius) read from the sector table
+ * s_sf_sector_ptr; a null table entry contains nothing.
+ * @param cpu The guest CPU state, read only.
+ * @param i The sector index, below s_sf_sector_n.
+ * @param x The point, world X.
+ * @param y The point, world Y.
+ * @param z The point, world Z.
+ * @return 1 inside, 0 outside or no sector. */
+static int sf_sphere_holds(CPUState* cpu, uint32_t i, int32_t x, int32_t y, int32_t z) OP_REQUIRES(sim) {
+    const uint32_t sp = rd(cpu, s_sf_sector_ptr + i * 4u);
+    if (!sp) return 0;
+    const uint32_t w0 = rd(cpu, sp), w1 = rd(cpu, sp + 4u);
+    const double cx = 16.0 * thdr_s16(w0 >> 16) - x, cy = 16.0 * thdr_s16(w0) - y,
+                 cz = 16.0 * thdr_s16(w1 >> 16) - z, r = 16.0 * thdr_radius(w1);
+    return cx * cx + cy * cy + cz * cz <= r * r;
+}
+
 int terrain_point_admitted(struct CPUState* cpu, int32_t x, int32_t y, int32_t z) OP_REQUIRES(sim) {
     const int mode = openpete_native_sector_visibility_active();
     if (mode == OPENPETE_SECTOR_VIS_FRUSTUM || !s_sf_sector_ptr) return 1;
@@ -9956,12 +9976,7 @@ int terrain_point_admitted(struct CPUState* cpu, int32_t x, int32_t y, int32_t z
     const uint32_t n = s_sf_sector_n < 255u ? s_sf_sector_n : 255u;
     int inside = 0;
     for (uint32_t i = 0; i < n; i++) {
-        const uint32_t sp = rd(cpu, s_sf_sector_ptr + i * 4u);
-        if (!sp) continue;
-        const uint32_t w0 = rd(cpu, sp), w1 = rd(cpu, sp + 4u);
-        const double cx = 16.0 * thdr_s16(w0 >> 16) - x, cy = 16.0 * thdr_s16(w0) - y,
-                     cz = 16.0 * thdr_s16(w1 >> 16) - z, r = 16.0 * thdr_radius(w1);
-        if (cx * cx + cy * cy + cz * cz > r * r) continue;
+        if (!sf_sphere_holds(cpu, i, x, y, z)) continue;
         inside = 1;
         const int drawn = mode == OPENPETE_SECTOR_VIS_FILLED ? s_sf.u[i] != 0 : terrain_sector_pvs_shown(i) != 0;
         if (drawn) { s_sf_win.contain++; return 1; }
@@ -9969,6 +9984,22 @@ int terrain_point_admitted(struct CPUState* cpu, int32_t x, int32_t y, int32_t z
     s_sf_win.contain++;
     s_sf_win.contain_rej += inside;
     return !inside;
+}
+
+int terrain_video_exempt_active(void) OP_REQUIRES(sim) { return s_sf.exempt_n > 0; }
+
+int terrain_sector_video_exempt(uint32_t i) OP_REQUIRES(sim) { return i < 255u && s_sf.exempt[i] != 0; }
+
+int terrain_point_video_exempt(struct CPUState* cpu, int32_t x, int32_t y, int32_t z) OP_REQUIRES(sim) {
+    if (!s_sf.exempt_n || !s_sf_sector_ptr) return 0;
+    const uint32_t n = s_sf_sector_n < 255u ? s_sf_sector_n : 255u;
+    int inside = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if (!sf_sphere_holds(cpu, i, x, y, z)) continue;
+        if (!s_sf.exempt[i]) return 0;
+        inside = 1;
+    }
+    return inside;
 }
 
 int terrain_sector_admitted(uint32_t i) OP_REQUIRES(sim) {

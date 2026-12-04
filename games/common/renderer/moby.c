@@ -4961,6 +4961,34 @@ static int moby_reveal_sector_rejected(CPUState* cpu, uint32_t m) OP_REQUIRES(si
     return terrain_sector_admitted(sec) == 0;
 }
 
+uint32_t moby_live_nearest(CPUState* cpu, const double p[3], double reach) OP_REQUIRES(sim) {
+    const uint32_t stride = game_layout.moby.array_stride;
+    double best = reach * reach;
+    uint32_t pick = 0;
+    int guard = 0;
+    for (uint32_t m = moby_array_head(cpu); stride && m >= 0x80000000u && guard++ < 4096; m += stride) {
+        const uint8_t stt = cpu->read_byte(m + game_layout.moby.state_off);
+        if (stt == (uint8_t)game_layout.moby.state_term) break;
+        if (stt >= 0x80u) continue;
+        double d2 = 0.0;
+        for (uint32_t k = 0; k < 3u; k++) {
+            const double c = (double)(int32_t)cpu->read_word(m + game_layout.moby.pos_off + k * 4u) - p[k];
+            d2 += c * c;
+        }
+        if (d2 <= best) { best = d2; pick = m; }
+    }
+    return pick;
+}
+
+int moby_video_exempt(CPUState* cpu, uint32_t m) OP_REQUIRES(sim) {
+    if (!game_layout.moby.sector_off || !terrain_video_exempt_active()) return 0;
+    const uint32_t sec = cpu->read_byte(m + game_layout.moby.sector_off);
+    if (sec < 0xFEu) return terrain_sector_video_exempt(sec);
+    const uint32_t pos = m + game_layout.moby.pos_off;
+    return terrain_point_video_exempt(cpu, (int32_t)cpu->read_word(pos), (int32_t)cpu->read_word(pos + 4u),
+                                      (int32_t)cpu->read_word(pos + 8u));
+}
+
 /** @brief Applies the reveal clauses to one live moby: the sector predicate, then the widened-view clause, then the extended-LOD or sector-byte clause.
  *
  * A moby whose key sector the --sector-visibility predicate rejects takes no

@@ -748,6 +748,27 @@ void moby_simple_world_bucket(moby_simple_emit* se, int w);
  * @return The number of records appended. */
 int moby_reveal_candidates(struct CPUState* cpu, moby_reveal_kind_t kind) OP_REQUIRES(sim);
 
+/** @brief The live moby whose origin lies nearest a point, within a reach.
+ *
+ * Walks the moby array from its head to the state sentinel (at most 4096
+ * records), skipping dormant records (state 0x80 and above). Sim thread.
+ * @param cpu The guest CPU state, read only.
+ * @param p The point, world units.
+ * @param reach The largest origin distance accepted, world units.
+ * @return The Moby address, or 0 when none lies within reach. */
+uint32_t moby_live_nearest(struct CPUState* cpu, const double p[3], double reach) OP_REQUIRES(sim);
+
+/** @brief Whether the video exempt set (OPENPETE_VIDEO_EXEMPT_SECTORS) keys a moby out.
+ *
+ * The key is the one the reveal's sector predicate reads: the sector byte at
+ * game_layout.moby.sector_off (terrain_sector_video_exempt), or for 0xFE and
+ * 0xFF, which name no sector, the containment of the moby's position
+ * (terrain_point_video_exempt). Always 0 with the set empty.
+ * @param cpu The guest CPU state, read only.
+ * @param m The Moby address.
+ * @return 1 when exempt-keyed, else 0. */
+int moby_video_exempt(struct CPUState* cpu, uint32_t m) OP_REQUIRES(sim);
+
 /* ---- decode pieces shared with the player feeder -----------------------
  * The avatar draw and the moby draw are different routines, but they encode a
  * face the same way and run the same emit tree, so these four live here

@@ -198,6 +198,7 @@ static int          s_crosses;    /* line pairs the call appended */
 static int          s_pred_near;  /* near records the pool walk predicted */
 static int          s_pred_far;   /* far records the pool walk predicted */
 static int          s_hq_far;     /* far records the feed drew as stars this call (glint_star_far) */
+static int          s_exempt_hid OP_GUARDED_BY(sim); /* records the video exempt set hid this call (glint_hide_exempt) */
 static uint32_t     s_code_hist[256];
 static uint32_t     s_tag_hist[256];
 static uint32_t     s_fed_star_tris;
@@ -1262,6 +1263,46 @@ static void glint_star_far(CPUState* cpu, const ngte_view* v) {
     }
 }
 
+/** @brief Whether the video exempt set keys a record's owner out, so the record is not drawn.
+ *
+ * A record with a drawn owner (glint_owner_pick named one) is kept. Otherwise
+ * its owner is the live moby whose origin lies within the sparkle reach of
+ * the record (moby_live_nearest): a gem places its records on its origin and
+ * an orb copies its origin into its record. That owner is exempt-keyed by
+ * moby_video_exempt, the key the moby reveal's sector predicate reads; a
+ * record with no live moby in reach is exempt-keyed when every sector
+ * bounding sphere containing it is exempt (terrain_point_video_exempt). The
+ * guest routine draws every live record with no sector test, so without this
+ * a gem or orb the exempt set hides leaves its sparkle in the view.
+ * @param cpu The guest CPU state, read only.
+ * @param r The record.
+ * @return 1 when the record is hidden, else 0. */
+static int glint_video_exempt(CPUState* cpu, const glint_rec* r) OP_REQUIRES(sim) {
+    if (!r->addr || r->own_rad > 0.0f) return 0;
+    const double p[3] = { (double)(int32_t)r->w[0], (double)(int32_t)r->w[1], (double)(int32_t)r->w[2] };
+    const uint32_t m = moby_live_nearest(cpu, p, s_own_reach);
+    if (m) return moby_video_exempt(cpu, m);
+    return terrain_point_video_exempt(cpu, (int32_t)r->w[0], (int32_t)r->w[1], (int32_t)r->w[2]);
+}
+
+/** @brief Hide every primitive whose record glint_video_exempt rejects, and count the records in s_exempt_hid.
+ *
+ * Does nothing while the video exempt set (OPENPETE_VIDEO_EXEMPT_SECTORS) is
+ * empty, so a run without it feeds exactly what it fed before. A record's
+ * verdict is taken once and applied to every primitive carrying its address.
+ * @param cpu The guest CPU state, read only. */
+static void glint_hide_exempt(CPUState* cpu) OP_REQUIRES(sim) {
+    s_exempt_hid = 0;
+    if (!terrain_video_exempt_active()) return;
+    for (int i = 0; i < s_item_n; i++) {
+        const glint_item* it = &s_item[i];
+        if (it->hidden || !it->src.addr || !glint_video_exempt(cpu, &it->src)) continue;
+        for (int j = i; j < s_item_n; j++)
+            if (s_item[j].src.addr == it->src.addr) s_item[j].hidden = 1;
+        s_exempt_hid++;
+    }
+}
+
 /** @brief Whether the sub-tick replay scales a primitive's extent, latched on first use.
  *
  * OPENPETE_GLINT_EXTENT=0 holds the tick's extent on the replay, the
@@ -1788,7 +1829,7 @@ static void glint_own_census(unsigned key) {
  * @param star_before The fed star triangle total before this call.
  * @param cross_before The fed cross triangle total before this call. */
 static void glint_census(CPUState* cpu, uint32_t start, uint32_t end,
-                         uint32_t star_before, uint32_t cross_before) {
+                         uint32_t star_before, uint32_t cross_before) OP_REQUIRES_SHARED(sim) {
     static env_frame_range_t s_range = ENV_FRAME_RANGE_INIT;
     const unsigned key = openpete_feed_key_now();
     if (!env_frame_range_active(&s_range, "OPENPETE_GLINT_CENSUS", key)) return;
@@ -1808,10 +1849,10 @@ static void glint_census(CPUState* cpu, uint32_t start, uint32_t end,
     double pmean, pworst; int pn;
     glint_pivot_residual(&pmean, &pworst, &pn);
     fprintf(stderr, " stars=%d centre_ok=%d rim_max=%d crosses=%d pred_near=%d pred_far=%d"
-                    " wide_admit=%d wide_cull=%d range_admit=%d range_cull=%d hq_far=%d fed_star_tris=%u fed_cross_tris=%u unpaired=%d"
+                    " wide_admit=%d wide_cull=%d range_admit=%d range_cull=%d hq_far=%d exempt_hid=%d fed_star_tris=%u fed_cross_tris=%u unpaired=%d"
                     " pivot:n=%d mean=%.2f worst=%.2f total order=%lu nearest=%lu depth1=%lu\n",
             s_stars, stars_ok, rim_max, s_crosses, s_pred_near, s_pred_far,
-            s_wide_admit, s_wide_cull, s_range_admit, s_range_cull, s_hq_far,
+            s_wide_admit, s_wide_cull, s_range_admit, s_range_cull, s_hq_far, s_exempt_hid,
             s_fed_star_tris - star_before, s_fed_cross_tris - cross_before, unpaired,
             pn, pmean, pworst, s_glint_order, s_glint_nearest, s_glint_depth1);
     /* Each star's centre corner and each cross's first endpoint, with the scene
@@ -2058,7 +2099,8 @@ static const hook_bracket_desc k_bracket = {
  * extended LOD each far record's star is appended (glint_star_far); in a view
  * wider than 4:3 the stars its lateral test dropped are appended
  * (glint_reveal), and under extended LOD so are the records its box and far
- * culls dropped. The set is fed natively with the canonical trace when
+ * culls dropped; glint_hide_exempt then hides the records whose owner the
+ * video exempt set keys out. The set is fed natively with the canonical trace when
  * the scene is live and RP_SPARKLE is selected; a non-empty set from a call
  * that appended nothing marks RP_SPARKLE drawn (render_path_mark_drawn),
  * since only a polybuf interval or the mark makes the sub-tick re-extract
@@ -2075,7 +2117,7 @@ static int on_glint_draw(CPUState* cpu, uint32_t addr) {
 
     cut_held_sets_capture(&s_sets);
     s_item_n = 0; s_cap_n = 0; s_stars = 0; s_crosses = 0; s_pred_near = 0; s_pred_far = 0;
-    s_hq_far = 0;
+    s_hq_far = 0; s_exempt_hid = 0;
     s_wide_admit = 0; s_wide_cull = 0; s_range_admit = 0; s_range_cull = 0;
     const uint32_t star_before = s_fed_star_tris, cross_before = s_fed_cross_tris;
     /* A view wider than 4:3 or extended LOD can show a star the routine
@@ -2093,6 +2135,7 @@ static int on_glint_draw(CPUState* cpu, uint32_t addr) {
             glint_star_far(cpu, &view);
         }
         glint_reveal(cpu, &view);
+        glint_hide_exempt(cpu);
         if (s_item_n > 0) {
             if (feed && render_path_enabled(RP_SPARKLE)) {
                 render_material_level_push(cpu);
