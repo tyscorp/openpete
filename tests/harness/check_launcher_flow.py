@@ -85,9 +85,11 @@ Cases:
             Spyro 2 by OPENPETE_LAUNCHER_SELECT_GAME's list), then the page quits: each relaunch carries
             the return count and the game exited, the page focuses that game's box, the one-shot flags
             (--frame-limit, --max-runtime-seconds) are left out once, memory cards the first Spyro 2
-            session provisioned load in the second, every page runs with equal descriptor counts and
-            thread counts within 2, and the three returns' timings are reported (teardown, exec, first
-            present), exit 0.
+            session provisioned load in the second, every page runs with equal descriptor counts outside
+            the library's module directories (a launch-time module build in flight holds its build.lock
+            and work directory there) and thread counts within 2, the last page (both modules current)
+            holds no module-directory descriptor, and the three returns' timings are reported (teardown,
+            exec, first present), exit 0.
   exit-return-env  EXIT GAME from Spyro 1, then from Spyro 2, with a config file whose [game.spyro-1.env] sets
             OPENPETE_NOTEX and OPENPETE_TEXPACK_DIR and whose [game.spyro-2.env] sets OPENPETE_TEXPACK_DIR
             to another value: no page's image is given either variable (/proc/<pid>/environ), neither
@@ -1929,18 +1931,21 @@ def exit_script(d, name, extra=""):
 
 
 def proc_counts(pid):
-    """The process's thread and open-descriptor counts, or None when it is gone; each descriptor's target
-    is printed for a diagnosis."""
+    """The process's (thread count, open descriptors outside the library's module directories, open
+    descriptors inside them), or None when it is gone; each descriptor's target is printed for a diagnosis.
+    A launch-time module build holds `build.lock` and its work directory under the entry's `modules/` while
+    it runs, so those descriptors follow the job's progress at the sample, not a leak."""
     try:
         fds = sorted(os.listdir(f"/proc/{pid}/fd"), key=int)
         targets = []
         for f in fds:
             try:
-                targets.append(f + "->" + os.readlink(f"/proc/{pid}/fd/{f}"))
+                targets.append((f, os.readlink(f"/proc/{pid}/fd/{f}")))
             except OSError:
                 pass
-        print(f"[launcher-flow] pid {pid} descriptors: {' '.join(targets)}")
-        return len(os.listdir(f"/proc/{pid}/task")), len(fds)
+        print(f"[launcher-flow] pid {pid} descriptors: {' '.join(f + '->' + t for f, t in targets)}")
+        job = sum(1 for _, t in targets if re.search(r"/openpete/library/[^/]+/modules/", t))
+        return len(os.listdir(f"/proc/{pid}/task")), len(targets) - job, job
     except OSError:
         return None
 
@@ -2015,15 +2020,19 @@ def case_exit_return(a):
     if not prov or not set(prov) <= set(loaded) or len(images) != len(set(prov)):
         bad.append(f"cards: provisioned {prov}, loaded {loaded}, whole images {images}")
     # Every image's game page runs with the same threads and descriptors: nothing leaks across a relaunch.
-    if len(samples) != 4 or len({fd for _, fd in samples}) != 1 or max(t for t, _ in samples) - min(
-            t for t, _ in samples) > 2:
-        bad.append(f"(threads, descriptors) per page {samples}: want 4 samples, equal descriptors, threads within 2")
+    # The first two pages sample Spyro 1's launch-time module build in flight (its module is built only at
+    # the second pick), whose descriptors are counted apart; the last page starts no build (both modules
+    # current), so a module-directory descriptor there survived an exec or a finished job.
+    if len(samples) != 4 or len({fd for _, fd, _ in samples}) != 1 or max(t for t, _, _ in samples) - min(
+            t for t, _, _ in samples) > 2 or samples[-1][2] != 0:
+        bad.append(f"(threads, descriptors, module-directory descriptors) per page {samples}: want 4 samples, "
+                   f"equal descriptors, threads within 2, none in a module directory on the last page")
     gaps = return_timings(log)
     if len(gaps) != 3:
         bad.append(f"return timings {gaps}: want 3")
     if rc != 0 or "command: quit" not in log:
         bad.append(f"exit {rc}, final quit {'logged' if 'command: quit' in log else 'absent'}")
-    return verdict("exit-return", bad, f"{len(returns)} returns, (threads, fds) per page {samples}, cards "
+    return verdict("exit-return", bad, f"{len(returns)} returns, (threads, fds, module fds) per page {samples}, cards "
                    f"provisioned {len(prov)} loaded {len(loaded)}, (teardown, exec, first present) ms {gaps}")
 
 
