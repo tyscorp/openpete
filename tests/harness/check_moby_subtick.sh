@@ -81,6 +81,14 @@
 #               and of v) draws the same pose under the same camera at alpha 0
 #               of v and alpha 1 of v - 2, so its D is at most STILL_EPS
 #               whatever the camera does between ticks
+#   stall=<n>   floor on the simple-model legs measured; the key adds the
+#               stall bin over the simple-model trace ([simple vbl=<present>],
+#               each intermediate present named by its screenshot line): a
+#               leg whose moby moves less than STILL_EPS across its interval
+#               (|c_1(v) - c_0(v)|) while the legs at v - 2 and v + 2 each move
+#               at least TURN_MIN_PX is a stall, a pose the interval holds in
+#               the middle of a motion
+#   stallmax=<n>  with stall=, the most stall legs the row accepts
 # An exclusion is a known-open leg, named with its reason:
 #   leg <vbl> <moby> <reason>    left out of both checks
 #   seam <vbl> <moby> <reason>   left out of the D bound only
@@ -97,9 +105,12 @@
 # below the largest D the same moby reads on its other legs; every held leg's
 # D zero to HOLD_EPS; with dmax, every leg's D at or below it; with still,
 # every still leg's D at or below STILL_EPS; with wbase, every alpha-0 base equal
-# to the stored base at v - 2. VACUOUS (exit 1) when the bracketed, the
-# class, the held, the still or the moving wbase leg count is below the
-# row's floor.
+# to the stored base at v - 2; with stall, at most stallmax stall legs.
+# VACUOUS (exit 1) when the bracketed, the class, the held, the still, the
+# moving wbase or the simple-model leg count is below the row's floor.
+#
+#   [simple vbl=<present>] m=<moby> cls=<class> n=<verts> c=(x,y) ...
+#   screenshot: wrote intermediate alpha=<a> ... on frame <present> (target=<v>, ...)
 #
 # Verdict line per row:
 #   [moby-subtick] game=<g> bk2=<b> pairs=<n> class=<n> hold=<n>
@@ -268,6 +279,8 @@ min_mirror = int(opts.get('mirror', '0'))
 min_turn = int(opts.get('turn', '0'))
 min_still = int(opts.get('still', '0'))
 min_wbase = int(opts['wbase']) if 'wbase' in opts else None
+min_stall = int(opts['stall']) if 'stall' in opts else None
+max_stall = int(opts.get('stallmax', '0'))
 # A still leg: the moby's world position and angle word are equal on the two
 # canonical ticks bounding the interval. Alpha 0 of v and alpha 1 of v - 2 then
 # present the same pose under the same camera, so D is the float residue of
@@ -343,6 +356,28 @@ def load(path):
 WORLD = {}
 WBASE = {}
 A0, S0 = load(log0)
+
+sim = re.compile(r'\[simple vbl=(\d+)\] m=(\w+) cls=(\w+) n=\d+ c=\(([-\d.]+),([-\d.]+)\)')
+shot = re.compile(r'wrote intermediate alpha=[\d.]+ .* on frame (\d+) \(target=(\d+),')
+
+def load_simple(path):
+    # The simple-model trace names each present by its present counter; the
+    # intermediate screenshot line maps that counter to the capture VBL. The
+    # first line per (present, moby) is the one the screenshot drew.
+    rows, frame_vbl = {}, {}
+    for line in open(path, errors='replace'):
+        m = sim.search(line)
+        if m:
+            rows.setdefault((int(m[1]), m[2].lower()), (m[3], float(m[4]), float(m[5])))
+            continue
+        m = shot.search(line)
+        if m:
+            frame_vbl[int(m[1])] = int(m[2])
+    out = {}
+    for (f, mob), r in rows.items():
+        if f in frame_vbl:
+            out[(frame_vbl[f], mob)] = r
+    return out
 # The alpha-1 leg is the identity leg: every present there shows the pose its
 # own tick drew. The alpha-0 leg does not, because a held leg shows the pose
 # of the tick BEFORE it, so the drawn pose of tick v - 2 is read from the
@@ -487,6 +522,30 @@ if min_wbase is not None:
             bad.append("vbl=%d m=%s%s wbase %s at alpha 0, the cull stored %s at vbl %d"
                        % (v, mob, " moving" if moving else "", wb, p[0], v - 2))
 
+# The stall bin: each simple-model leg's motion across its interval, the
+# alpha-0 present against the alpha-1 present of the same capture VBL.
+nsimple = nstalls = 0
+stall_lines = []
+if min_stall is not None:
+    P0, P1 = load_simple(log0), load_simple(log1)
+    move = {}
+    for (v, mob), (c, x1, y1) in P1.items():
+        q = P0.get((v, mob))
+        if q is None or (v, mob) in skip_leg:
+            continue
+        move[(v, mob)] = (c, ((x1 - q[1]) ** 2 + (y1 - q[2]) ** 2) ** 0.5)
+    for (v, mob), (c, d) in sorted(move.items()):
+        nsimple += 1
+        a, b = move.get((v - 2, mob)), move.get((v + 2, mob))
+        if a is None or b is None or d >= STILL_EPS or a[1] < TURN_MIN_PX or b[1] < TURN_MIN_PX:
+            continue
+        nstalls += 1
+        stall_lines.append("stall vbl=%d m=%s cls=%s moves %.3f px across its interval, %.3f and "
+                           "%.3f px across its neighbours" % (v, mob, c, d, a[1], b[1]))
+    if nstalls > max_stall:
+        bad.append("%d stall legs above the row's %d: a simple moby holds its pose through an "
+                   "interval in the middle of a motion" % (nstalls, max_stall))
+
 mobys = []
 for (mob, c), rec in sorted(per.items()):
     if not rec['cls']:
@@ -501,18 +560,20 @@ for (mob, c), rec in sorted(per.items()):
             bad.append("vbl=%d m=%s cls=%s classD=%.3f above the moby's non-class max %.3f"
                        % (v, mob, c, d, rec['other']))
 
-head = ("[moby-subtick] game=%s bk2=%s pairs=%d class=%d hold=%d mirror=%d%s%s%s mismatches=%d snaps=%d excluded=%d"
+head = ("[moby-subtick] game=%s bk2=%s pairs=%d class=%d hold=%d mirror=%d%s%s%s%s mismatches=%d snaps=%d excluded=%d"
         % (game, bk2, pairs, nclass, nhold, nmirror,
            (" turn=%d turnsnaps=%d" % (nturn, nturnsnap)) if logh else "",
            (" still=%d stillmax=%.3f" % (nstill, max([s[3] for s in stills] or [0.0]))) if min_still else "",
            (" wbase=%d wbasemove=%d wbasebad=%d" % (nwb, nwbmove, nwbbad)) if min_wbase is not None else "",
+           (" simple=%d stallmax=%d" % (nsimple, nstalls)) if min_stall is not None else "",
            sum(' tuple ' in b for b in bad), nsnap, len(notes)))
 for n in notes:
     print("[moby-subtick]   " + n)
 if (pairs < min_pairs or nclass < min_class or nhold < min_hold or nmirror < min_mirror
-        or nturn < min_turn or nstill < min_still or nwbmove < (min_wbase or 0)):
-    print(head + " VACUOUS: floor pairs>=%d class>=%d hold>=%d mirror>=%d turn>=%d still>=%d wbase>=%d"
-          % (min_pairs, min_class, min_hold, min_mirror, min_turn, min_still, min_wbase or 0))
+        or nturn < min_turn or nstill < min_still or nwbmove < (min_wbase or 0)
+        or nsimple < (min_stall or 0)):
+    print(head + " VACUOUS: floor pairs>=%d class>=%d hold>=%d mirror>=%d turn>=%d still>=%d wbase>=%d simple>=%d"
+          % (min_pairs, min_class, min_hold, min_mirror, min_turn, min_still, min_wbase or 0, min_stall or 0))
     sys.exit(1)
 print(head + " verdict=%s" % ("FAIL" if bad else "PASS"))
 for v, mob, c, d in holds:
@@ -520,6 +581,8 @@ for v, mob, c, d in holds:
 for m in mobys:
     print("[moby-subtick]   " + m)
 for t in turns:
+    print("[moby-subtick]   " + t)
+for t in stall_lines:
     print("[moby-subtick]   " + t)
 for b in bad[:40]:
     print("[moby-subtick]   " + b)

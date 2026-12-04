@@ -15,3 +15,7 @@ glimmer-pogo-dialogue.bk2 | 1423-1659 | pairs=844 class=30 wbase=90
 # the colour word (mobydraw.s:229-230, 645-649, 710-714, 777-780); the blades spin
 # 128/4096 per tick about one axis.
 pose:hurricos:pos=(41500, 91104, 30875) yaw=-2027 pitch=992 | 2471-2477 | pairs=9 turn=9 | seam 2474 8018d49c class 0x04d leg with no non-class leg in the span, D 0, outside the turn bin | seam 2476 8018d49c class 0x04d leg with no non-class leg in the span, D 0, outside the turn bin | seam 2478 8018d49c class 0x04d leg with no non-class leg in the span, D 0, outside the turn bin
+# Aquaria Towers: the vase (class 0x0d1, a simple model) wobbles as floored
+# sines of the timer into two angle bytes, so a byte lerp holds it still in
+# mid-wobble on the intervals where neither floored byte steps.
+pose:aquaria_towers:pos=(78330, 74647, 30463) yaw=939 pitch=-127 | 1873-2001 | pairs=1 stall=60 stallmax=0
