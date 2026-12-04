@@ -280,9 +280,10 @@ def main():
                     continue
                 if kind == "off":
                     n_comment += 1
-                    if vals[key] != value:
+                    got = vals[key] + cfg.get("comment_offset_bases", {}).get(name, 0)
+                    if got != value:
                         errors.append(f"{name}.{member}: probed "
-                                      f"{vals[key]:#x}, comment says {value:#x}")
+                                      f"{got:#x}, comment says {value:#x}")
                 else:
                     addrs.append((member, value, vals[key]))
             # An addressed member spacing must match its offset spacing;

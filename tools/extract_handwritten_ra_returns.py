@@ -17,11 +17,18 @@ dispatch cases, so the return PC stub-misses unless we forced-entry it.
 This is a generalization of the per-overlay `--forced-entry=...` flags
 in scripts/regen-recomp.sh: rather than hand-listing every Stone Hill
 or Artisans Homeworld particle-alloc return site, scan the handwritten
-asm for the pattern, find every `jal <fn>` callsite across all .s
-files, and emit `<callsite>+8` into the per-binary forced-entry file.
+asm for the pattern, find every `jal <fn>` callsite, and emit
+`<callsite>+8` into the per-binary forced-entry file.
+
+Callsites come from two sources, unioned. The .s files give the callers
+still in asm. With `--elf`, the decomp's linked psx.elf gives every
+caller: each sized FUNC symbol's bytes are decoded for a `jal` whose
+target is a jr-reg-return function of the same binary or of the main
+executable. The ELF pass keeps a callsite once its caller is matched
+into C and leaves asm/, since the binary still holds the `jal`.
 
 Usage:
-    extract_handwritten_ra_returns.py <asm-root> <out-dir>
+    extract_handwritten_ra_returns.py <asm-root> <out-dir> [--elf psx.elf]
 
 `<out-dir>` is the same directory `extract_asm_dispatch_targets.py`
 writes to (manifest/asm_dispatch_targets/) - this script *appends* to
@@ -29,6 +36,7 @@ the existing per-binary files, so run that script first.
 """
 import argparse
 import re
+import struct
 from collections import defaultdict
 from pathlib import Path
 
@@ -50,13 +58,14 @@ def binary_for(asm_root: Path, path: Path) -> str:
     return 'main_exe'
 
 
-def find_ra_save_functions(asm_root: Path) -> dict[str, int]:
-    """Return {func_name: entry_addr} for handwritten functions that save
+def find_ra_save_functions(asm_root: Path) -> dict[str, tuple[str, int]]:
+    """Return {func_name: (binary, entry_addr)} for handwritten functions that save
     `$ra` into a non-`$ra` register and later `jr <that reg>` in the same
     function body. Scans every .s file (the pattern shows up only in
     handwritten ones, but the check is cheap)."""
-    out: dict[str, int] = {}
+    out: dict[str, tuple[str, int]] = {}
     for path in asm_root.rglob('*.s'):
+        binary = binary_for(asm_root, path)
         lines = path.read_text().splitlines()
         # Pre-pass: split into function blocks keyed by glabel.
         blocks: list[tuple[str, int, int]] = []  # (name, start, end)
@@ -91,7 +100,7 @@ def find_ra_save_functions(asm_root: Path) -> dict[str, int]:
                 if m and m.group(1) != 'ra':
                     jr_regs.add(m.group(1))
             if entry_addr is not None and (saved_regs & jr_regs):
-                out[name] = entry_addr
+                out[name] = (binary, entry_addr)
     return out
 
 
@@ -119,6 +128,65 @@ def find_callsites(
     return out
 
 
+def section_binary(section: str) -> str | None:
+    """Binary name of a psx.elf section: `.main` is `main_exe`, an
+    overlay section is its name without the dot and without an `_ovl`
+    suffix (`.options_ovl` is the `options` overlay); `.header` holds no
+    code and maps to None."""
+    name = section.lstrip('.')
+    if name == 'header':
+        return None
+    if name == 'main':
+        return 'main_exe'
+    return name[:-4] if name.endswith('_ovl') else name
+
+
+def find_elf_callsites(
+    elf_path: Path, ra_addrs: dict[str, set[int]]
+) -> dict[str, set[int]]:
+    """Decode every sized FUNC symbol of a little-endian ELF32 and record
+    `callsite + 8` for each `jal` whose target is in ra_addrs[main_exe] or
+    ra_addrs[<the symbol's binary>], keyed by that binary."""
+    data = elf_path.read_bytes()
+    if data[:4] != b'\x7fELF' or data[4] != 1 or data[5] != 1:
+        raise SystemExit(f'{elf_path}: not a little-endian ELF32 file')
+    shoff, = struct.unpack_from('<I', data, 0x20)
+    shentsize, shnum, shstrndx = struct.unpack_from('<HHH', data, 0x2E)
+    secs = [struct.unpack_from('<IIIIIIIIII', data, shoff + i * shentsize)
+            for i in range(shnum)]
+    shstr_off = secs[shstrndx][4]
+
+    def cstr(off: int) -> str:
+        return data[off:data.index(b'\0', off)].decode('ascii', 'replace')
+
+    names = [cstr(shstr_off + sh[0]) for sh in secs]
+    out: dict[str, set[int]] = defaultdict(set)
+    main_targets = ra_addrs.get('main_exe', set())
+    for sh in secs:
+        if sh[1] != 2:  # SHT_SYMTAB
+            continue
+        str_off = secs[sh[6]][4]
+        for k in range(sh[5] // sh[9]):
+            st_name, st_value, st_size, st_info, _, st_shndx = struct.unpack_from(
+                '<IIIBBH', data, sh[4] + k * sh[9])
+            if st_info & 0xF != 2 or st_size == 0 or not 0 < st_shndx < shnum:
+                continue  # not a sized STT_FUNC in a real section
+            sec = secs[st_shndx]
+            binary = section_binary(names[st_shndx])
+            if binary is None or sec[1] != 1:  # SHT_PROGBITS only
+                continue
+            targets = main_targets | ra_addrs.get(binary, set())
+            base = sec[4] + (st_value - sec[3])
+            for pc in range(st_value, st_value + st_size, 4):
+                word, = struct.unpack_from('<I', data, base + (pc - st_value))
+                if word >> 26 != 3:  # jal
+                    continue
+                target = ((pc + 4) & 0xF0000000) | ((word & 0x03FFFFFF) << 2)
+                if target in targets:
+                    out[binary].add(pc + 8)
+    return out
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
@@ -128,6 +196,9 @@ def main() -> int:
         default=Path('games/spyro-1/spyro-1/asm'),
     )
     p.add_argument('out_dir', type=Path)
+    p.add_argument('--elf', type=Path,
+                   help="the decomp's linked psx.elf: also harvest callers "
+                        "matched into C")
     args = p.parse_args()
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
@@ -136,10 +207,20 @@ def main() -> int:
         print('no handwritten jr-reg-return functions found')
         return 0
     print(f'detected {len(ra_funcs)} handwritten jr-reg-return functions:')
-    for name, addr in sorted(ra_funcs.items(), key=lambda kv: kv[1]):
-        print(f'  {name} @ 0x{addr:08X}')
+    for name, (binary, addr) in sorted(ra_funcs.items(), key=lambda kv: kv[1][1]):
+        print(f'  {name} @ 0x{addr:08X} ({binary})')
 
     by_binary = find_callsites(args.asm_root, set(ra_funcs))
+    if args.elf:
+        ra_addrs: dict[str, set[int]] = defaultdict(set)
+        for binary, addr in ra_funcs.values():
+            ra_addrs[binary].add(addr)
+        elf_sites = find_elf_callsites(args.elf, ra_addrs)
+        for binary, addrs in elf_sites.items():
+            extra = addrs - by_binary.get(binary, set())
+            if extra:
+                print(f'{binary}: {len(extra)} callsite(s) found only in {args.elf}')
+            by_binary[binary] |= addrs
     total = 0
     for binary, addrs in sorted(by_binary.items()):
         path = args.out_dir / f'{binary}.txt'

@@ -1857,12 +1857,13 @@ static int on_portal_leaf(CPUState* cpu, uint32_t addr) {
     return 1;
 }
 
-/* The dispatcher's world-draw wrapper stores its $ra at sp+0x10
- * [CITE: games/spyro-3/spyro-3/asm/nonmatchings/drawutil/func_8001EC24.s:10;
- * games/spyro-2/spyro-2/asm/nonmatchings/drawutil/func_8004C4FC.s:12], and the
- * dispatcher runs the portal pass under bit 0x8 of the flag word it keeps in
- * $s3 [CITE: games/spyro-3/spyro-3/asm/nonmatchings/draw/func_8001E460.s:59-71;
- * games/spyro-2/spyro-2/asm/nonmatchings/draw/func_800155A0.s:61-67]. */
+/* The dispatcher's world-draw wrapper stores its $ra at sp+0x10 (Spyro 3:
+ * `sw $ra, 0x10($sp)` at 0x8001EC38 in func_8001EC24
+ * [CITE: games/spyro-3/spyro-3/src/drawutil.c:44-47];
+ * [CITE: games/spyro-2/spyro-2/asm/nonmatchings/drawutil/func_8004C4FC.s:12]),
+ * and the dispatcher runs the portal pass under bit 0x8 of its flag argument
+ * [CITE: games/spyro-3/spyro-3/src/draw.c:242-247], which it keeps in $s3
+ * [CITE: games/spyro-2/spyro-2/asm/nonmatchings/draw/func_800155A0.s:61-67]. */
 #define P3_WRAP_RA_SLOT  0x10u
 #define P3_FLAG_PORTALS  0x8u
 

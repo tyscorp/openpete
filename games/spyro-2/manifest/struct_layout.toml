@@ -2,7 +2,16 @@
 # MIPS o32 layout of every decomp game struct; regenerate with
 # scripts/regen-struct-layout.sh after a decomp header change.
 
-headers_sha256 = "a5df0d14c2b261f82f9455a2946d9fa5f97c4547e52e0935fdecbf41bd4e1d9f"
+headers_sha256 = "538a610a98c8ff1d58f7aec4e2f14780d0dcd9858eed6e28a1fbdb6540ee7832"
+
+[[struct]]
+name = "Vector2D"
+header = "common.h"
+size = 0x8
+fields = [
+  { name = "x", offset = 0x0 },
+  { name = "y", offset = 0x4 },
+]
 
 [[struct]]
 name = "Vector3D"
@@ -35,6 +44,34 @@ fields = [
 ]
 
 [[struct]]
+name = "Angle12"
+header = "common.h"
+size = 0xc
+fields = [
+  { name = "roll", offset = 0x0 },
+  { name = "pitch", offset = 0x4 },
+  { name = "yaw", offset = 0x8 },
+]
+
+[[struct]]
+name = "SHORTMATRIX"
+header = "common.h"
+size = 0x14
+fields = [
+  { name = "m", offset = 0x0 },
+  { name = "_pad", offset = 0x12 },
+]
+
+[[struct]]
+name = "Plane"
+header = "common.h"
+size = 0x10
+fields = [
+  { name = "normal", offset = 0x0 },
+  { name = "offset", offset = 0xc },
+]
+
+[[struct]]
 name = "SphericalCoordinates"
 header = "common.h"
 size = 0xc
@@ -45,6 +82,396 @@ fields = [
 ]
 
 [[struct]]
+name = "Angle"
+header = "common.h"
+size = 0x3
+fields = [
+  { name = "roll", offset = 0x0 },
+  { name = "pitch", offset = 0x1 },
+  { name = "yaw", offset = 0x2 },
+]
+
+[[struct]]
+name = "Animation"
+header = "common.h"
+size = 0x4
+fields = [
+  { name = "id", offset = 0x0 },
+  { name = "nextId", offset = 0x1 },
+  { name = "frame", offset = 0x2 },
+  { name = "nextFrame", offset = 0x3 },
+]
+
+[[struct]]
+name = "Colour"
+header = "common.h"
+size = 0x4
+fields = [
+  { name = "r", offset = 0x0 },
+  { name = "g", offset = 0x1 },
+  { name = "b", offset = 0x2 },
+  { name = "a", offset = 0x3 },
+]
+
+[[struct]]
+name = "Moby"
+header = "common.h"
+size = 0x58
+fields = [
+  { name = "mobyTag", offset = 0x0 },
+  { name = "nextCollision", offset = 0x4 },
+  { name = "unknownCollision", offset = 0x8 },
+  { name = "position", offset = 0xc },
+  { name = "damageFlags", offset = 0x18 },
+  { name = "unknown", offset = 0x1c },
+  { name = "rotationMatrix", offset = 0x20 },
+  { name = "collisionBlock", offset = 0x34 },
+  { name = "mobyClass", offset = 0x36 },
+  { name = "distanceToGround", offset = 0x38 },
+  { name = "linkedMoby", offset = 0x3a },
+  { name = "unknown2", offset = 0x3b },
+  { name = "animationState", offset = 0x3c },
+  { name = "animationProgress", offset = 0x40 },
+  { name = "unknown3", offset = 0x41 },
+  { name = "animationRun", offset = 0x43 },
+  { name = "angle", offset = 0x44 },
+  { name = "unknown4", offset = 0x47 },
+  { name = "state", offset = 0x48 },
+  { name = "substate", offset = 0x49 },
+  { name = "updateDistance", offset = 0x4a },
+  { name = "unknown5", offset = 0x4b },
+  { name = "lowDrawDistance", offset = 0x4c },
+  { name = "drawn", offset = 0x4d },
+  { name = "highDrawDistance", offset = 0x4e },
+  { name = "size", offset = 0x4f },
+  { name = "gemValue", offset = 0x50 },
+  { name = "unkb", offset = 0x51 },
+  { name = "subtype", offset = 0x52 },
+  { name = "difficultyFlags", offset = 0x53 },
+  { name = "colour", offset = 0x54 },
+]
+
+[[struct]]
+name = "CollisionObject"
+header = "common.h"
+size = 0x54
+fields = [
+  { name = "pad_0x00", offset = 0x0 },
+  { name = "m_Vector_0x0C", offset = 0xc },
+  { name = "pad_0x18", offset = 0x18 },
+  { name = "m_0x53", offset = 0x53 },
+]
+
+[[struct]]
+name = "Spyro"
+header = "common.h"
+size = 0x2c4
+fields = [
+  { name = "m_Position", offset = 0x0 },
+  { name = "m_Rotation_0x0C", offset = 0xc },
+  { name = "pad_0x0F", offset = 0xf },
+  { name = "m_Rotation_0x10", offset = 0x10 },
+  { name = "pad_0x13", offset = 0x13 },
+  { name = "m_0x14", offset = 0x14 },
+  { name = "m_0x15", offset = 0x15 },
+  { name = "m_animationFrame_0x16", offset = 0x16 },
+  { name = "m_0x17", offset = 0x17 },
+  { name = "m_0x18", offset = 0x18 },
+  { name = "m_0x19", offset = 0x19 },
+  { name = "m_0x1A", offset = 0x1a },
+  { name = "m_0x1B", offset = 0x1b },
+  { name = "m_0x1C", offset = 0x1c },
+  { name = "m_0x1D", offset = 0x1d },
+  { name = "m_0x1E", offset = 0x1e },
+  { name = "pad_0x1F", offset = 0x1f },
+  { name = "m_0x20", offset = 0x20 },
+  { name = "m_0x21", offset = 0x21 },
+  { name = "m_0x22", offset = 0x22 },
+  { name = "m_0x23", offset = 0x23 },
+  { name = "m_0x24", offset = 0x24 },
+  { name = "m_0x28", offset = 0x28 },
+  { name = "m_0x2C", offset = 0x2c },
+  { name = "m_RotationMatrix_0x30", offset = 0x30 },
+  { name = "pad_0x44", offset = 0x44 },
+  { name = "m_0x50", offset = 0x50 },
+  { name = "m_0x54", offset = 0x54 },
+  { name = "m_0x58", offset = 0x58 },
+  { name = "m_0x5C", offset = 0x5c },
+  { name = "m_0x60", offset = 0x60 },
+  { name = "m_Vector_0x64", offset = 0x64 },
+  { name = "m_Vector_0x70", offset = 0x70 },
+  { name = "m_Vector_0x7C", offset = 0x7c },
+  { name = "m_Vector_0x88", offset = 0x88 },
+  { name = "m_Vector_0x94", offset = 0x94 },
+  { name = "m_Vector_0xA0", offset = 0xa0 },
+  { name = "m_0xAC", offset = 0xac },
+  { name = "m_0xB0", offset = 0xb0 },
+  { name = "m_0xB4", offset = 0xb4 },
+  { name = "m_0xB8", offset = 0xb8 },
+  { name = "m_0xBC", offset = 0xbc },
+  { name = "m_0xC0", offset = 0xc0 },
+  { name = "m_0xC4", offset = 0xc4 },
+  { name = "m_Vector_0xC8", offset = 0xc8 },
+  { name = "m_Vector_0xD4", offset = 0xd4 },
+  { name = "m_Vector_0xE0", offset = 0xe0 },
+  { name = "m_0xEC", offset = 0xec },
+  { name = "m_Vector_0xF0", offset = 0xf0 },
+  { name = "m_0xFC", offset = 0xfc },
+  { name = "m_0x100", offset = 0x100 },
+  { name = "m_0x104", offset = 0x104 },
+  { name = "m_0x105", offset = 0x105 },
+  { name = "m_0x106", offset = 0x106 },
+  { name = "m_0x107", offset = 0x107 },
+  { name = "m_0x108", offset = 0x108 },
+  { name = "m_0x109", offset = 0x109 },
+  { name = "pad_0x10A", offset = 0x10a },
+  { name = "m_0x110", offset = 0x110 },
+  { name = "m_0x114", offset = 0x114 },
+  { name = "m_0x118", offset = 0x118 },
+  { name = "m_Vector_0x11C", offset = 0x11c },
+  { name = "m_0x128", offset = 0x128 },
+  { name = "m_Vector_0x12C", offset = 0x12c },
+  { name = "m_0x138", offset = 0x138 },
+  { name = "m_0x13C", offset = 0x13c },
+  { name = "m_CollisionObject_0x140", offset = 0x140 },
+  { name = "m_0x144", offset = 0x144 },
+  { name = "m_0x148", offset = 0x148 },
+  { name = "m_0x14C", offset = 0x14c },
+  { name = "m_0x150", offset = 0x150 },
+  { name = "pad_0x154", offset = 0x154 },
+  { name = "m_animationFrame_0x16C", offset = 0x16c },
+  { name = "pad_0x170", offset = 0x170 },
+  { name = "m_0x174", offset = 0x174 },
+  { name = "m_0x178", offset = 0x178 },
+  { name = "m_0x17C", offset = 0x17c },
+  { name = "m_0x180", offset = 0x180 },
+  { name = "m_Vector_0x184", offset = 0x184 },
+  { name = "m_0x190", offset = 0x190 },
+  { name = "m_0x194", offset = 0x194 },
+  { name = "m_0x198", offset = 0x198 },
+  { name = "m_RotationMatrix_0x19C", offset = 0x19c },
+  { name = "pad_0x1B0", offset = 0x1b0 },
+  { name = "m_0x1BC", offset = 0x1bc },
+  { name = "m_0x1BD", offset = 0x1bd },
+  { name = "m_0x1BE", offset = 0x1be },
+  { name = "pad_0x1BF", offset = 0x1bf },
+  { name = "m_0x1C0", offset = 0x1c0 },
+  { name = "m_0x1C1", offset = 0x1c1 },
+  { name = "m_0x1C2", offset = 0x1c2 },
+  { name = "m_0x1C3", offset = 0x1c3 },
+  { name = "m_0x1C4", offset = 0x1c4 },
+  { name = "m_Vector_0x1C8", offset = 0x1c8 },
+  { name = "m_0x1D4", offset = 0x1d4 },
+  { name = "m_0x1D8", offset = 0x1d8 },
+  { name = "m_0x1DC", offset = 0x1dc },
+  { name = "m_0x1E0", offset = 0x1e0 },
+  { name = "m_0x1E4", offset = 0x1e4 },
+  { name = "m_0x1E8", offset = 0x1e8 },
+  { name = "m_0x1EC", offset = 0x1ec },
+  { name = "m_0x1F0", offset = 0x1f0 },
+  { name = "m_0x1F4", offset = 0x1f4 },
+  { name = "m_0x1F8", offset = 0x1f8 },
+  { name = "m_0x1FC", offset = 0x1fc },
+  { name = "m_0x200", offset = 0x200 },
+  { name = "pad_0x204", offset = 0x204 },
+  { name = "m_0x20C", offset = 0x20c },
+  { name = "m_0x210", offset = 0x210 },
+  { name = "m_0x214", offset = 0x214 },
+  { name = "m_0x218", offset = 0x218 },
+  { name = "m_Vector_0x21C", offset = 0x21c },
+  { name = "m_0x228", offset = 0x228 },
+  { name = "m_0x229", offset = 0x229 },
+  { name = "m_0x22A", offset = 0x22a },
+  { name = "pad_0x22B", offset = 0x22b },
+  { name = "m_Vector_0x22C", offset = 0x22c },
+  { name = "m_0x238", offset = 0x238 },
+  { name = "m_0x23C", offset = 0x23c },
+  { name = "m_0x240", offset = 0x240 },
+  { name = "m_0x244", offset = 0x244 },
+  { name = "m_Vector_0x248", offset = 0x248 },
+  { name = "m_0x254", offset = 0x254 },
+  { name = "m_timer_0x258", offset = 0x258 },
+  { name = "m_0x25C", offset = 0x25c },
+  { name = "m_0x260", offset = 0x260 },
+  { name = "m_0x264", offset = 0x264 },
+  { name = "m_0x268", offset = 0x268 },
+  { name = "m_0x26C", offset = 0x26c },
+  { name = "m_0x270", offset = 0x270 },
+  { name = "m_0x274", offset = 0x274 },
+  { name = "m_0x278", offset = 0x278 },
+  { name = "m_0x27C", offset = 0x27c },
+  { name = "m_0x280", offset = 0x280 },
+  { name = "m_Vector_0x284", offset = 0x284 },
+  { name = "m_Vector_0x290", offset = 0x290 },
+  { name = "m_0x29C", offset = 0x29c },
+  { name = "m_Vector_0x2A0", offset = 0x2a0 },
+]
+
+[[struct]]
+name = "CdLoc"
+header = "common.h"
+size = 0x4
+fields = [
+  { name = "minute", offset = 0x0 },
+  { name = "second", offset = 0x1 },
+  { name = "sector", offset = 0x2 },
+  { name = "track", offset = 0x3 },
+]
+
+[[struct]]
+name = "XaAudioData"
+header = "common.h"
+size = 0x14
+fields = [
+  { name = "unk0", offset = 0x0 },
+  { name = "startLba", offset = 0x4 },
+  { name = "endLba", offset = 0x8 },
+  { name = "track", offset = 0xc },
+  { name = "volumePtr", offset = 0x10 },
+]
+
+[[struct]]
+name = "CDState"
+header = "common.h"
+size = 0x1c
+fields = [
+  { name = "wadSector", offset = 0x0 },
+  { name = "size", offset = 0x4 },
+  { name = "readLoc", offset = 0x8 },
+  { name = "outBuf", offset = 0xc },
+  { name = "isReading", offset = 0x10 },
+  { name = "readTime", offset = 0x14 },
+  { name = "maxReadTime", offset = 0x18 },
+]
+
+[[struct]]
+name = "StreamingData"
+header = "common.h"
+size = 0x7c
+fields = [
+  { name = "dat_00", offset = 0x0 },
+  { name = "dat_04", offset = 0x4 },
+  { name = "dat_08", offset = 0x8 },
+  { name = "dat_0C", offset = 0xc },
+  { name = "musicEnabled", offset = 0x10 },
+  { name = "dat_14", offset = 0x14 },
+  { name = "dat_18", offset = 0x18 },
+  { name = "dat_1C", offset = 0x1c },
+  { name = "musicVolume", offset = 0x20 },
+  { name = "speechVolume", offset = 0x24 },
+  { name = "dat_28", offset = 0x28 },
+  { name = "activeAudio", offset = 0x2c },
+  { name = "queuedMusic", offset = 0x40 },
+  { name = "currentSpeech", offset = 0x54 },
+  { name = "queuedSpeech", offset = 0x68 },
+]
+
+[[struct]]
+name = "GemToll"
+header = "common.h"
+size = 0x4
+fields = [
+  { name = "value", offset = 0x0 },
+  { name = "paid", offset = 0x2 },
+]
+
+[[struct]]
+name = "ProgressFlags"
+header = "common.h"
+size = 0x9c
+fields = [
+  { name = "glacierBridge", offset = 0x0 },
+  { name = "aquariaSubmarine", offset = 0x4 },
+  { name = "magmaElevator", offset = 0x8 },
+  { name = "glimmerBridge", offset = 0xc },
+  { name = "swim", offset = 0x10 },
+  { name = "climb", offset = 0x14 },
+  { name = "headbash", offset = 0x18 },
+  { name = "aquariaWall", offset = 0x1c },
+  { name = "unknown1", offset = 0x20 },
+  { name = "sfBrokenBridgeCleared", offset = 0x24 },
+  { name = "zephyrEntry", offset = 0x28 },
+  { name = "shadyEntry", offset = 0x2c },
+  { name = "icyEntry", offset = 0x30 },
+  { name = "crushDefeated", offset = 0x34 },
+  { name = "gulpDefeated", offset = 0x38 },
+  { name = "extendedSparxRange", offset = 0x3c },
+  { name = "cameraHunter", offset = 0x40 },
+  { name = "unknown2", offset = 0x44 },
+  { name = "canyonEntry", offset = 0x48 },
+  { name = "tunnelOfLoveToken", offset = 0x4c },
+  { name = "targetShootingToken1", offset = 0x50 },
+  { name = "targetShootingToken2", offset = 0x54 },
+  { name = "targetShootingToken3", offset = 0x58 },
+  { name = "coasterToken1", offset = 0x5c },
+  { name = "coasterToken2", offset = 0x60 },
+  { name = "coasterToken3", offset = 0x64 },
+  { name = "dunkTankToken1", offset = 0x68 },
+  { name = "dunkTankToken2", offset = 0x6c },
+  { name = "dunkTankToken3", offset = 0x70 },
+  { name = "crushEloraTalked", offset = 0x74 },
+  { name = "gulpEloraTalked", offset = 0x78 },
+  { name = "oceanEloraTalked", offset = 0x7c },
+  { name = "metroEloraTalked", offset = 0x80 },
+  { name = "doorProfessorTalked", offset = 0x84 },
+  { name = "unknown3", offset = 0x88 },
+  { name = "theaterUnlocked", offset = 0x8c },
+  { name = "professorDoorOpened", offset = 0x90 },
+  { name = "finalCutsceneWatched", offset = 0x94 },
+  { name = "unknown4", offset = 0x98 },
+]
+
+[[struct]]
+name = "Particle"
+header = "common.h"
+size = 0x20
+fields = [
+  { name = "unk0", offset = 0x0 },
+  { name = "unk1", offset = 0x1 },
+  { name = "unk2", offset = 0x2 },
+  { name = "unk3", offset = 0x3 },
+  { name = "unk4", offset = 0x4 },
+  { name = "unk6", offset = 0x6 },
+  { name = "unk8", offset = 0x8 },
+  { name = "unkA", offset = 0xa },
+  { name = "unkB", offset = 0xb },
+  { name = "unkC", offset = 0xc },
+  { name = "unkD", offset = 0xd },
+  { name = "unkE", offset = 0xe },
+  { name = "unkF", offset = 0xf },
+  { name = "unk10", offset = 0x10 },
+  { name = "unk12", offset = 0x12 },
+  { name = "unk14", offset = 0x14 },
+  { name = "unk16", offset = 0x16 },
+  { name = "unk18", offset = 0x18 },
+  { name = "unk1A", offset = 0x1a },
+  { name = "unk1C", offset = 0x1c },
+  { name = "unk1E", offset = 0x1e },
+]
+
+[[struct]]
+name = "CameraMotionSample"
+header = "camera.h"
+size = 0xc
+fields = [
+  { name = "m_PositionX", offset = 0x0 },
+  { name = "m_PositionY", offset = 0x2 },
+  { name = "m_PositionZ", offset = 0x4 },
+  { name = "m_AngleX", offset = 0x6 },
+  { name = "m_AngleY", offset = 0x8 },
+  { name = "m_AngleZ", offset = 0xa },
+]
+
+[[struct]]
+name = "CameraMotionTable"
+header = "camera.h"
+size = 0x10
+fields = [
+  { name = "m_SampleCount", offset = 0x0 },
+  { name = "m_Samples", offset = 0x4 },
+]
+
+[[struct]]
 name = "CameraPosition"
 header = "camera.h"
 size = 0x14
@@ -52,6 +479,66 @@ fields = [
   { name = "pos", offset = 0x0 },
   { name = "yaw", offset = 0xc },
   { name = "pitch", offset = 0x10 },
+]
+
+[[struct]]
+name = "Camera"
+header = "camera.h"
+size = 0x1f4
+fields = [
+  { name = "m_ProjectionMatrix", offset = 0x0 },
+  { name = "m_ViewMatrix", offset = 0x14 },
+  { name = "m_Position", offset = 0x28 },
+  { name = "pad_0x34", offset = 0x34 },
+  { name = "m_0x40", offset = 0x40 },
+  { name = "m_Rotation", offset = 0x44 },
+  { name = "pad_0x4A", offset = 0x4a },
+  { name = "m_CameraMode", offset = 0x4c },
+  { name = "m_CameraSubstate", offset = 0x50 },
+  { name = "m_CameraModeTimer", offset = 0x54 },
+  { name = "m_CameraFlags", offset = 0x58 },
+  { name = "unk_0x5C", offset = 0x5c },
+  { name = "pad_0x5D", offset = 0x5d },
+  { name = "m_0x60", offset = 0x60 },
+  { name = "m_0x6C", offset = 0x6c },
+  { name = "m_0x70", offset = 0x70 },
+  { name = "m_CameraPositions", offset = 0x7c },
+  { name = "m_0x130", offset = 0x130 },
+  { name = "m_0x134", offset = 0x134 },
+  { name = "m_SpyroOffCenterFrames", offset = 0x138 },
+  { name = "m_CameraHeightLimit", offset = 0x13c },
+  { name = "m_UseDirectCameraPosition", offset = 0x140 },
+  { name = "m_DisableObjectCollisionChecks", offset = 0x141 },
+  { name = "m_0x142", offset = 0x142 },
+  { name = "m_SphericalFlipState", offset = 0x143 },
+  { name = "m_CameraCollisionFlag", offset = 0x144 },
+  { name = "m_0x145", offset = 0x145 },
+  { name = "m_HasCameraHeightLimit", offset = 0x146 },
+  { name = "m_0x147", offset = 0x147 },
+  { name = "m_CameraAzimuthAdjustment", offset = 0x148 },
+  { name = "m_CameraElevationAdjustment", offset = 0x14c },
+  { name = "m_CameraAzimuthOverride", offset = 0x150 },
+  { name = "m_0x154", offset = 0x154 },
+  { name = "m_0x158", offset = 0x158 },
+  { name = "m_0x15C", offset = 0x15c },
+  { name = "m_RequestedCameraMode", offset = 0x168 },
+  { name = "m_0x16C", offset = 0x16c },
+  { name = "m_0x170", offset = 0x170 },
+  { name = "m_0x184", offset = 0x184 },
+  { name = "m_0x190", offset = 0x190 },
+  { name = "m_MotionTable", offset = 0x1a4 },
+  { name = "m_MotionSampleIndex", offset = 0x1a8 },
+  { name = "pad_0x1AC", offset = 0x1ac },
+  { name = "m_MotionFlags", offset = 0x1b4 },
+  { name = "m_MotionPositionOrigin", offset = 0x1b8 },
+  { name = "m_MotionAngleOffset", offset = 0x1c4 },
+  { name = "pad_0x1D0", offset = 0x1d0 },
+  { name = "m_0x1D4", offset = 0x1d4 },
+  { name = "m_MotionPosition", offset = 0x1e0 },
+  { name = "m_MotionAngleX", offset = 0x1ec },
+  { name = "m_MotionAngleY", offset = 0x1ee },
+  { name = "m_MotionAngleZ", offset = 0x1f0 },
+  { name = "pad_0x1F2", offset = 0x1f2 },
 ]
 
 [[struct]]
@@ -66,14 +553,29 @@ fields = [
 ]
 
 [[struct]]
+name = "PsyqPad"
+header = "pad.h"
+size = 0x8
+fields = [
+  { name = "status", offset = 0x0 },
+  { name = "size_type", offset = 0x1 },
+  { name = "input", offset = 0x2 },
+  { name = "stick", offset = 0x4 },
+]
+
+[[struct]]
 name = "Pad"
 header = "pad.h"
 size = 0x80
 fields = [
-  { name = "unk1", offset = 0x0 },
+  { name = "controllerType", offset = 0x0 },
+  { name = "unk1b", offset = 0x1 },
+  { name = "unk1c", offset = 0x2 },
+  { name = "unk1d", offset = 0x3 },
   { name = "vibrationMode", offset = 0x4 },
   { name = "unk2", offset = 0x5 },
   { name = "unk2a", offset = 0x8 },
+  { name = "unk2b", offset = 0xc },
   { name = "unk3", offset = 0x1c },
   { name = "buttonPressed", offset = 0x2c },
   { name = "dpadPressed", offset = 0x2d },
@@ -96,6 +598,20 @@ fields = [
 ]
 
 [[struct]]
+name = "Tracer"
+header = "tracers.h"
+size = 0x30
+fields = [
+  { name = "unk0", offset = 0x0 },
+  { name = "unk4", offset = 0x4 },
+  { name = "unk64", offset = 0x28 },
+  { name = "unk65", offset = 0x29 },
+  { name = "unk66", offset = 0x2a },
+  { name = "unk67", offset = 0x2b },
+  { name = "unk68", offset = 0x2c },
+]
+
+[[struct]]
 name = "Savepoint"
 header = "savepoint.h"
 size = 0x850
@@ -113,10 +629,84 @@ fields = [
   { name = "unk5", offset = 0x84c },
 ]
 
+[[struct]]
+name = "SpuVolume"
+header = "psyq"
+size = 0x4
+fields = [
+  { name = "left", offset = 0x0 },
+  { name = "right", offset = 0x2 },
+]
+
+[[struct]]
+name = "SpuExtAttr"
+header = "psyq"
+size = 0xc
+fields = [
+  { name = "volume", offset = 0x0 },
+  { name = "reverb", offset = 0x4 },
+  { name = "mix", offset = 0x8 },
+]
+
+[[struct]]
+name = "SpuCommonAttr"
+header = "psyq"
+size = 0x28
+fields = [
+  { name = "mask", offset = 0x0 },
+  { name = "mvol", offset = 0x4 },
+  { name = "mvolmode", offset = 0x8 },
+  { name = "mvolx", offset = 0xc },
+  { name = "cd", offset = 0x10 },
+  { name = "ext", offset = 0x1c },
+]
+
+[[global]]
+name = "g_Spyro"
+type = "Spyro"
+count = 1
+space = 0x2c4
+slack = 0
+
+[[global]]
+name = "g_Camera"
+type = "Camera"
+count = 1
+space = 0x1f4
+slack = 0
+
+[[global]]
+name = "D_8006AB7C"
+type = "Vector3D"
+count = 1
+space = 0xc
+slack = 0
+
+[[global]]
+name = "g_Pad"
+type = "Pad"
+count = 1
+space = 0x1
+slack = "split"
+
+[[global]]
+name = "g_PsyqPad"
+type = "PsyqPad"
+count = 1
+space = 0x24
+slack = 28
+
 [[global]]
 name = "D_80069F30"
 type = "Unknown"
 count = 8
+space = 0x4
+slack = "split"
+
+[[global]]
+name = "D_8006A2B4"
+type = "Tracer"
+count = 32
 space = 0x4
 slack = "split"
 

@@ -2,7 +2,7 @@
 # MIPS o32 layout of every decomp game struct; regenerate with
 # scripts/regen-struct-layout.sh after a decomp header change.
 
-headers_sha256 = "95515a0f73853952fe911d6bd25772f7ca21365c7b3cd5580a7066d7257df254"
+headers_sha256 = "ebd09adc3f09f1b454535b9318412ff11483b774d818545ba7414af813b088e1"
 
 [[struct]]
 name = "SphericalPosition"
@@ -43,10 +43,6 @@ fields = [
   { name = "unkc", offset = 0xc },
   { name = "unk10", offset = 0x10 },
   { name = "unk14", offset = 0x14 },
-  { name = "unk18", offset = 0x18 },
-  { name = "unk1c", offset = 0x1c },
-  { name = "unk20", offset = 0x20 },
-  { name = "unk24", offset = 0x24 },
   { name = "nextCameraPosCartesian", offset = 0x28 },
   { name = "currentCameraPosCartesian", offset = 0x34 },
   { name = "unk40", offset = 0x40 },
@@ -123,6 +119,16 @@ fields = [
   { name = "x", offset = 0x0 },
   { name = "y", offset = 0x2 },
   { name = "z", offset = 0x4 },
+]
+
+[[struct]]
+name = "Angle12"
+header = "common.h"
+size = 0xc
+fields = [
+  { name = "roll", offset = 0x0 },
+  { name = "pitch", offset = 0x4 },
+  { name = "yaw", offset = 0x8 },
 ]
 
 [[struct]]
@@ -409,58 +415,6 @@ fields = [
 ]
 
 [[struct]]
-name = "CdLoc"
-header = "common.h"
-size = 0x4
-fields = [
-  { name = "minute", offset = 0x0 },
-  { name = "second", offset = 0x1 },
-  { name = "sector", offset = 0x2 },
-  { name = "track", offset = 0x3 },
-]
-
-[[struct]]
-name = "XaAudioData"
-header = "common.h"
-size = 0x14
-fields = [
-  { name = "unk0", offset = 0x0 },
-  { name = "startLba", offset = 0x4 },
-  { name = "endLba", offset = 0x8 },
-  { name = "track", offset = 0xc },
-  { name = "volumePtr", offset = 0x10 },
-]
-
-[[struct]]
-name = "StreamingData"
-header = "common.h"
-size = 0x98
-fields = [
-  { name = "wadSector", offset = 0x0 },
-  { name = "dat_8006e474", offset = 0x4 },
-  { name = "dat_8006e478", offset = 0x8 },
-  { name = "dat_8006e47c", offset = 0xc },
-  { name = "dat_8006e480", offset = 0x10 },
-  { name = "dat_8006e484", offset = 0x14 },
-  { name = "dat_8006e488", offset = 0x18 },
-  { name = "dat_8006e48c", offset = 0x1c },
-  { name = "dat_8006e490", offset = 0x20 },
-  { name = "dat_8006e494", offset = 0x24 },
-  { name = "dat_8006e498", offset = 0x28 },
-  { name = "musicEnabled", offset = 0x2c },
-  { name = "dat_8006e4a0", offset = 0x30 },
-  { name = "dat_8006e4a4", offset = 0x34 },
-  { name = "dat_8006e4a8", offset = 0x38 },
-  { name = "musicVolume", offset = 0x3c },
-  { name = "speechVolume", offset = 0x40 },
-  { name = "dat_8006e4b4", offset = 0x44 },
-  { name = "dat_8006e4b8", offset = 0x48 },
-  { name = "musicData", offset = 0x5c },
-  { name = "dat_8006e4e0", offset = 0x70 },
-  { name = "speechData", offset = 0x84 },
-]
-
-[[struct]]
 name = "PauseData"
 header = "common.h"
 size = 0x38
@@ -482,16 +436,13 @@ fields = [
 ]
 
 [[struct]]
-name = "PauseData2"
+name = "DB"
 header = "common.h"
-size = 0xe8
+size = 0x74
 fields = [
-  { name = "dat_8006fbfc", offset = 0x0 },
-  { name = "dat_8006fc58", offset = 0x5c },
+  { name = "m_DrawEnv", offset = 0x0 },
+  { name = "m_DispEnv", offset = 0x5c },
   { name = "dat_8006fc6c", offset = 0x70 },
-  { name = "dat_8006fc70", offset = 0x74 },
-  { name = "dat_8006fccc", offset = 0xd0 },
-  { name = "dat_8006fce0", offset = 0xe4 },
 ]
 
 [[struct]]
@@ -573,23 +524,14 @@ fields = [
 ]
 
 [[struct]]
-name = "PathNode"
+name = "PathData"
 header = "common.h"
 size = 0x10
 fields = [
-  { name = "pos", offset = 0x0 },
-  { name = "unk", offset = 0xc },
-]
-
-[[struct]]
-name = "PathTag"
-header = "common.h"
-size = 0x10
-fields = [
-  { name = "nodeCount", offset = 0x0 },
-  { name = "curNode", offset = 0x1 },
-  { name = "unk", offset = 0x2 },
-  { name = "nodes", offset = 0xc },
+  { name = "m_NodeCount", offset = 0x0 },
+  { name = "m_CurrentNode", offset = 0x2 },
+  { name = "unk_0x4", offset = 0x4 },
+  { name = "m_Nodes", offset = 0xc },
 ]
 
 [[struct]]
@@ -730,6 +672,90 @@ fields = [
   { name = "unk34", offset = 0x34 },
   { name = "unk38", offset = 0x38 },
   { name = "unk3C", offset = 0x3c },
+]
+
+[[struct]]
+name = "AnimationFrame"
+header = "common.h"
+size = 0x8
+fields = [
+  { name = "unk0", offset = 0x0 },
+  { name = "unk2", offset = 0x2 },
+  { name = "unk3", offset = 0x3 },
+  { name = "unk4", offset = 0x4 },
+]
+
+[[struct]]
+name = "AnimationHeader"
+header = "common.h"
+size = 0x2c
+fields = [
+  { name = "m_NumFrames", offset = 0x0 },
+  { name = "m_NumColours", offset = 0x1 },
+  { name = "unk2", offset = 0x2 },
+  { name = "unk3", offset = 0x3 },
+  { name = "m_VertCountHigh", offset = 0x4 },
+  { name = "unk5", offset = 0x5 },
+  { name = "unk6", offset = 0x6 },
+  { name = "unk7", offset = 0x7 },
+  { name = "unk8", offset = 0x8 },
+  { name = "m_Verts", offset = 0xc },
+  { name = "m_Faces", offset = 0x10 },
+  { name = "m_Colours", offset = 0x14 },
+  { name = "m_LpFaces", offset = 0x18 },
+  { name = "m_LpColours", offset = 0x1c },
+  { name = "m_Data", offset = 0x20 },
+  { name = "m_Frames", offset = 0x24 },
+]
+
+[[struct]]
+name = "Model"
+header = "common.h"
+size = 0x40
+fields = [
+  { name = "m_NumAnimations", offset = 0x0 },
+  { name = "m_Sounds", offset = 0x4 },
+  { name = "m_CollisionModels", offset = 0x14 },
+  { name = "m_Data", offset = 0x34 },
+  { name = "unk38", offset = 0x38 },
+  { name = "m_Animations", offset = 0x3c },
+]
+
+[[struct]]
+name = "Unk_80070104"
+header = "common.h"
+size = 0x5c
+fields = [
+  { name = "DAT_80070104", offset = 0x0 },
+  { name = "DAT_80070108", offset = 0x4 },
+  { name = "DAT_8007010c", offset = 0x8 },
+  { name = "DAT_80070110", offset = 0xc },
+  { name = "DAT_80070114", offset = 0x10 },
+  { name = "DAT_80070115", offset = 0x11 },
+  { name = "DAT_80070116", offset = 0x12 },
+  { name = "DAT_80070118", offset = 0x14 },
+  { name = "DAT_80070124", offset = 0x20 },
+  { name = "DAT_80070128", offset = 0x24 },
+  { name = "DAT_8007012C", offset = 0x28 },
+  { name = "DAT_80070130", offset = 0x2c },
+  { name = "DAT_80070131", offset = 0x2d },
+  { name = "DAT_80070132", offset = 0x2e },
+  { name = "DAT_80070133", offset = 0x2f },
+  { name = "DAT_80070134", offset = 0x30 },
+  { name = "DAT_80070136", offset = 0x32 },
+  { name = "DAT_80070138", offset = 0x34 },
+  { name = "DAT_8007013c", offset = 0x38 },
+  { name = "DAT_80070140", offset = 0x3c },
+  { name = "DAT_80070144", offset = 0x40 },
+  { name = "DAT_80070148", offset = 0x44 },
+  { name = "DAT_8007014c", offset = 0x48 },
+  { name = "DAT_8007014e", offset = 0x4a },
+  { name = "DAT_8007014f", offset = 0x4b },
+  { name = "DAT_80070150", offset = 0x4c },
+  { name = "DAT_80070154", offset = 0x50 },
+  { name = "DAT_80070158", offset = 0x54 },
+  { name = "loadLevel", offset = 0x56 },
+  { name = "DAT_8007015c", offset = 0x58 },
 ]
 
 [[struct]]
@@ -898,8 +924,21 @@ fields = [
 ]
 
 [[struct]]
+name = "SomethingElse"
+header = "moby_props.h"
+size = 0x14
+fields = [
+  { name = "unk0", offset = 0x0 },
+  { name = "unkC", offset = 0xc },
+  { name = "unk10", offset = 0x10 },
+  { name = "unk11", offset = 0x11 },
+  { name = "unk12", offset = 0x12 },
+  { name = "unk13", offset = 0x13 },
+]
+
+[[struct]]
 name = "MobyTag_120"
-header = "moby/mobytag.h"
+header = "moby_props.h"
 size = 0x1c
 fields = [
   { name = "unk0", offset = 0x0 },
@@ -920,7 +959,7 @@ fields = [
 
 [[struct]]
 name = "MobyTag_16"
-header = "moby/mobytag.h"
+header = "moby_props.h"
 size = 0x18
 fields = [
   { name = "unk0", offset = 0x0 },
@@ -935,7 +974,7 @@ fields = [
 
 [[struct]]
 name = "MobyTag_272"
-header = "moby/mobytag.h"
+header = "moby_props.h"
 size = 0x14
 fields = [
   { name = "unk0", offset = 0x0 },
@@ -959,7 +998,7 @@ fields = [
 
 [[struct]]
 name = "MobyTag_260"
-header = "moby/mobytag.h"
+header = "moby_props.h"
 size = 0x18
 fields = [
   { name = "unk0", offset = 0x0 },
@@ -970,7 +1009,7 @@ fields = [
 
 [[struct]]
 name = "MobyTag_Fragment"
-header = "moby/mobytag.h"
+header = "moby_props.h"
 size = 0x14
 fields = [
   { name = "linearVel", offset = 0x0 },
@@ -980,8 +1019,84 @@ fields = [
 ]
 
 [[struct]]
+name = "BoxTag"
+header = "moby_props.h"
+size = 0x18
+fields = [
+  { name = "position", offset = 0x0 },
+  { name = "xWidth", offset = 0xc },
+  { name = "yWidth", offset = 0x10 },
+  { name = "angle", offset = 0x14 },
+]
+
+[[struct]]
+name = "MobyTag_99"
+header = "moby_props.h"
+size = 0x8c
+fields = [
+  { name = "speech", offset = 0x0 },
+  { name = "unk14", offset = 0x14 },
+  { name = "unk70", offset = 0x70 },
+  { name = "unk74", offset = 0x74 },
+  { name = "unk78", offset = 0x78 },
+  { name = "unk7C", offset = 0x7c },
+  { name = "unk80", offset = 0x80 },
+  { name = "unk84", offset = 0x84 },
+  { name = "unk88", offset = 0x88 },
+]
+
+[[struct]]
+name = "MobyVars_Critter"
+header = "moby_props.h"
+size = 0x44
+fields = [
+  { name = "unk0", offset = 0x0 },
+  { name = "unk14", offset = 0x14 },
+  { name = "unk18", offset = 0x18 },
+  { name = "unk1C", offset = 0x1c },
+  { name = "unk20", offset = 0x20 },
+  { name = "unk24", offset = 0x24 },
+  { name = "unk28", offset = 0x28 },
+  { name = "unk2C", offset = 0x2c },
+  { name = "unk30", offset = 0x30 },
+  { name = "unk34", offset = 0x34 },
+  { name = "unk38", offset = 0x38 },
+]
+
+[[struct]]
+name = "FodderVars"
+header = "moby_props.h"
+size = 0x18
+fields = [
+  { name = "unk0", offset = 0x0 },
+  { name = "unkC", offset = 0xc },
+  { name = "unkE", offset = 0xe },
+  { name = "unkF", offset = 0xf },
+  { name = "unk10", offset = 0x10 },
+  { name = "unk11", offset = 0x11 },
+  { name = "unk12", offset = 0x12 },
+  { name = "unk13", offset = 0x13 },
+  { name = "unk14", offset = 0x14 },
+  { name = "unk15", offset = 0x15 },
+  { name = "unk16", offset = 0x16 },
+  { name = "unk17", offset = 0x17 },
+]
+
+[[struct]]
+name = "MobyVars71"
+header = "moby_props.h"
+size = 0x10
+fields = [
+  { name = "unk0", offset = 0x0 },
+  { name = "unk4", offset = 0x4 },
+  { name = "unk8", offset = 0x8 },
+  { name = "unkC", offset = 0xc },
+  { name = "unkE", offset = 0xe },
+]
+
+[[struct]]
 name = "MobyTag_76"
-header = "moby/mobytag.h"
+header = "moby_props.h"
 size = 0xc
 fields = [
   { name = "unk0", offset = 0x0 },
@@ -989,7 +1104,7 @@ fields = [
 
 [[struct]]
 name = "MobyTag_89"
-header = "moby/mobytag.h"
+header = "moby_props.h"
 size = 0x60
 fields = [
   { name = "unk0", offset = 0x0 },
@@ -1020,7 +1135,7 @@ fields = [
 
 [[struct]]
 name = "MobyTag_90"
-header = "moby/mobytag.h"
+header = "moby_props.h"
 size = 0x18
 fields = [
   { name = "unk0", offset = 0x0 },
@@ -1032,8 +1147,20 @@ fields = [
 ]
 
 [[struct]]
+name = "MobyVars235"
+header = "moby_props.h"
+size = 0x10
+fields = [
+  { name = "unk0", offset = 0x0 },
+  { name = "unk4", offset = 0x4 },
+  { name = "unk8", offset = 0x8 },
+  { name = "unkC", offset = 0xc },
+  { name = "unkE", offset = 0xe },
+]
+
+[[struct]]
 name = "MobyTag_245"
-header = "moby/mobytag.h"
+header = "moby_props.h"
 size = 0x10
 fields = [
   { name = "unk0", offset = 0x0 },
@@ -1042,7 +1169,7 @@ fields = [
 
 [[struct]]
 name = "MobyTag_326"
-header = "moby/mobytag.h"
+header = "moby_props.h"
 size = 0x4
 fields = [
   { name = "unk0", offset = 0x0 },
@@ -1051,8 +1178,55 @@ fields = [
 ]
 
 [[struct]]
+name = "MobyVars426"
+header = "moby_props.h"
+size = 0x8
+fields = [
+  { name = "unk0", offset = 0x0 },
+  { name = "unk4", offset = 0x4 },
+]
+
+[[struct]]
+name = "MobyVars443"
+header = "moby_props.h"
+size = 0xc
+fields = [
+  { name = "unk0", offset = 0x0 },
+  { name = "unk4", offset = 0x4 },
+  { name = "unk8", offset = 0x8 },
+]
+
+[[struct]]
+name = "MobyVars482"
+header = "moby_props.h"
+size = 0x4
+fields = [
+  { name = "unk0", offset = 0x0 },
+]
+
+[[struct]]
+name = "MobyVars541"
+header = "moby_props.h"
+size = 0x4
+fields = [
+  { name = "unk0", offset = 0x0 },
+]
+
+[[struct]]
+name = "MobyTag_651"
+header = "moby_props.h"
+size = 0x14
+fields = [
+  { name = "unk0", offset = 0x0 },
+  { name = "unk4", offset = 0x4 },
+  { name = "unk8", offset = 0x8 },
+  { name = "unkC", offset = 0xc },
+  { name = "unk10", offset = 0x10 },
+]
+
+[[struct]]
 name = "MobyTag_704"
-header = "moby/mobytag.h"
+header = "moby_props.h"
 size = 0x18
 fields = [
   { name = "unk0", offset = 0x0 },
@@ -1081,40 +1255,115 @@ fields = [
 ]
 
 [[struct]]
-name = "OvlHeader"
-header = "ovl_header.h"
-size = 0x1c0
+name = "MobyTag_486"
+header = "moby_props.h"
+size = 0x8
 fields = [
-  { name = "ovlId", offset = 0x0 },
-  { name = "ovlEnd", offset = 0x4 },
-  { name = "MobyUpdate", offset = 0x8 },
-  { name = "speechData", offset = 0xc },
-  { name = "SpawnMoby", offset = 0x10 },
-  { name = "SpawnParticle", offset = 0x14 },
-  { name = "UpdateParticles", offset = 0x18 },
-  { name = "unk1b", offset = 0x1c },
-  { name = "unk1c", offset = 0x34 },
-  { name = "unk2a", offset = 0x44 },
-  { name = "unk2b", offset = 0x60 },
-  { name = "unk2c", offset = 0x64 },
-  { name = "unk2d", offset = 0x68 },
-  { name = "unk2da", offset = 0x80 },
-  { name = "unk2db", offset = 0x84 },
-  { name = "unk2dc", offset = 0x88 },
-  { name = "SpawnFragments", offset = 0x8c },
-  { name = "unk2dd", offset = 0x90 },
-  { name = "unk3", offset = 0xa4 },
-  { name = "UpdateSpeedwayMenu", offset = 0xac },
-  { name = "unk4", offset = 0xb0 },
-  { name = "unk5", offset = 0xd8 },
-  { name = "unk6", offset = 0x194 },
-  { name = "UpdateCutscene", offset = 0x19c },
-  { name = "unk7", offset = 0x1a0 },
-  { name = "unk8", offset = 0x1ac },
-  { name = "unk9", offset = 0x1b0 },
-  { name = "UpdateSkateMenu", offset = 0x1b4 },
-  { name = "unka", offset = 0x1b8 },
-  { name = "unkb", offset = 0x1bc },
+  { name = "unk0", offset = 0x0 },
+  { name = "unk4", offset = 0x4 },
+]
+
+[[struct]]
+name = "MobyTag_514"
+header = "moby_props.h"
+size = 0x44
+fields = [
+  { name = "unk0", offset = 0x0 },
+  { name = "unk4", offset = 0x4 },
+  { name = "unk8", offset = 0x8 },
+  { name = "unkC", offset = 0xc },
+  { name = "unk10", offset = 0x10 },
+  { name = "unk14", offset = 0x14 },
+  { name = "unk18", offset = 0x18 },
+  { name = "unk1C", offset = 0x1c },
+  { name = "unk20", offset = 0x20 },
+  { name = "unk24", offset = 0x24 },
+  { name = "unk28", offset = 0x28 },
+  { name = "unk2C", offset = 0x2c },
+  { name = "unk30", offset = 0x30 },
+  { name = "unk34", offset = 0x34 },
+  { name = "unk38", offset = 0x38 },
+  { name = "unk3C", offset = 0x3c },
+  { name = "unk40", offset = 0x40 },
+]
+
+[[struct]]
+name = "MobyVars46"
+header = "moby_props.h"
+size = 0x38
+fields = [
+  { name = "unk0", offset = 0x0 },
+  { name = "unk18", offset = 0x18 },
+  { name = "unk30", offset = 0x30 },
+  { name = "unk34", offset = 0x34 },
+]
+
+[[struct]]
+name = "MobyVars170"
+header = "moby_props.h"
+size = 0x8
+fields = [
+  { name = "unk0", offset = 0x0 },
+  { name = "unk1", offset = 0x1 },
+  { name = "unk2", offset = 0x2 },
+  { name = "unk4", offset = 0x4 },
+]
+
+[[struct]]
+name = "MobyVars245"
+header = "moby_props.h"
+size = 0x10
+fields = [
+  { name = "unk0", offset = 0x0 },
+  { name = "unkC", offset = 0xc },
+]
+
+[[struct]]
+name = "MobyVars265"
+header = "moby_props.h"
+size = 0x8
+fields = [
+  { name = "unk0", offset = 0x0 },
+  { name = "unk4", offset = 0x4 },
+  { name = "unk5", offset = 0x5 },
+  { name = "unk6", offset = 0x6 },
+  { name = "unk7", offset = 0x7 },
+]
+
+[[struct]]
+name = "MobyVars983"
+header = "moby_props.h"
+size = 0x1c
+fields = [
+  { name = "box", offset = 0x0 },
+  { name = "unk18", offset = 0x18 },
+]
+
+[[struct]]
+name = "MobyVars993"
+header = "moby_props.h"
+size = 0x8
+fields = [
+  { name = "unk0", offset = 0x0 },
+  { name = "unk4", offset = 0x4 },
+]
+
+[[struct]]
+name = "MobyVars1002"
+header = "moby_props.h"
+size = 0xc
+fields = [
+  { name = "m_TargetClass", offset = 0x0 },
+  { name = "unk4", offset = 0x4 },
+  { name = "unk8", offset = 0x8 },
+]
+
+[[struct]]
+name = "MobyVars1004"
+header = "moby_props.h"
+size = 0x4
+fields = [
+  { name = "unk0", offset = 0x0 },
 ]
 
 [[struct]]
@@ -1290,6 +1539,7 @@ fields = [
   { name = "cheatColour", offset = 0x20 },
   { name = "damageFlags", offset = 0x24 },
   { name = "unk4", offset = 0x28 },
+  { name = "mat30", offset = 0x30 },
   { name = "unk4a", offset = 0x44 },
   { name = "animationState", offset = 0x48 },
   { name = "unk5", offset = 0x4c },
@@ -1312,21 +1562,41 @@ fields = [
   { name = "unk9c", offset = 0xc4 },
   { name = "unk9d", offset = 0xc8 },
   { name = "unk9e", offset = 0xcc },
-  { name = "unk9f", offset = 0xd0 },
-  { name = "unk9g", offset = 0xd4 },
   { name = "unk9h", offset = 0xd8 },
+  { name = "unk9ga", offset = 0xe4 },
+  { name = "unk9g", offset = 0xe8 },
+  { name = "unk9ha", offset = 0xf4 },
   { name = "unk10", offset = 0xfc },
   { name = "unk11", offset = 0x104 },
   { name = "unk12", offset = 0x124 },
   { name = "unk13a", offset = 0x130 },
-  { name = "unk13b", offset = 0x13c },
+  { name = "m_StoodOnMoby", offset = 0x13c },
   { name = "unk13ca", offset = 0x140 },
-  { name = "unk13cb", offset = 0x144 },
-  { name = "unk13cc", offset = 0x148 },
-  { name = "unk13cd", offset = 0x14a },
-  { name = "unk13ce", offset = 0x14c },
-  { name = "unk13d", offset = 0x150 },
-  { name = "unk13e", offset = 0x160 },
+  { name = "union144", offset = 0x144 },
+  { name = "union144.a", offset = 0x144 },
+  { name = "union144.a.unk13cb", offset = 0x144 },
+  { name = "union144.a.unk13cc", offset = 0x148 },
+  { name = "union144.a.unk13ce", offset = 0x14c },
+  { name = "union144.a.unk13da", offset = 0x158 },
+  { name = "union144.a.unk13db", offset = 0x15c },
+  { name = "union144.b", offset = 0x144 },
+  { name = "union144.b.unk144", offset = 0x144 },
+  { name = "union144.b.unk148", offset = 0x148 },
+  { name = "union144.b.unk14A", offset = 0x14a },
+  { name = "union144.b.unk14C", offset = 0x14c },
+  { name = "union144.b.unk150", offset = 0x150 },
+  { name = "union144.b.unk154", offset = 0x154 },
+  { name = "union144.b.unk160", offset = 0x160 },
+  { name = "union144.b.unk164", offset = 0x164 },
+  { name = "union144.whirlwind", offset = 0x144 },
+  { name = "union144.whirlwind.m_EntranceHeight", offset = 0x144 },
+  { name = "union144.whirlwind.unk13cc", offset = 0x148 },
+  { name = "union144.whirlwind.m_MaxHeight", offset = 0x14c },
+  { name = "union144.whirlwind.m_YawRate", offset = 0x150 },
+  { name = "union144.whirlwind.m_HeightToIncrease", offset = 0x154 },
+  { name = "union144.whirlwind.m_Width", offset = 0x158 },
+  { name = "union144.whirlwind.m_MobyPos", offset = 0x15c },
+  { name = "unk13e", offset = 0x168 },
   { name = "unk13f", offset = 0x170 },
   { name = "unk13g", offset = 0x180 },
   { name = "unk13h", offset = 0x190 },
@@ -1355,10 +1625,8 @@ fields = [
   { name = "unk17a", offset = 0x20c },
   { name = "unk17b", offset = 0x210 },
   { name = "unk17c", offset = 0x214 },
-  { name = "unk17d", offset = 0x218 },
+  { name = "m_WhirlwindPointer", offset = 0x218 },
   { name = "unk17e", offset = 0x21c },
-  { name = "unk17f", offset = 0x220 },
-  { name = "unk17g", offset = 0x224 },
   { name = "unk18", offset = 0x228 },
   { name = "padding3", offset = 0x22b },
   { name = "unk19", offset = 0x22c },
@@ -1370,6 +1638,82 @@ fields = [
   { name = "unk21", offset = 0x254 },
   { name = "currentHealth", offset = 0x280 },
   { name = "unk22", offset = 0x284 },
+  { name = "unk23a", offset = 0x2a8 },
+  { name = "unk23b", offset = 0x2b4 },
+  { name = "unk24", offset = 0x2c0 },
+]
+
+[[struct]]
+name = "CdlLOC"
+header = "str.h"
+size = 0x4
+fields = [
+  { name = "minute", offset = 0x0 },
+  { name = "second", offset = 0x1 },
+  { name = "sector", offset = 0x2 },
+  { name = "track", offset = 0x3 },
+]
+
+[[struct]]
+name = "XaAudioData"
+header = "str.h"
+size = 0x14
+fields = [
+  { name = "unk0", offset = 0x0 },
+  { name = "startLba", offset = 0x4 },
+  { name = "endLba", offset = 0x8 },
+  { name = "track", offset = 0xc },
+  { name = "volumePtr", offset = 0x10 },
+]
+
+[[struct]]
+name = "CDState"
+header = "str.h"
+size = 0x1c
+fields = [
+  { name = "wadSector", offset = 0x0 },
+  { name = "size", offset = 0x4 },
+  { name = "readLoc", offset = 0x8 },
+  { name = "outBuf", offset = 0xc },
+  { name = "isReading", offset = 0x10 },
+  { name = "readTime", offset = 0x14 },
+  { name = "maxReadTime", offset = 0x18 },
+]
+
+[[struct]]
+name = "StreamingData"
+header = "str.h"
+size = 0x7c
+fields = [
+  { name = "dat_8006e48c", offset = 0x0 },
+  { name = "dat_8006e490", offset = 0x4 },
+  { name = "dat_8006e494", offset = 0x8 },
+  { name = "dat_8006e498", offset = 0xc },
+  { name = "musicEnabled", offset = 0x10 },
+  { name = "dat_8006e4a0", offset = 0x14 },
+  { name = "dat_8006e4a4", offset = 0x18 },
+  { name = "dat_8006e4a8", offset = 0x1c },
+  { name = "musicVolume", offset = 0x20 },
+  { name = "speechVolume", offset = 0x24 },
+  { name = "dat_8006e4b4", offset = 0x28 },
+  { name = "dat_8006e4b8", offset = 0x2c },
+  { name = "musicData", offset = 0x40 },
+  { name = "dat_8006e4e0", offset = 0x54 },
+  { name = "speechData", offset = 0x68 },
+]
+
+[[struct]]
+name = "CdMusic"
+header = "str.h"
+size = 0x48
+fields = [
+  { name = "commandParam", offset = 0x0 },
+  { name = "syncData", offset = 0x8 },
+  { name = "cdPos", offset = 0x10 },
+  { name = "padding", offset = 0x14 },
+  { name = "trackParam", offset = 0x18 },
+  { name = "padding2", offset = 0x1a },
+  { name = "attr", offset = 0x20 },
 ]
 
 [[struct]]
@@ -1449,6 +1793,45 @@ fields = [
   { name = "pad1", offset = 0x13 },
 ]
 
+[[struct]]
+name = "SpuVolume"
+header = "psyq"
+size = 0x4
+fields = [
+  { name = "left", offset = 0x0 },
+  { name = "right", offset = 0x2 },
+]
+
+[[struct]]
+name = "SpuExtAttr"
+header = "psyq"
+size = 0xc
+fields = [
+  { name = "volume", offset = 0x0 },
+  { name = "reverb", offset = 0x4 },
+  { name = "mix", offset = 0x8 },
+]
+
+[[struct]]
+name = "SpuCommonAttr"
+header = "psyq"
+size = 0x28
+fields = [
+  { name = "mask", offset = 0x0 },
+  { name = "mvol", offset = 0x4 },
+  { name = "mvolmode", offset = 0x8 },
+  { name = "mvolx", offset = 0xc },
+  { name = "cd", offset = 0x10 },
+  { name = "ext", offset = 0x1c },
+]
+
+[[global]]
+name = "D_800719A8"
+type = "CameraPosition"
+count = 1
+space = 0x14
+slack = 0
+
 [[global]]
 name = "D_800719F0"
 type = "CameraPosition"
@@ -1462,20 +1845,6 @@ type = "CheatFlags"
 count = 1
 space = 0x1
 slack = "split"
-
-[[global]]
-name = "D_80071900"
-type = "CollisionData"
-count = 1
-space = 0x4
-slack = "split"
-
-[[global]]
-name = "D_8006E394"
-type = "MobyTag_120"
-count = 1
-space = 0x1c
-slack = 0
 
 [[global]]
 name = "D_80071500"

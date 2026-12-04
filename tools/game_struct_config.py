@@ -22,6 +22,8 @@ between decompilations lives here, keyed by game slug:
   comment_offsets  parse each member's trailing comment: `0xNN` is the
                  member's offset, an 8-digit address is checked against
                  the other addressed members of the same struct
+  comment_offset_bases  structs whose `0xNN` comments give the member's
+                 offset in an enclosing frame, with the struct's offset in it
   bss_globals    cross-check every struct-typed extern against the
                  `.space` its symbol reserves in asm/data
   known_slack    .bss reservations larger than the struct, with the reason
@@ -68,11 +70,11 @@ SPYRO1_PINS = [
 ]
 
 SPYRO3_PINS = [
-    # Draw() picks the far draw buffer by adding the pair stride to the
-    # near one and reads that buffer's OT base at +0x70.
-    {"struct": "PauseData2", "field": "dat_8006fc70", "offset": 0x74,
+    # Draw() picks the far draw buffer by adding the DB stride to the near
+    # one and reads that buffer's OT base at +0x70.
+    {"struct": "DB", "size": 0x74,
      "why": "asm/nonmatchings/draw/Draw.s:49 (addiu $v1, $v1, 0x74)"},
-    {"struct": "PauseData2", "field": "dat_8006fc6c", "offset": 0x70,
+    {"struct": "DB", "field": "dat_8006fc6c", "offset": 0x70,
      "why": "asm/nonmatchings/draw/Draw.s:59 (lw $v1, 0x70($v1))"},
     # The moby array stride: the index is a magic-multiply divide by 0x58.
     {"struct": "Moby", "size": 0x58, "why": "src/savepoint.c:119"},
@@ -118,7 +120,8 @@ GAMES = {
         "probe_renames": {"savepoint.h": ["func_8001B40C"]},
         # Non-struct typedefs the structs embed, emitted before them.
         "scalar_typedefs": ["StickState"],
-        "psyq_stubs": [],
+        # str.h (included by pad.h) includes libspu.h.
+        "psyq_stubs": ["libspu.h"],
         "empty_stubs": [],
         "unk_offset_re": r"(?:.*\.)?unk_?([0-9A-Fa-f]+)",
         "unk_offset_bases": {},
@@ -126,19 +129,29 @@ GAMES = {
             # Structs where `unkN` numbers the unknown, not its offset.
             "Savepoint": "unk5 sits at 0x84c",
             "Pad": "unk1 sits at 0x0",
+            "Moby": "unkb sits at 0x51",
+            "Tracer": "unk64 sits at 0x28",
         },
         "comment_offsets": True,
         "bss_globals": True,
-        "known_slack": {},
+        "known_slack": {
+            # PsyqPad is the 8 bytes the game reads; the .bss reserves
+            # PSYQ's 0x24-byte pad receive buffer.
+            "g_PsyqPad": 28,
+        },
         "pins": [],
     },
     "spyro-3": {
-        # include/moby/ and include/overlay/ carry struct definitions and
-        # the level-id macros the overlay headers key on.
-        "header_globs": ["**/*.h"],
-        # The only PSYQ header the decomp's headers include; DRAWENV and
-        # DISPENV are embedded in PauseData2, RECT and DR_ENV inside them.
-        "psyq_stubs": ["libgpu.h"],
+        # Every struct is defined in a top-level header. The subdirectories
+        # hold per-overlay fragments: level/ and cutscene/ each define
+        # LEVEL_ID and HAS_MOBY_* for one overlay, and overlays/*.inc.h are
+        # bodies included into one overlay's translation units; no two of
+        # them compile in one TU.
+        "header_globs": ["*.h"],
+        # The PSYQ headers the decomp's headers include; DRAWENV and
+        # DISPENV are embedded in DB, RECT and DR_ENV inside them;
+        # str.h includes libspu.h.
+        "psyq_stubs": ["libgpu.h", "libspu.h"],
         "empty_stubs": [],
         "unk_offset_re": r"(?:.*\.)?unk_?([0-9A-Fa-f]+)",
         "unk_offset_bases": {},
@@ -153,13 +166,15 @@ GAMES = {
             "SpeedwayRecord": "unk1 sits at 0x18",
             "SpriteAnimationData": "unk1 sits at 0x4",
             "SaveFile": "unk_8006c5d0 is an address, not an offset",
-            "OvlHeader": "unk1b sits at 0x1c",
             "Pad": "unk1b sits at 0x1",
             "Savepoint": "unk5 sits at 0x84c",
             "SoundTable": "unk19 sits at 0x13",
             "Spyro": "unk3 sits at 0x1c",
         },
         "comment_offsets": True,
+        # str.c keeps CdMusic in a stack frame at sp+0x10, and the header
+        # comments give sp-relative offsets.
+        "comment_offset_bases": {"CdMusic": 0x10},
         "bss_globals": True,
         "known_slack": {
             # PsyqPad is the 8 bytes pad.h models; the .bss reserves 0x24,

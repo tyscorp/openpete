@@ -65,8 +65,11 @@ ENUM_FIELD_RE = re.compile(
     r"^(\s*)enum\s+(\w+)\s+(\w+)((?:\s*\[[^\]]*\])*)\s*;(.*)$")
 
 
+COMMENT_RE = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
+
+
 def strip_comments(text: str) -> str:
-    return re.sub(r"//[^\n]*|/\*.*?\*/", "", text, flags=re.S)
+    return COMMENT_RE.sub("", text)
 
 
 def headers(include_dir: Path, globs=("*.h",)):
@@ -87,7 +90,10 @@ def enumerate_structs(include_dir: Path, globs=("*.h",)):
     out = []
     for h in headers(include_dir, globs):
         text = h.read_text(encoding="utf-8")
+        comments = [c.span() for c in COMMENT_RE.finditer(text)]
         for m in TYPEDEF_START_RE.finditer(text):
+            if any(a <= m.start() < b for a, b in comments):
+                continue  # a commented-out definition
             depth, i = 1, m.end()
             while depth and i < len(text):
                 depth += text[i] == "{"
@@ -138,10 +144,11 @@ def walk_members(body: str, prefix: str = ""):
             continue
         # Declarator names are the words followed by `,` or the end, after
         # optional subscripts; a type word never sits in that position.
-        for n, subs in re.findall(r"(\w+)\s*((?:\[[^\]]*\]\s*)*)(?:,|$)", decl):
+        for star, n, subs in re.findall(
+                r"(\*?)\s*(\w+)\s*((?:\[[^\]]*\]\s*)*)(?:,|$)", decl):
             full = f"{prefix}{n}"
             out.append((full, None))
-            if is_nested:
+            if is_nested and not star:  # a pointer to the block embeds nothing
                 elem = full + "[0]" * subs.count("[")
                 out.extend(walk_members(nested, elem + "."))
     return out
@@ -165,9 +172,37 @@ FUNC_PTR_LINE_RE = re.compile(
     r"^(\s*)([^();]*\(\s*\**\s*)(\w+)((?:\s*\[[^\]]*\])*)(\s*\)\s*\([^;]*\))\s*;(.*)$")
 
 
+NESTED_BLOCK_RE = re.compile(r"^([ \t]*)(?:struct|union)\s*\{", re.M)
+
+
+def collapse_pointed_blocks(body: str) -> str:
+    """Rewrite each anonymous nested `struct { ... } *name;` (or union)
+    to one guest-pointer member: the block is the pointee, and the member
+    the parent struct holds is a 4-byte guest address."""
+    pos = 0
+    while True:
+        m = NESTED_BLOCK_RE.search(body, pos)
+        if not m:
+            return body
+        depth, i = 1, m.end()
+        while depth and i < len(body):
+            depth += body[i] == "{"
+            depth -= body[i] == "}"
+            i += 1
+        tail = re.match(r"\s*\*+\s*(\w+)((?:\s*\[[^\]]*\])*)\s*;", body[i:])
+        if not tail:
+            pos = m.end()
+            continue
+        line = (f"{m.group(1)}uint32_t {tail.group(1)}"
+                f"{re.sub(chr(32), '', tail.group(2))}; "
+                f"/**< Guest pointer to an anonymous block. */")
+        body = body[:m.start()] + line + body[i + tail.end():]
+        pos = m.start() + len(line)
+
+
 def transform_body(body: str) -> str:
     out = []
-    for line in body.splitlines():
+    for line in collapse_pointed_blocks(body).splitlines():
         fm = FUNC_PTR_LINE_RE.match(line)
         if fm:
             indent, head, fname, subs, tail, rest = fm.groups()

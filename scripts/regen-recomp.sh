@@ -18,6 +18,7 @@
 #   third_party/psxrecomp/build/PSXRecomp   - recompiler binary
 #   games/<game>/recomp.conf                - per-game paths and addresses
 #   $PSX_EXE                                - main EXE input
+#   $DECOMP_DIR/build/psx.elf               - linked decomp ELF (ra-return callers in C)
 #   $WAD_DIR/*.ovl                          - overlay binaries
 #   games/<game>/manifest/psyq.toml         - PSYQ symbol manifest
 #
@@ -168,13 +169,19 @@ python3 tools/gen_psyq_stubs.py --prefix psyq_ \
 # for callers of handwritten functions that return via `jr <reg>` (the
 # recompiler can't statically prove the target so the return PC has to
 # be a known dispatch entry). Order matters - the ra-return tool merges
-# into the file the first tool wrote.
+# into the file the first tool wrote. The decomp's psx.elf adds the
+# callers already matched into C, which no .s file holds any more.
 echo "[regen] Refreshing $ASM_TARGETS_DIR/"
 mkdir -p "$ASM_TARGETS_DIR"
 python3 tools/extract_asm_dispatch_targets.py \
     "$ASM_DIR" "$ASM_TARGETS_DIR" >/dev/null
+PSX_ELF="$DECOMP_DIR/build/psx.elf"
+if [[ ! -f "$PSX_ELF" ]]; then
+    echo "regen-recomp: $PSX_ELF not found - build the $GAME decomp first" >&2
+    exit 1
+fi
 python3 tools/extract_handwritten_ra_returns.py \
-    "$ASM_DIR" "$ASM_TARGETS_DIR" >/dev/null
+    "$ASM_DIR" "$ASM_TARGETS_DIR" --elf "$PSX_ELF" >/dev/null
 
 # Resolve the asm_dispatch_targets file for a binary, or empty string if
 # none. Overlays share vaddr 0x8007AA38 with different bytes - passing
