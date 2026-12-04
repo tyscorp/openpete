@@ -714,8 +714,9 @@ static void (*s_extra_pools)(void) OP_SLOT(sim);
  *
  * Between openpete_interp_objs_begin_tick and end_tick it updates the credits
  * letter generations every key lookup of the capture reads, then captures the
- * moby array, the game's extra feeder pools when registered, and the scrolling
- * env-anim descriptors. With OPENPETE_INTERP_OBJDBG set it prints the keyed
+ * moby array, records the wobble class's timer word (moby_wobble_note_tick),
+ * and captures the game's extra feeder pools when registered and the
+ * scrolling env-anim descriptors. With OPENPETE_INTERP_OBJDBG set it prints the keyed
  * table's population when openpete_frame is a multiple of 120. Reads guest RAM
  * only. */
 static void capture_objs_common(void) {
@@ -723,6 +724,8 @@ static void capture_objs_common(void) {
     openpete_interp_objs_begin_tick();
     game_credits_track();
     game_interp_capture_moby_array();
+    if (game_layout.moby.wobble.cls)
+        moby_wobble_note_tick(rd32(game_layout.moby.wobble.timer), openpete_interp_tick_stamp());
     if (s_extra_pools) s_extra_pools();
     capture_env_anim_scroll();
     openpete_interp_objs_end_tick();

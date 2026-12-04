@@ -497,6 +497,14 @@ const game_layout_t spyro3_game_layout = {
                                          * sector whose verdict byte must be non-zero */
         .rot_off      = 0x20u,          /* mobydraw.s:2655-2659 the five rotation words
                                          * the water-plane split loads */
+        /* Class 0x0d1's update (level_14 func_level_14_8007846C; the same
+         * routine in the level_10, 20, 24, 26, 30, 32, 41, 42 and 44
+         * overlays): +0x44 from the cosine table D_80065920 and +0x45 from
+         * the sine table D_800658A0 at (2 * D_8006C644 + byte +0x49) & 0xFF,
+         * each sra 25 of the entry shifted left 16 (level_20
+         * func_level_20_80078284 0x80078574-0x800785E0). */
+        .wobble = { .cls = 0x0d1u, .cos_off = 0x44u, .sin_off = 0x45u, .phase_off = 0x49u,
+                    .shift = 9u, .timer_mul = 2u, .timer = 0x8006C644u },
         /* Every cutscene overlay's sampler and the title overlay's
          * (func_cutscene_62_80077C70, func_title_8007A1C0) walk the first
          * D_8006EDFC records of the array and, where two consecutive track

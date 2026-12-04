@@ -1918,10 +1918,12 @@ static int s23_postrace_on(void) {
  * @param nv Their count, at least 1.
  * @param R The record's composed matrix, Q12.
  * @param rot The moby's rotation word.
+ * @param ang The byte angles {Z, X, Y} the record was composed at.
  * @param dmob The moby's own displacement over this present, world units. */
 static void s23_simple_postrace(CPUState* cpu, uint32_t moby, const float (*vscr)[2], int nv,
-                                const int R[3][3], uint32_t rot, const double dmob[3]) {
-    static int s_cls = -2;
+                                const int R[3][3], uint32_t rot, const double ang[3],
+                                const double dmob[3]) OP_REQUIRES(sim) {
+    static int s_cls OP_GUARDED_BY(sim) = -2;
     if (s_cls == -2) { const char* e = op_envrow_get("OPENPETE_MOBY_POSTRACE_CLS"); s_cls = e ? (int)strtol(e, NULL, 0) : -1; }
     /* The class read stays inside the enable: the decode calls this per
      * record per present. */
@@ -1939,14 +1941,14 @@ static void s23_simple_postrace(CPUState* cpu, uint32_t moby, const float (*vscr
     }
     fprintf(stderr, "[simple vbl=%u] m=%08x cls=%03x n=%d c=(%.2f,%.2f) "
                     "ext=(%.2f,%.2f) r0=(%d,%d,%d) p=(%d,%d,%d) rot=%08x "
-                    "dmob=(%.2f,%.2f,%.2f)\n",
+                    "dmob=(%.2f,%.2f,%.2f) ang=(%.3f,%.3f,%.3f)\n",
             openpete_frame, moby, s_tcls, nv, cx / nv, cy / nv,
             (double)(hi[0] - lo[0]), (double)(hi[1] - lo[1]),
             R[0][0], R[0][1], R[0][2],
             (int)cpu->read_word(moby + game_layout.moby.pos_off),
             (int)cpu->read_word(moby + game_layout.moby.pos_off + 4u),
             (int)cpu->read_word(moby + game_layout.moby.pos_off + 8u), rot,
-            dmob[0], dmob[1], dmob[2]);
+            dmob[0], dmob[1], dmob[2], ang[0], ang[1], ang[2]);
 }
 
 /** @brief Whether a placed simple-moby record is hidden behind nearer world depth, counted into the pass census when it is.
@@ -2393,13 +2395,17 @@ static int s23_simple_prefix_record(CPUState* cpu, s23_prefix* P, int r, s23_sim
      * Within a sub-tick present the angles come from the object's own pair,
      * so a moby turning a byte per tick sweeps instead of stepping; the
      * canonical pass takes the tick's word, where the composition is the
-     * table lookup the draw itself does. R, in Q12, is the draw's GTE
+     * table lookup the draw itself does. A wobble-class moby takes its
+     * update's sines at the present's timer phase on every present
+     * (moby_wobble_angles), unquantized. R, in Q12, is the draw's GTE
      * compose and feeds the face lighting and the paint key; Rf, the same
      * rotation at unit scale composed in float at the unrounded angles,
      * places the vertices. */
     float Rf[3][3];
     double ang[3];
-    if (!P->bracketed || !moby_record_angles_at_present(cpu, moby, ang)) ngte_word_angles(rot, ang);
+    if (!moby_wobble_angles(cpu, moby, P->bracketed, ang) &&
+        (!P->bracketed || !moby_record_angles_at_present(cpu, moby, ang)))
+        ngte_word_angles(rot, ang);
     ngte_compose_euler_at(cpu, pl.R, ang, J->R, Rf);
     if (s23_simple_hidden(cpu, moby, &pl, (const float (*)[3])Rf)) return 0;
     if (!s23_pool_reserve(J, nv)) return 0;
@@ -2428,7 +2434,7 @@ static int s23_simple_prefix_record(CPUState* cpu, s23_prefix* P, int r, s23_sim
     if (!J->deferred) {
         OP_PROF_ACCUM_SCOPE("msim.project");
         moby_simple_project_record(&xf, (const double (*)[3])vmod, nv, vscr, s_s23_pool.iv + J->iv_off);
-        s23_simple_postrace(cpu, moby, (const float (*)[2])vscr, nv, (const int (*)[3])J->R, rot, dmob);
+        s23_simple_postrace(cpu, moby, (const float (*)[2])vscr, nv, (const int (*)[3])J->R, rot, ang, dmob);
         moby_native_late_trace(cpu, moby, (const float (*)[2])vscr, nv, "SIM", s_sq_ghost_only);
     }
     s_simple_verts += nv;

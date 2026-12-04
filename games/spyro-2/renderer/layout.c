@@ -495,6 +495,13 @@ const game_layout_t spyro2_game_layout = {
                                             * 0xFE, names a sector the PVS hid */
         .rot_off      = 0x20u,             /* mobydraw.s:2634-2638 the five
                                             * rotation words the water-plane split loads */
+        /* Class 0x0d1, the breakable vase, in every level overlay that
+         * carries it (level_10, 12, 22, 23, 30, 51 moby_update): +0x44 from
+         * the cosine table D_80061C58 and +0x45 from the sine table
+         * D_80061BD8 at (2 * D_8006700C + byte +0x49) & 0xFF, each sra 25 of
+         * the entry shifted left 16 (level_22 moby_update 0x800746B4-0x80074728). */
+        .wobble = { .cls = 0x0d1u, .cos_off = 0x44u, .sin_off = 0x45u, .phase_off = 0x49u,
+                    .shift = 9u, .timer_mul = 2u, .timer = 0x8006700Cu },
 
         .model_table     = G_MOBYMODELS,
         .model_anims_off = 0x3Cu,          /* mobydraw.s:113-120 model + 0x3C + id*4 */

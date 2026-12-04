@@ -325,6 +325,36 @@ int moby_record_euler_at_present(struct CPUState* cpu, uint32_t moby,
  * @return 1 when the pair supplies the angles, else 0 (the caller takes the m_Rotation word). */
 int moby_record_angles_at_present(struct CPUState* cpu, uint32_t moby, double ang[3]);
 
+/** @brief Record the timer word at one object capture, with the capture's stamp.
+ *
+ * Called by the object capture after every VBL that advanced the game; keeps
+ * the newest few. A no-op where the game names no wobble class
+ * (game_layout.moby.wobble).
+ * @param timer The word at game_layout.moby.wobble.timer at the capture.
+ * @param ns The capture's stamp (openpete_interp_tick_stamp). */
+void moby_wobble_note_tick(uint32_t timer, op_time_t ns) OP_REQUIRES(sim);
+
+/** @brief The byte angles {Z, X, Y} a wobble-class moby displays at this present, its update's sines at the present's timer phase, unquantized.
+ *
+ * The class's update writes two angle bytes each tick as floored sines of
+ * (timer_mul * T + phase byte), T the timer word it reads
+ * (game_moby_wobble_t). Where the moby is of that class and its stored bytes
+ * are that formula at the timer word in guest RAM, the two angles are the
+ * table's sines at a timer interpolated from the previous tick's update to
+ * the current one, divided by 2^shift without the floor; the third angle is
+ * the stored byte. The phase is the present clock past the capture that read
+ * the current timer value, over one tick; 1 on a canonical present (bracketed
+ * 0), under a snapped cut verdict and before that capture. The previous
+ * update's timer is the current one less the advance (2 VBLs, else 3, 4 or 1)
+ * at which the previous tick's bytes are the formula's; with no such advance
+ * the angles lerp from those bytes to the current unquantized value.
+ * @param cpu The guest CPU state, read only.
+ * @param moby The Moby address.
+ * @param bracketed Nonzero on a sub-tick present.
+ * @param ang Receives {Z, X, Y} byte angles; left untouched when 0 is returned.
+ * @return 1 when the moby takes the wobble angles, else 0. */
+int moby_wobble_angles(struct CPUState* cpu, uint32_t moby, int bracketed, double ang[3]) OP_REQUIRES_SHARED(sim);
+
 /** @brief A Moby's own rotation (the five words at game_layout.moby.rot_off) at this present, at unit scale.
  *
  * Under the conditions moby_record_euler_at_present samples its angles, the

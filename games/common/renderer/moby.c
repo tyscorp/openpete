@@ -15430,6 +15430,136 @@ int moby_env_matrix_at_present(CPUState* cpu, uint32_t moby, float R[3][3]) {
     return 1;
 }
 
+/* The timer word at each of the newest WOB_HIST object captures, one per
+ * VBL, with the capture's stamp; s_wob_n counts the captures recorded, and
+ * entry k is s_wob_n - 1 - k captures old at (s_wob_n - 1 - k) % WOB_HIST. */
+#define WOB_HIST 8
+static uint32_t  s_wob_T[WOB_HIST] OP_GUARDED_BY(sim);
+static op_time_t s_wob_ns[WOB_HIST] OP_GUARDED_BY(sim);
+static uint32_t  s_wob_n OP_GUARDED_BY(sim);
+
+void moby_wobble_note_tick(uint32_t timer, op_time_t ns) OP_REQUIRES(sim) {
+    if (!game_layout.moby.wobble.cls) return;
+    s_wob_T[s_wob_n % WOB_HIST] = timer;
+    s_wob_ns[s_wob_n % WOB_HIST] = ns;
+    s_wob_n++;
+}
+
+/** @brief The stamp of the newest object capture that read a given timer value.
+ *
+ * The capture after the VBL whose update read T reads T itself; the
+ * timer steps once per VBL, so the value names one capture.
+ * @param T The timer value.
+ * @param ns Receives the capture's stamp.
+ * @return 1 when a recorded capture read T, else 0. */
+static int wobble_stamp_of(uint32_t T, op_time_t* ns) OP_REQUIRES_SHARED(sim) {
+    const uint32_t n = s_wob_n < WOB_HIST ? s_wob_n : WOB_HIST;
+    for (uint32_t k = 0; k < n; k++) {
+        const uint32_t i = (s_wob_n - 1u - k) % WOB_HIST;
+        if (s_wob_T[i] == T) { *ns = s_wob_ns[i]; return 1; }
+    }
+    return 0;
+}
+
+/** @brief Whether two stored angle bytes are the wobble update's floored sines at one timer value.
+ *
+ * Reproduces the update's lookups: the cosine and sine table entries at
+ * (timer_mul * T + phase) & 0xFF, each arithmetic-shifted right by shift.
+ * @param cpu The guest CPU state, read only.
+ * @param w The wobble descriptor.
+ * @param T The timer value.
+ * @param phase The moby's phase byte.
+ * @param cb The stored byte the cosine writes.
+ * @param sb The stored byte the sine writes.
+ * @return 1 when both bytes match. */
+static int wobble_matches(CPUState* cpu, const game_moby_wobble_t* w, uint32_t T, uint8_t phase,
+                          uint8_t cb, uint8_t sb) {
+    const uint32_t i = (w->timer_mul * T + phase) & 0xFFu;
+    const int16_t s = (int16_t)cpu->read_half(game_layout.sin_table + 2u * i);
+    const int16_t c = (int16_t)cpu->read_half(game_layout.sin_table + 0x80u + 2u * i);
+    return (int8_t)cb == (int8_t)(c >> w->shift) && (int8_t)sb == (int8_t)(s >> w->shift);
+}
+
+/** @brief The previous tick's two stored wobble bytes, from the moby's interp snapshots.
+ *
+ * A record whose bytes changed on the current tick rolled its pair at that
+ * tick's capture, so prev holds the previous tick's bytes; a record that did
+ * not change was still observed by that capture and its curr holds them.
+ * @param w The wobble descriptor.
+ * @param moby The Moby address.
+ * @param ns The stamp of the current tick's capture.
+ * @param cb Receives the byte the cosine wrote.
+ * @param sb Receives the byte the sine wrote.
+ * @return 1 when the snapshots hold the previous tick's bytes, else 0. */
+static int wobble_prev_bytes(const game_moby_wobble_t* w, uint32_t moby, op_time_t ns,
+                             uint8_t* cb, uint8_t* sb) {
+    const openpete_interp_obj_t* o = moby_interp_find(moby);
+    const uint32_t need = (w->cos_off > w->sin_off ? w->cos_off : w->sin_off) + 1u;
+    if (!o || o->blob_len < need) return 0;
+    const uint8_t* src = NULL;
+    if (o->curr_ns == ns && o->have_prev) src = o->prev;
+    else if (o->curr_ns < ns && o->curr_seen_ns >= ns) src = o->curr;
+    if (!src) return 0;
+    *cb = src[w->cos_off];
+    *sb = src[w->sin_off];
+    return 1;
+}
+
+/** @brief The timer advance from the previous tick's update to the current one, read off the previous tick's stored bytes.
+ *
+ * Two VBLs per tick, else the lag ticks' three or four, else one: the first
+ * advance at which the previous tick's bytes are the formula's.
+ * @param cpu The guest CPU state, read only.
+ * @param w The wobble descriptor.
+ * @param T The current tick's timer value.
+ * @param phase The moby's phase byte.
+ * @param cb The previous tick's byte the cosine wrote.
+ * @param sb The previous tick's byte the sine wrote.
+ * @return The advance, or 0 when none matches. */
+static uint32_t wobble_step(CPUState* cpu, const game_moby_wobble_t* w, uint32_t T, uint8_t phase,
+                            uint8_t cb, uint8_t sb) {
+    static const uint32_t steps[] = { 2u, 3u, 4u, 1u };
+    for (uint32_t k = 0; k < sizeof steps / sizeof steps[0]; k++)
+        if (wobble_matches(cpu, w, T - steps[k], phase, cb, sb)) return steps[k];
+    return 0;
+}
+
+int moby_wobble_angles(CPUState* cpu, uint32_t moby, int bracketed, double ang[3]) OP_REQUIRES_SHARED(sim) {
+    const game_moby_wobble_t* w = &game_layout.moby.wobble;
+    if (!w->cls || !game_layout.sin_table) return 0;
+    if (cpu->read_half(moby + game_layout.moby.class_off) != w->cls) return 0;
+    const uint32_t ao = game_layout.moby.angle_off;
+    const uint32_t T = cpu->read_word(w->timer);
+    const uint8_t phase = cpu->read_byte(moby + w->phase_off);
+    const uint8_t cb1 = cpu->read_byte(moby + w->cos_off), sb1 = cpu->read_byte(moby + w->sin_off);
+    if (!wobble_matches(cpu, w, T, phase, cb1, sb1)) return 0;
+    /* The phase past the current tick's capture over one tick, clamped as
+     * the moby position pair's is; 1 on a canonical present, under a
+     * snapped cut verdict and before the current tick's capture. */
+    double t = 1.0;
+    op_time_t ns = 0;
+    if (bracketed && cut_obj_held(moby) != 0 && wobble_stamp_of(T, &ns)) {
+        t = (double)(openpete_interp_present_now() - ns) / (double)g_openpete_tick_period_ns;
+        t = t < CUT_PHASE_FLOOR ? CUT_PHASE_FLOOR : (t > 1.0 ? 1.0 : t);
+    }
+    uint8_t cb0 = cb1, sb0 = sb1;
+    const int have_prev = t < 1.0 && wobble_prev_bytes(w, moby, ns, &cb0, &sb0);
+    const uint32_t step = have_prev ? wobble_step(cpu, w, T, phase, cb0, sb0) : 0u;
+    double s, c;
+    ngte_sincos_f(cpu, (double)w->timer_mul * ((double)T - (double)step * (1.0 - t)) + (double)phase,
+                  &s, &c);
+    const double scale = (double)(1u << w->shift);
+    double cv = c / scale, sv = s / scale;
+    if (have_prev && !step) {
+        cv = (double)(int8_t)cb0 + (cv - (double)(int8_t)cb0) * t;
+        sv = (double)(int8_t)sb0 + (sv - (double)(int8_t)sb0) * t;
+    }
+    for (uint32_t k = 0; k < 3u; k++) ang[k] = (double)cpu->read_byte(moby + ao + k);
+    ang[w->cos_off - ao] = cv;
+    ang[w->sin_off - ao] = sv;
+    return 1;
+}
+
 int moby_record_euler_at_present(CPUState* cpu, uint32_t moby, ngte_euler_sc* e) {
     double ang[3];
     if (!moby_record_angles_at_present(cpu, moby, ang)) return 0;
