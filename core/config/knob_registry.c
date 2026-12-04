@@ -1902,11 +1902,11 @@ static const knob_desc_t g_builtin[] = {
       KNOB_ENUM, KNOB_LIVE, ENUM_ROW(k_cadence_names), 0, 0,
       cadence_get, cadence_set, NULL, NULL, KNOB_SRC_DEFAULT, 0, {0}, 0,
       .replay = KNOB_REPLAY_RENDER, .effect = KNOB_EFFECT_PRESENTATION,
-      .def_str = "even",
+      .def_str = "fill",
       .help_arg = "MODE", .help_order = 225,
       .help_text = "with vsync on, when a tick affords fewer pictures than refreshes:\n"
-          "{def} (default) = every Nth refresh, each picture held equally long |\n"
-          "fill = every affordable picture, the missed refreshes spread apart.\n"
+          "{def} (default) = every affordable picture, the missed refreshes spread apart |\n"
+          "even = every Nth refresh, each picture held equally long.\n"
           "No effect with vsync off or --vrr on (both draw every affordable picture)" },
 
     { "tick_scale", "Tick scale", "Pacing", "--tick-scale", NULL,

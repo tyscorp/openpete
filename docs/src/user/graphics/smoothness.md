@@ -36,11 +36,12 @@ which refreshes get a new one:
 
 | Value | Effect |
 | --- | --- |
-| `even` (default <!-- id: knob:cadence -->) | A picture on every 2nd, 3rd, ... refresh, each shown for the same time. A tick one picture short of one per refresh shows half as many. |
-| `fill` | Every picture there is time for. A refresh with no new picture shows the previous one again; those repeats are spread apart. |
+| `fill` (default <!-- id: knob:cadence -->) | Every picture there is time for. A refresh with no new picture shows the previous one again; those repeats are spread apart. |
+| `even` | A picture on every 2nd, 3rd, ... refresh, each shown for the same time. A tick one picture short of one per refresh shows half as many. |
 
-A repeated refresh lasts 2.1 ms at 480 Hz and 16.7 ms at 60 Hz, so `fill`
-suits a high refresh rate and `even` a low one. With VSync off both values
+At 120, 144 and 480 Hz `fill` showed at least as many pictures as `even`,
+with shorter longest gaps between new ones; `even` keeps every picture on
+screen for the same time. With VSync off both values
 draw every picture there is time for, and so do they with
 [Variable refresh](display.md#variable-refresh) on. The dev overlay's **Cadence** row,
 under Display's **Advanced**, switches it while playing; the change applies

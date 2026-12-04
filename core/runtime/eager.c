@@ -31,7 +31,7 @@
 #include <stdatomic.h>
 
 /* The cadence policy (--cadence), read by every span plan. */
-static _Atomic(int) s_cadence = OPENPETE_CADENCE_EVEN;
+static _Atomic(int) s_cadence = OPENPETE_CADENCE_FILL;
 
 /* Documented at the declaration in openpete.h. */
 void openpete_set_cadence(int cadence)

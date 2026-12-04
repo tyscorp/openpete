@@ -155,8 +155,8 @@ typedef enum {
  * grid and both values plan the same. Presentation only: no guest state. */
 typedef enum {
     OPENPETE_CADENCE_UNSET = -1,  /* options only: not yet resolved */
-    OPENPETE_CADENCE_EVEN = 0,    /* default: every level-th slot */
-    OPENPETE_CADENCE_FILL,        /* every affordable scene, spread over the slots */
+    OPENPETE_CADENCE_EVEN = 0,    /* every level-th slot */
+    OPENPETE_CADENCE_FILL,        /* default: every affordable scene, spread over the slots */
 } openpete_cadence_t;
 
 /* --disc-cache values, in the order of the flag's vocabulary 0|1|auto. */
@@ -273,7 +273,7 @@ typedef struct openpete_options {
      * OPENPETE_SECTOR_VISIBILITY when no flag is given. */
     openpete_sector_visibility_t sector_visibility;
 
-    /* --cadence even|fill (openpete_cadence_t above). Default EVEN. Set from
+    /* --cadence even|fill (openpete_cadence_t above). Default FILL. Set from
      * OPENPETE_CADENCE when no flag is given; live through
      * openpete_set_cadence. */
     openpete_cadence_t cadence;

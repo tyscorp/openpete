@@ -12,11 +12,12 @@
 # fall that waits on more than one headroom run, a fall that never comes)
 # shows 480/level presents per second for seconds after every stall.
 #
-# Path: --vsync 1 on both legs. With --vsync 0 a span is free (no display
-# grid) and the divisor ladder does not run. Under Xvfb the immediate and
-# mailbox present modes complete about one present per second
-# (vkQueuePresentKHR blocks 0.4-1.5 s with Xvfb idle), which leaves a free
-# span one slot and fills the scene ring; FIFO presents at 2-120 per second.
+# Path: --vsync 1 --cadence even on both legs. With --vsync 0 a span is free
+# (no display grid), and under --cadence fill a grid span plans the fill
+# count controller's count; in neither does the divisor ladder run. Under
+# Xvfb the immediate and mailbox present modes complete about one present per
+# second (vkQueuePresentKHR blocks 0.4-1.5 s with Xvfb idle), which leaves a
+# free span one slot and fills the scene ring; FIFO presents at 2-120 per second.
 # Xvfb reports no refresh rate, so the grid is the render grid floored at the
 # present thread's cost (render plus the blocking present step): one slot per
 # span whenever that cost passes about half a tick, as it does on a loaded
@@ -164,7 +165,7 @@ run_leg() {
         "${OP_XVFB[@]}" timeout -k 10 "$ROW_TIMEOUT" "$PG_BIN" \
         --no-config --disc "$PG_DISC" --card1 "$card" --no-card2 --mute 1 \
         --vibration 0 --input-lock --background 1 \
-        --renderer vk --render-fps "$RENDER_FPS" --vsync 1 --tick-scale "$scale" \
+        --renderer vk --render-fps "$RENDER_FPS" --vsync 1 --cadence even --tick-scale "$scale" \
         --bk2 "$BK2" --frame-limit "$limit" --max-runtime-seconds "$ROW_RUNTIME" \
         --pace-log "$pace" </dev/null >"$log" 2>&1
     local rc=$?

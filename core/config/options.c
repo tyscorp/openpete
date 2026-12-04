@@ -1054,7 +1054,7 @@ void openpete_options_init(openpete_options_t* opts) {
     /* Unset until resolve_env_spellings applies OPENPETE_SECTOR_VISIBILITY,
      * else frustum. */
     opts->sector_visibility = OPENPETE_SECTOR_VIS_UNSET;
-    /* Unset until resolve_env_spellings applies OPENPETE_CADENCE, else even. */
+    /* Unset until resolve_env_spellings applies OPENPETE_CADENCE, else fill. */
     opts->cadence = OPENPETE_CADENCE_UNSET;
 }
 
@@ -2455,7 +2455,7 @@ static void resolve_env_spellings(openpete_options_t* opts) {
         opts->disc_cache = OPENPETE_DISC_CACHE_AUTO;
     if (opts->cadence == OPENPETE_CADENCE_UNSET &&
         !(env_value("OPENPETE_CADENCE", &e) && cadence_parse(e, &opts->cadence) == 0))
-        opts->cadence = OPENPETE_CADENCE_EVEN;
+        opts->cadence = OPENPETE_CADENCE_FILL;
     if (env_value("OPENPETE_RUN_RECOMP", &e))
         opts->run_recomp_addr = (uint32_t)strtoul(e, NULL, 0);
 }
@@ -2484,7 +2484,7 @@ void openpete_options_effective(const openpete_options_t* in,
     if (out->mod_hot_reload < 0)        out->mod_hot_reload = 0;
     if (out->sector_visibility == OPENPETE_SECTOR_VIS_UNSET)
         out->sector_visibility = OPENPETE_SECTOR_VIS_AUTO;
-    if (out->cadence == OPENPETE_CADENCE_UNSET) out->cadence = OPENPETE_CADENCE_EVEN;
+    if (out->cadence == OPENPETE_CADENCE_UNSET) out->cadence = OPENPETE_CADENCE_FILL;
     if (out->vrr < 0)                   out->vrr = 0;
 }
 
