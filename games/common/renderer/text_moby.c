@@ -97,8 +97,9 @@ static float txt_depth_vz(float d)
 #define TXT_WOBBLE_AMP 0.589f
 
 /* Glyph lighting direction is per-emission: the FPS counter keeps the font's
- * fixed front light, and the settings menu, the OSD and the launcher's title
- * take the light the font's game draws its menu text with (glyph_light_menu).
+ * fixed front light, the settings menu and the OSD take the light the font's
+ * game draws its menu text with, and the launcher's title the light of the
+ * font its caller names (glyph_light_menu).
  * glyph_pose dots the face normal, its y scaled by ny_scale, with dir.
  *
  * signed_nl: 0 (fixed light) = N.L clamped to 0..1, faces range
@@ -1914,11 +1915,11 @@ static void title_posed(const emit_ctx_t* cx, const glyph_cache_t* g, int vcount
     out->rgba = cx->frgba[out->face];
 }
 
-int text_glyph_set_emit_title(const text_glyph_set* G, const struct game_font* font, const char* str,
-                              const text_glyph_fit* fit, openpete_hud_vert* out, int cap, float* cap_h,
-                              text_glyph_posed* posed, int posed_cap) {
+int text_glyph_set_emit_title(const text_glyph_set* G, const struct game_font* font, const struct game_font* light,
+                              const char* str, const text_glyph_fit* fit, openpete_hud_vert* out, int cap,
+                              float* cap_h, text_glyph_posed* posed, int posed_cap) {
     *cap_h = 0.0f;
-    if (!G || !G->ready || !font || font->model_h <= 0.0f || !str || !out || cap <= 0) return 0;
+    if (!G || !G->ready || !font || !light || font->model_h <= 0.0f || !str || !out || cap <= 0) return 0;
     float model_w = 0.0f;
     int n = 0;
     for (const char* c = str; *c; c++) {
@@ -1934,7 +1935,7 @@ int text_glyph_set_emit_title(const text_glyph_set* G, const struct game_font* f
     memset(&cx, 0, sizeof cx);
     cx.out = out;
     cx.cap = cap;
-    glyph_light_menu(&cx.lt, font, fit->tick > 0 ? (unsigned)fit->tick : 0u);
+    glyph_light_menu(&cx.lt, light, fit->tick > 0 ? (unsigned)fit->tick : 0u);
     float cursor = fit->x0;
     int gi = 0;
     for (const char* c = str; *c; c++) {
@@ -1942,7 +1943,7 @@ int text_glyph_set_emit_title(const text_glyph_set* G, const struct game_font* f
         if (slot < 0) continue;
         const glyph_cache_t* g = &G->glyph[slot];
         const glyph_place_t at = { cursor, fit->cy, scale, 0.0f };
-        const int vcount = glyph_pose(g, &cx.lt, fit->tick, gi, &at, font->fixed_tint, cx.gx, cx.gy, cx.gz, cx.frgba);
+        const int vcount = glyph_pose(g, &cx.lt, -1, gi, &at, light->fixed_tint, cx.gx, cx.gy, cx.gz, cx.frgba);
         if (posed && gi < posed_cap) title_posed(&cx, g, vcount, &posed[gi]);
         push_glyph(&cx, g, vcount);
         cursor += (float)(g->vxmax - g->vxmin) * scale + fit->gap;

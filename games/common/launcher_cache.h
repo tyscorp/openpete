@@ -126,8 +126,10 @@ struct openpete_launcher_title_glyph;
 
 /** @brief Emits a string as one game's 3D title from the glyph models launcher_cache_title_load read (text_glyph_set_emit_title).
  *
- * The font's light terms and model height come from the game's own layout,
- * not the installed game's, so no install is needed.
+ * The glyphs stand upright. The model height comes from the game's own
+ * layout; the tint, light terms and menu light from the first linked game
+ * whose font turns its menu light (Spyro 1), else from the game's own; no
+ * install is needed.
  * @param b The game's build record.
  * @param text The string.
  * @param t The placement, in window pixels.

@@ -696,6 +696,19 @@ int launcher_cache_title_load(const openpete_game_build_t* b) {
     return 0;
 }
 
+/** @brief Returns the font the launcher's title is lit with: the first linked game's whose menu text turns its light (Spyro 1), else the game's own.
+ *
+ * @param own The font of the game whose glyph models draw.
+ * @return The font whose tint, light terms and menu light the title takes. */
+static const struct game_font* lc_title_light(const struct game_font* own) {
+    for (size_t i = 0; i < openpete_game_build_count; i++) {
+        const openpete_game_build_t* g = openpete_game_builds[i];
+        const game_layout_t* l = g && g->runtime ? g->runtime->layout : NULL;
+        if (l && l->font.menu_light_turns) return &l->font;
+    }
+    return own;
+}
+
 int launcher_cache_title_emit(const openpete_game_build_t* b, const char* text, const openpete_launcher_title* t,
                               void* out, int cap, float* cap_h, openpete_launcher_title_glyph* glyphs,
                               int glyph_cap) {
@@ -707,8 +720,8 @@ int launcher_cache_title_emit(const openpete_game_build_t* b, const char* text, 
     memset(posed, 0, sizeof posed);
     const text_glyph_fit fit = { t->x0, t->cy, t->width, t->gap, t->tick };
     const int pcap = glyph_cap < 16 ? glyph_cap : 16;
-    const int n = text_glyph_set_emit_title(s_title[k].set, &layout->font, text, &fit, (openpete_hud_vert*)out, cap,
-                                            cap_h, glyphs ? posed : NULL, pcap);
+    const int n = text_glyph_set_emit_title(s_title[k].set, &layout->font, lc_title_light(&layout->font), text, &fit,
+                                            (openpete_hud_vert*)out, cap, cap_h, glyphs ? posed : NULL, pcap);
     for (int i = 0; glyphs && i < pcap; i++) {
         glyphs[i].x0 = posed[i].x0; glyphs[i].y0 = posed[i].y0;
         glyphs[i].x1 = posed[i].x1; glyphs[i].y1 = posed[i].y1;

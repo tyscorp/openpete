@@ -52,12 +52,12 @@ typedef struct openpete_launcher_title {
     float cy;     /* the glyphs' vertical centre */
     float width;  /* the first glyph's left edge to the last glyph's right edge */
     float gap;    /* the space after each glyph but the last */
-    int   tick;   /* wobble and turning-light phase, in game ticks */
+    int   tick;   /* turning-light phase, in game ticks */
 } openpete_launcher_title;
 
 /* One glyph of the 3D title as posed: the rect over its vertices in window
  * pixels and the lit colour (0xAABBGGRR) of its front face, the face whose
- * unyawed normal points most toward the reader. */
+ * normal points most toward the reader. */
 typedef struct openpete_launcher_title_glyph {
     float    x0, y0, x1, y1;
     int      face;

@@ -84,11 +84,11 @@ typedef struct {
     float cy;     /* the glyphs' vertical centre */
     float width;  /* the first glyph's left edge to the last glyph's right edge */
     float gap;    /* the space after each glyph but the last */
-    int   tick;   /* wobble phase, in game ticks; below 0 upright */
+    int   tick;   /* turning-light phase, in game ticks */
 } text_glyph_fit;
 
 /* One glyph text_glyph_set_emit_title posed: the rect over its posed
- * vertices and the lit colour of its front face (the face whose unyawed
+ * vertices and the lit colour of its front face (the face whose
  * normal points most toward the reader). */
 typedef struct {
     float    x0, y0, x1, y1;
@@ -96,20 +96,21 @@ typedef struct {
     uint32_t rgba;   /* 0xAABBGGRR */
 } text_glyph_posed;
 
-/** @brief Emits a string's letters and digits from a glyph set as the settings menu's title, fitted to a width.
+/** @brief Emits a string's letters and digits from a glyph set as the launcher's title, upright and fitted to a width.
  *
- * The scale is the one at which the glyphs' unyawed widths plus a gap after
- * each but the last span fit->width, and each glyph's left edge follows the
+ * The scale is the one at which the glyphs' widths plus a gap after each but
+ * the last span fit->width, and each glyph's left edge follows the
  * previous one's by its width and the gap; the cap height is that scale
- * times the font's model_h. Each glyph is posed and lit by the functions the
- * settings menu uses: the per-glyph wobble at fit->tick, the font's fixed_tint
- * and light terms under the light the font's game draws its menu text with at
- * phase fit->tick (glyph_light_menu: Spyro 1's turning vector with signed
- * shading, Spyro 2's and Spyro 3's fixed light). A character that is no letter or
- * digit, or whose glyph the set lacks, is skipped without an advance. Reads
- * no global state.
+ * times font->model_h. Each glyph is posed front-facing (no wobble) and lit
+ * by the settings menu's functions with light's fixed_tint and light terms
+ * under the light light's game draws its menu text with at phase fit->tick
+ * (glyph_light_menu: Spyro 1's turning vector with signed shading, Spyro 2's
+ * and Spyro 3's fixed light). A character that is no letter or digit, or
+ * whose glyph the set lacks, is skipped without an advance. Reads no global
+ * state.
  * @param G The glyph set.
- * @param font The font descriptor whose model_h applies.
+ * @param font The font descriptor of the set's game, whose model_h applies.
+ * @param light The font descriptor whose tint, light terms and menu light apply.
  * @param str The string.
  * @param fit The placement.
  * @param out The vertex buffer: 3 vertices per triangle, x and y in the
@@ -120,8 +121,9 @@ typedef struct {
  * @param posed_cap The records @p posed holds.
  * @return The vertices written; 0 when the set is not ready or holds none
  *         of the string's glyphs. */
-int text_glyph_set_emit_title(const text_glyph_set* G, const struct game_font* font, const char* str,
-                              const text_glyph_fit* fit, openpete_hud_vert* out, int cap, float* cap_h,
+int text_glyph_set_emit_title(const text_glyph_set* G, const struct game_font* font, const struct game_font* light,
+                              const char* str, const text_glyph_fit* fit, openpete_hud_vert* out, int cap,
+                              float* cap_h,
                               text_glyph_posed* posed, int posed_cap);
 
 /** @brief Reads the glyph-model geometry from the booted disc into the glyph cache at the first call.

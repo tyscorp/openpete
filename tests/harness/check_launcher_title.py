@@ -19,12 +19,13 @@ Cases:
             no pixel of the pixel title's orange. At 1280x800 the dump is checked against a model
             of the emitter written here from glyphs.txt and the font block of
             games/spyro-1/renderer/layout.c (its model height, light_add, highlight terms and
-            fixed_tint, and menu_light_turns, which the row must set; the layout, the wobble
-            yaw, the game's turning menu light at the tick with signed N.L, and the lit colour
+            fixed_tint, and menu_light_turns, which the row must set; the layout of upright
+            glyphs, the game's turning menu light at the tick with signed N.L, and the lit colour
             of each glyph's front face): each glyph's posed
             rect within RECT_TOL px and its front face colour within COLOUR_TOL per channel. A
-            run at TICK2, the same wobble phase at another light phase, gives the same rects,
-            front face colours that differ from TICK's, and matches the model too. A second run
+            run at TICK2, half a period of the settings menu's wobble and another light phase
+            on, gives the same rects (the glyphs do not wobble), at least one front face colour
+            that differs from TICK's, and matches the model too. A second run
             of the same build writes an identical dump (the tolerance's calibration: the
             emitter is deterministic, so the bound covers only the model's double precision
             against the emitter's float).
@@ -52,9 +53,10 @@ import check_launcher_flow as fl  # noqa: E402
 
 ROOT = cl.ROOT
 TICK = 37
-# The wobble steps 8 of 256 per tick (period 32 ticks) and the light 3 of 256: TICK2 poses every
-# glyph as TICK does under a light 96/256 of a turn further on.
-TICK2 = TICK + 32
+# The light steps 3 of 256 per tick: TICK2 lights the title 144/256 of a turn further on, at a tick
+# where the settings menu's wobble (8 of 256 per tick) would be half a period from TICK's, so a
+# title that wobbled would pose its glyphs differently.
+TICK2 = TICK + 48
 # A posed glyph's rect edge against the model's, in pixels: float32 vertices of magnitude up to
 # ~2600 px carry ~2e-4 px of rounding; the bound is fifty times that.
 RECT_TOL = 0.01
@@ -139,8 +141,7 @@ def model_title(glyphs, terms, dump):
     for gi, s in enumerate(slots):
         verts, faces = glyphs[s]
         xmin, xmax = min(v[0] for v in verts), max(v[0] for v in verts)
-        yaw = math.cos((((tick * 8) + gi * 12) & 0xFF) * (2 * math.pi / 256)) * 0.589
-        cs, sn = math.cos(yaw), math.sin(yaw)
+        cs, sn = 1.0, 0.0   # upright: no wobble yaw
         mid = 0.5 * (xmin + xmax)
         xs, ys = [], []
         for vx, vy, vz in verts:
@@ -274,9 +275,11 @@ def case_title_cache(a):
                 dr, dc = max(dr, dr3), max(dc, dc3)
                 if [g["rect"] for g in dump3["glyphs"]] != [g["rect"] for g in dump["glyphs"]]:
                     bad.append(f"{tag}: ticks {TICK} and {TICK2} pose the glyphs differently")
-                same = sum(g3["rgba"] == g["rgba"] for g3, g in zip(dump3["glyphs"], dump["glyphs"]))
-                if same:
-                    bad.append(f"{tag}: {same} front faces keep their colour from tick {TICK} to {TICK2}")
+                # An upright front face whose normal is the view axis takes only the light's
+                # constant z term, so it keeps its colour; the turning light shows on the others.
+                moved = sum(g3["rgba"] != g["rgba"] for g3, g in zip(dump3["glyphs"], dump["glyphs"]))
+                if moved == 0:
+                    bad.append(f"{tag}: every front face keeps its colour from tick {TICK} to {TICK2}")
             _, _, _, dump2, _ = title_run(a, d, "again-" + preset, preset)
             if dump2 != dump:
                 bad.append(f"{tag}: a second run's dump differs")
