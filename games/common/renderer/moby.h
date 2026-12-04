@@ -823,6 +823,46 @@ double moby_tri_nclip(float ax, float ay, float bx, float by, float cx, float cy
  * @return The blend id, 1..4. Opaque (0) is the caller's, from its own
  *         semi-transparency bit. */
 int    moby_abr_blend(int abr);
+/** @brief Whether the moby walks draw the near-band form at every distance: --lod-translucent-far under extended LOD.
+ *
+ * The near band is the moby draw's test on the record's translation Z
+ * (Spyro 1 r_moby.s 4844-4847, the metal faces; Spyro 2 and 3 mobydraw.s
+ * 4750-4758, the flat-lit faces whose word 1 bit 0 is set): inside it a face
+ * draws two-sided, its front semi-transparent over its opaque back; outside
+ * it the front draws opaque and the back is dropped. Lifted, every such face
+ * takes the inside form. Reads the sim thread's latched value.
+ * @return 1 when lifted, else 0. */
+int    moby_near_band_lift(void);
+/** @brief A face's near-band paint-key limit after the lift: INT32_MAX for a positive limit when lifted, else the limit.
+ *
+ * A positive limit is a near band the game draws (moby_otk_face_t
+ * near_limit); 0 and INT32_MIN name none and stay.
+ * @param limit The face's limit as the game's draw tests it.
+ * @param lift moby_near_band_lift as the walk read it.
+ * @return The limit the paint key tests. */
+int32_t moby_near_band_limit(int32_t limit, int lift);
+/** @brief Start one walk's OPENPETE_NEAR_BAND_CENSUS line; nothing when the census is off.
+ *
+ * @param kind The walk's kind: 0 canonical, 1 sub-tick; each kind compares
+ *        its records against its own previous walk. */
+void   moby_near_band_census_begin(int kind) OP_REQUIRES(sim);
+/** @brief Count one record that holds near-band faces into the open census line.
+ *
+ * @param moby The Moby address, the identity the next walk matches on.
+ * @param cls The moby's class.
+ * @param trz The record's translation Z the band tests.
+ * @param sx The record's screen X, PSX pixels, for the changed-record list.
+ * @param sy The record's screen Y, PSX pixels.
+ * @param game_near 1 when the game's own test puts the record inside the band.
+ * @param drawn_near 1 when the walk draws the inside form. */
+void   moby_near_band_census_rec(uint32_t moby, int cls, double trz, double sx, double sy,
+                                 int game_near, int drawn_near) OP_REQUIRES(sim);
+/** @brief Close the census line: print the counts and the records whose drawn form changed since the kind's previous walk; nothing when the census is off. */
+void   moby_near_band_census_end(void) OP_REQUIRES(sim);
+/** @brief Whether OPENPETE_NEAR_BAND_CENSUS is set to a value not starting with '0', latched.
+ * @return 1 when on, 2 when it also lists each changed record, 3 when it
+ *         lists every counted record as well, else 0. */
+int    moby_near_band_census_on(void);
 /** @brief Whether the moby walk subtracts the sub-slot tie pull from each vertex's stored view-Z.
  *
  * On unless OPENPETE_MOBY_OTBIAS or OPENPETE_MOBY_TIE_PULL is set to a value

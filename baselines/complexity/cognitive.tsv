@@ -2,12 +2,12 @@
 # tool: clang-tidy 14
 # options: Threshold=0 IgnoreMacros=true header-filter=.* cap=25
 # written-by: hook
-# head: 921ab454e262885e53d273a533258376f24021e4
+# head: 654b893782b50a94f68aea723e1fb71ff07cd581
 file	function	score	marked	accepted
 core/config/config.c	materialize	32	0	
 core/config/config.c	openpete_config_report	42	0	
 core/config/knob_registry.c	knob_registry_init	131	0	
-core/config/options.c	parse_one_flag	733	1	
+core/config/options.c	parse_one_flag	736	1	
 core/config/options.c	tokenize_sidecar_args	43	0	
 core/diag/ident_audit.c	openpete_ident_audit_present	32	0	
 core/diag/psxtrace_schedule.c	openpete_sched_anchor_window	29	0	
@@ -83,7 +83,7 @@ games/common/renderer/flame.c	flame_dump	26	0
 games/common/renderer/flame.c	flame_strip_compare	52	0	
 games/common/renderer/moby.c	append_revealed_regular_inner	94	0	
 games/common/renderer/moby.c	assign_walk_to_prims	29	0	
-games/common/renderer/moby.c	build_shaded_walk_tris	94	0	
+games/common/renderer/moby.c	build_shaded_walk_tris	92	0	
 games/common/renderer/moby.c	capture_gte	49	0	
 games/common/renderer/moby.c	compare_and_report	90	0	
 games/common/renderer/moby.c	compare_walk_vs_prims	231	0	

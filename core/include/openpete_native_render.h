@@ -815,6 +815,22 @@ int  openpete_native_get_hide_player(void);
  *
  * @return 1 when hidden, else 0. */
 int  openpete_native_hide_player_active(void);
+/** @brief Turn the moby near-band form at every distance on or off.
+ *
+ * On, under extended LOD the moby walks take the faces the game draws
+ * two-sided and semi-transparent inside its near band in that form at every
+ * distance. The setter stores a wanted value from any thread; the walks take
+ * it at the next openpete_native_producer_knobs_latch. Renderer state only.
+ * @param on Non-zero for on. */
+void openpete_native_set_lod_translucent_far(int on);
+/** @brief Return whether the near-band form at every distance is chosen: the value the next latch applies.
+ *
+ * @return 1 when chosen, else 0. */
+int  openpete_native_get_lod_translucent_far(void);
+/** @brief Return whether the near-band form at every distance is chosen, as latched on the sim thread.
+ *
+ * @return 1 when chosen, else 0; the moby walks also require extended LOD. */
+int  openpete_native_lod_translucent_far_active(void);
 
 /** @brief Turn hiding the HUD on or off.
  *

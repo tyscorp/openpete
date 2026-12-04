@@ -68,6 +68,17 @@ Settings menu **LOD** (**ORIGINAL** / **EXTENDED**), dev overlay **LOD**,
 <!-- id: key:host.lod_toggle home --> switches between the two. `extended` draws
 many more triangles in wide views; see [Performance](performance.md).
 
+### Far translucency
+
+The game draws some objects, such as gems and the crystals on top of
+poles, see-through only when the camera is close to them, and solid
+further away; at the switch distance they change look from one moment to
+the next. `--lod-translucent-far 1` <!-- id: knob:lod_translucent_far home -->
+draws them see-through at every distance, so they do not change look as the
+camera approaches. It applies with `extended` level of detail only and with
+the native renderer only. The default is `0`
+<!-- id: knob:lod_translucent_far --> (off: the game's own switch).
+
 ## Fog
 
 The game fades distant terrain and objects into fog. `--fog`

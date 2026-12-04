@@ -1435,6 +1435,10 @@ static int parse_one_flag(openpete_options_t* opts, int argc, char** argv,
         if (needs_value(a, argc, argv, i, &v) != 0) return OPENPETE_EXIT_SETUP_ERROR;
         opts->hide_player = (atoi(v) != 0);
         i++;
+    } else if (strcmp(a, "--lod-translucent-far") == 0) {
+        if (needs_value(a, argc, argv, i, &v) != 0) return OPENPETE_EXIT_SETUP_ERROR;
+        opts->lod_translucent_far = (atoi(v) != 0);
+        i++;
     } else if (strcmp(a, "--hide-hud") == 0) {
         if (needs_value(a, argc, argv, i, &v) != 0) return OPENPETE_EXIT_SETUP_ERROR;
         opts->hide_hud = (atoi(v) != 0);

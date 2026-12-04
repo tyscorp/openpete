@@ -51,6 +51,7 @@ static const cfg_knob_t g_schema[] = {
     { "wireframe",        "--wireframe",        "OPENPETE_WIREFRAME",    CFG_BOOL,   NULL,       NULL,       NULL,       0 },
     { "dither",           "--dither",           NULL,                    CFG_BOOL,   NULL,       NULL,       NULL,       0 },
     { "hide_player",      "--hide-player",      NULL,                    CFG_BOOL,   NULL,       NULL,       NULL,       0 },
+    { "lod_translucent_far", "--lod-translucent-far", NULL,              CFG_BOOL,   NULL,       NULL,       NULL,       0 },
     { "texture_mapping",  "--texture-mapping",  NULL,                    CFG_ENUM,   v_texmap,   NULL,       NULL,       0 },
     { "lod",              "--lod",              NULL,                    CFG_ENUM,   v_lod,      "--no-lod", "extended", 0 },
     { "fog",              "--fog",              NULL,                    CFG_ENUM,   v_fog,      NULL,       NULL,       0 },

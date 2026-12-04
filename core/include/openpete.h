@@ -342,6 +342,13 @@ typedef struct openpete_options {
      * native renderer only. Default 0. */
     int hide_player;
 
+    /* Near-band blend at every distance (`--lod-translucent-far 0|1`). 1 =
+     * under extended LOD the moby faces the game draws two-sided and
+     * semi-transparent only while the moby is near the camera (gems, the
+     * crystals on poles) keep that form at every distance. Display-only;
+     * native renderer only; no effect under original LOD. Default 0. */
+    int lod_translucent_far;
+
     /* Hide the HUD (`--hide-hud 0|1`, env OPENPETE_HIDE_HUD; the flag wins).
      * 1 = the native compose skips the flat 2D HUD layer and the HUD3D
      * layer; the overlay quads, the fade and the game state are unchanged.

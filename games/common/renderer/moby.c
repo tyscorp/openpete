@@ -5637,6 +5637,82 @@ int moby_player_sort_pull_on(void) {
     return moby_otbias_latch(&s_on, "OPENPETE_PLAYER_SORT_PULL");
 }
 
+int moby_near_band_lift(void) {
+    return openpete_no_lod && openpete_native_lod_translucent_far_active();
+}
+
+int32_t moby_near_band_limit(int32_t limit, int lift) {
+    return limit > 0 && lift ? INT32_MAX : limit;
+}
+
+/* OPENPETE_NEAR_BAND_CENSUS: per walk, the records holding near-band faces,
+ * those the game's test puts inside the band, those the lift alone draws in
+ * the inside form, and the records whose drawn form differs from the same
+ * kind's previous walk (matched by Moby address). Written by the sim thread
+ * alone: both walks call it from their serial part. */
+#define NB_CENSUS_MAX 1024
+typedef struct {
+    uint32_t moby[NB_CENSUS_MAX];
+    uint8_t  form[NB_CENSUS_MAX];   /* 1 the inside form drawn, 0 the outside */
+    int      n;
+} nb_list_t;
+static nb_list_t s_nb_prev[2] OP_GUARDED_BY(sim), s_nb_cur OP_GUARDED_BY(sim);
+static int s_nb_kind OP_GUARDED_BY(sim), s_nb_band OP_GUARDED_BY(sim), s_nb_near OP_GUARDED_BY(sim),
+           s_nb_lifted OP_GUARDED_BY(sim), s_nb_flips OP_GUARDED_BY(sim);
+
+/** @brief The drawn form a list holds for a moby: 1 inside, 0 outside, -1 when the list does not hold it.
+ * @param L The list.
+ * @param moby The Moby address.
+ * @return The form, or -1. */
+static int moby_near_band_prev_form(const nb_list_t* L, uint32_t moby) {
+    for (int i = 0; i < L->n; i++) if (L->moby[i] == moby) return L->form[i];
+    return -1;
+}
+
+int moby_near_band_census_on(void) {
+    static _Atomic(int) s = -1;
+    if (s < 0) { const char* e = op_envrow_get("OPENPETE_NEAR_BAND_CENSUS");
+        s = (e && *e && *e != '0') ? (*e == '2' || *e == '3' ? *e - '0' : 1) : 0; }
+    return s;
+}
+
+void moby_near_band_census_begin(int kind) OP_REQUIRES(sim) {
+    if (!moby_near_band_census_on()) return;
+    s_nb_kind = kind ? 1 : 0;
+    s_nb_cur.n = 0;
+    s_nb_band = s_nb_near = s_nb_lifted = s_nb_flips = 0;
+}
+
+void moby_near_band_census_rec(uint32_t moby, int cls, double trz, double sx, double sy,
+                               int game_near, int drawn_near) OP_REQUIRES(sim) {
+    s_nb_band++;
+    s_nb_near += game_near;
+    s_nb_lifted += drawn_near && !game_near;
+    if (moby_near_band_census_on() == 3)
+        fprintf(stderr, "[near-band-rec] key=%u kind=%d moby=%08X cls=%d trz=%.1f screen=(%.0f,%.0f) game=%d drawn=%d\n",
+                openpete_feed_key_now(), s_nb_kind, moby, cls, trz, sx, sy, game_near, drawn_near);
+    const int was = moby_near_band_prev_form(&s_nb_prev[s_nb_kind], moby);
+    if (was >= 0 && was != drawn_near) {
+        s_nb_flips++;
+        if (moby_near_band_census_on() >= 2)
+            fprintf(stderr, "[near-band-flip] key=%u kind=%d moby=%08X cls=%d trz=%.1f screen=(%.0f,%.0f) %s\n",
+                    openpete_feed_key_now(), s_nb_kind, moby, cls, trz, sx, sy,
+                    drawn_near ? "far->near" : "near->far");
+    }
+    if (s_nb_cur.n < NB_CENSUS_MAX) {
+        s_nb_cur.moby[s_nb_cur.n] = moby;
+        s_nb_cur.form[s_nb_cur.n] = (uint8_t)(drawn_near != 0);
+        s_nb_cur.n++;
+    }
+}
+
+void moby_near_band_census_end(void) OP_REQUIRES(sim) {
+    if (!moby_near_band_census_on()) return;
+    fprintf(stderr, "[near-band] key=%u kind=%d band=%d near=%d lifted=%d flips=%d\n",
+            openpete_feed_key_now(), s_nb_kind, s_nb_band, s_nb_near, s_nb_lifted, s_nb_flips);
+    s_nb_prev[s_nb_kind] = s_nb_cur;
+}
+
 int moby_abr_blend(int abr) {
     return ngte_abr_blend(abr, NGTE_ABR_EXACT);
 }
@@ -16772,9 +16848,9 @@ static void moby_gsab_commit_simple(unsigned epoch) {
 /** @brief The bucket word of one shaded face, or -1 when the pass gives it none.
  *
  * The pass's row through moby_otk_face_bucket, with the game's face
- * treatment (moby_game.shaded_otkey_face) applied to the face words; -1 when
- * the paint key has no row or a quad's fourth vertex lies past vc. i2 == i3
- * names a triangle.
+ * treatment (moby_game.shaded_otkey_face) applied to the face words and its
+ * near band lifted by moby_near_band_limit; -1 when the paint key has no
+ * row or a quad's fourth vertex lies past vc. i2 == i3 names a triangle.
  * @param rec The moby's paint key.
  * @param base The moby's first projected vertex.
  * @param i0 The first vertex slot.
@@ -16784,13 +16860,15 @@ static void moby_gsab_commit_simple(unsigned epoch) {
  * @param vc The moby's vertex count.
  * @param w0 The face's first word.
  * @param w1 The face's second word.
+ * @param lift moby_near_band_lift as the walk read it.
  * @return The bucket word, or -1. */
 static int shaded_face_otkey(const moby_otk_rec_t* rec, const proj_xy* base, int i0, int i1,
-                             int i2, int i3, int vc, uint32_t w0, uint32_t w1) {
+                             int i2, int i3, int vc, uint32_t w0, uint32_t w1, int lift) {
     if (rec->row == MOBY_OTK_NONE || (i2 != i3 && i3 >= vc)) return -1;
     moby_otk_face_t f = { { &base[i0].iv, &base[i1].iv, &base[i2].iv,
                             i2 == i3 ? NULL : &base[i3].iv }, 0, INT32_MIN, 0, 0, 0 };
     moby_game.shaded_otkey_face(w0, w1, &f);
+    f.near_limit = moby_near_band_limit(f.near_limit, lift);
     return moby_otk_face_bucket(rec, &f);
 }
 
@@ -17194,6 +17272,36 @@ static void metal_moby_finish(mn_emit* E, int rt0, unsigned abe_flags) {
     if (s_gout.n > rt0) s_metal_cnt[4 + abe_flags - 1]++;
 }
 
+/** @brief Light a shaded moby's vertices from its inline normal stream.
+ *
+ * The stream is model+0x10, three signed bytes per vertex: byte 0 Nz, byte 1
+ * Nx, byte 2 Ny, the byte layout of the vertex positions.
+ * OPENPETE_SHADED_NOHL drops the highlight term.
+ * @param cpu The guest CPU state, read only.
+ * @param R The moby's shaded record.
+ * @param n The vertices to light.
+ * @param pcol Receives the lit colours. */
+static void shaded_vertex_lit(CPUState* cpu, const shaded_rec* R, int n, uint32_t* pcol) {
+    for (int i = 0; i < n; i++) {
+        uint32_t p = R->model + 0x10u + (uint32_t)i*3u;
+        int nz=(int8_t)cpu->read_byte(p), nx=(int8_t)cpu->read_byte(p+1), ny=(int8_t)cpu->read_byte(p+2);
+        pcol[i] = shaded_lit_color(R->RT, nx, ny, nz, R->base, s_sh_nohl?0:1);
+    }
+}
+
+/** @brief Count a shaded moby with kept metal faces into the near-band census.
+ * @param R The moby's shaded record.
+ * @param base The moby's first projected vertex; its screen position is the record's.
+ * @param cls The moby's class.
+ * @param abe_flags The moby's s7 flags; 2 marks a kept metal face.
+ * @param game_band 1 when the game's TRZ test puts the moby inside the band.
+ * @param in_band 1 when the walk drew the inside form. */
+static void shaded_near_band_census(const shaded_rec* R, const proj_xy* base, int cls, unsigned abe_flags,
+                                    int game_band, int in_band) OP_REQUIRES(sim) {
+    if (!moby_near_band_census_on() || !(abe_flags & 2u)) return;
+    moby_near_band_census_rec(R->moby, cls, (double)R->otk.trz, base[0].sx, base[0].sy, game_band, in_band);
+}
+
 static void moby_late_trace(CPUState* cpu, uint32_t moby, uint32_t key, const proj_xy* p, int n, int ghost);
 /** @brief Build s_wtri[] from the shaded pass's moby records and return the triangle count.
  *
@@ -17206,8 +17314,9 @@ static void moby_late_trace(CPUState* cpu, uint32_t moby, uint32_t key, const pr
  *
  * Bit 0 of word 0 selects the shading mode and shaded_face_colors the
  * colours. shaded_face_keep decides the facing: a metal face (bits 0 and 1)
- * of a moby whose TRZ is below 0x800 is kept at either facing, the front
- * face semi-transparent and the back face opaque with the back-face colour;
+ * of a moby whose TRZ is below 0x800 (any TRZ under moby_near_band_lift) is
+ * kept at either facing, the front face semi-transparent and the back face
+ * opaque with the back-face colour;
  * the front faces are emitted after the walk, composed over the back faces
  * (metal_front_emit). Elsewhere a metal face is opaque and front-only. A flat-basic face of a
  * moby whose m_SpecularMetalColor >> 22 is 0 is semi-transparent. The
@@ -17235,6 +17344,8 @@ static int build_shaded_walk_tris(CPUState* cpu) OP_REQUIRES(sim) {
     memset(s_metal_cnt, 0, sizeof s_metal_cnt);
     s_gout.n = 0;
     mn_emit* const E = &s_esim;
+    const int nb_lift = moby_near_band_lift();
+    moby_near_band_census_begin(0);
     for (int r = 0; r < s_nshrecs; r++) {
         shaded_rec* R = &s_shrecs[r];
         /* HUD/overlay tag (0=ACTOR, 1=HUD flat, 2=HUD3D depth-sorted). Two kinds of
@@ -17287,12 +17398,7 @@ static int build_shaded_walk_tris(CPUState* cpu) OP_REQUIRES(sim) {
          * fields are byte offsets into the baked table, read in the face loop. */
         static uint32_t pcol[256];
         int pcn = vc < 256 ? vc : 256;
-        if (!R->ctab)
-            for (int i = 0; i < pcn; i++) {
-                uint32_t p = R->model + 0x10u + (uint32_t)i*3u;
-                int nz=(int8_t)cpu->read_byte(p), nx=(int8_t)cpu->read_byte(p+1), ny=(int8_t)cpu->read_byte(p+2);
-                pcol[i] = shaded_lit_color(R->RT, nx, ny, nz, R->base, s_sh_nohl?0:1);
-            }
+        if (!R->ctab) shaded_vertex_lit(cpu, R, pcn, pcol);
         /* METAL sub-mode base (word0 bit1): the gem/shiny tint comes from the
          * metal table D_8006E44C[scolor>>21] (8B: word0=base, word1=reflected),
          * NOT the flat gray table - see shaded_metal_color. Read once per moby. */
@@ -17304,8 +17410,10 @@ static int build_shaded_walk_tris(CPUState* cpu) OP_REQUIRES(sim) {
          * colour-table index (m_SpecularMetalColor>>22) is 0 emits its faces
          * semi-transparent (the .s adds 0x02000000 = the GPU ABE bit, r_moby.s 4775-4779). */
         int flat_abe = (((int32_t)mscolor) >> 22) == 0;
-        /* Metal near band (r_moby.s 4844-4847): TRZ - 0x800 < 0. */
-        int in_band = R->otk.trz < 0x800;
+        /* Metal near band (r_moby.s 4844-4847): TRZ - 0x800 < 0, or every
+         * distance under moby_near_band_lift. */
+        const int game_band = R->otk.trz < 0x800;
+        int in_band = game_band || nb_lift;
         unsigned abe_flags = 0u;   /* the draw's s7 low bits: 1 flat ABE, 2 metal */
         int rt0 = s_gout.n;
         s_metal_back_n = s_metal_front_n = 0;
@@ -17334,7 +17442,7 @@ static int build_shaded_walk_tris(CPUState* cpu) OP_REQUIRES(sim) {
             shaded_face_colors(cpu, R, w0, w1, pcol, pcn, metal_w0, metal_w1, back, &c0, &c1, &c2, &c3);
             int mt0 = s_gout.n;
             uint64_t rt0k = rt_now();
-            int ot_bk = shaded_face_otkey(&R->otk, base, i0, i1, i2, i3, vc, w0, w1);
+            int ot_bk = shaded_face_otkey(&R->otk, base, i0, i1, i2, i3, vc, w0, w1, nb_lift);
             rt_add(RT_KEY, rt0k, 1);
             /* Face identity for the paint-verdict carry and the rank
              * calibration: the face's stream index, bit 0 the quad's half. */
@@ -17346,7 +17454,9 @@ static int build_shaded_walk_tris(CPUState* cpu) OP_REQUIRES(sim) {
             for (int t = mt0; t < s_gout.n; t++) s_wtri_mode[t] = mode;
         }
         metal_moby_finish(E, rt0, abe_flags);
+        shaded_near_band_census(R, base, E->cls, abe_flags, game_band, in_band);
     }
+    moby_near_band_census_end();
     moby_native_late_unstage();   /* the held despawns' spans (shaded_late_ghosts) */
     if (moby_verify_vbl() && s_metal_cnt[0] + s_metal_cnt[1])
         fprintf(stderr, "[moby-shaded-metal vbl=%u] front=%ld back=%ld in_band=%ld blended=%ld "

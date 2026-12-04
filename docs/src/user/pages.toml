@@ -171,6 +171,7 @@
 "knob:launcher_window" = "graphics/display.md#launcher-window"
 "knob:load_delay" = "playing/recording.md#replaying"
 "knob:lod" = "graphics/quality.md#level-of-detail"
+"knob:lod_translucent_far" = "graphics/quality.md#far-translucency"
 "knob:mod_hot_reload" = "customizing/mods.md#code-mods"
 "knob:monitor" = "graphics/display.md#window"
 "knob:mouse" = "playing/controls.md#the-mouse"

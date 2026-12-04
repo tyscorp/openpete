@@ -1294,7 +1294,8 @@ typedef struct {
  * four out of the colour block (mobydraw.s:4720-4724,4756-4765,4849-4862).
  *
  * The near band is the record's translation Z, less 0x800 when word 1 bit 0 is
- * set, below zero (mobydraw.s:4750-4755). Inside it the front face draws
+ * set, below zero (mobydraw.s:4750-4755); under `lift` a face
+ * with bit 0 set is inside at every distance. Inside it the front face draws
  * semi-transparent and the back face opaque; outside it the front face draws
  * opaque and the back face is dropped. The draw builds the primitive code as
  * 0x2A/0x22 (F4/F3 with ABE) less t5 (mobydraw.s:4854-4863): t5 is the back
@@ -1315,12 +1316,13 @@ typedef struct {
  * @param nA The facing value of (v0,v1,v2) (moby_simple_face_nclips).
  * @param nB The facing value of (v3,v1,v2), on a quad.
  * @param trz The record's translation depth the near band is tested against.
+ * @param lift moby_near_band_lift as the decode read it.
  * @param flat_w The four material words in force.
  * @param n The walking worker's counters.
  * @param sh Receives the halves, the blend flag and the colour; `textured` is cleared.
  * @return 0 when the face emits nothing, 1 otherwise. */
 static int s23_simple_flat_face(const int R[3][3], uint32_t f1, int tri,
-                                double nA, double nB, double trz,
+                                double nA, double nB, double trz, int lift,
                                 const uint32_t flat_w[4], s23_simple_counts* n, s23_shade* sh) {
     n->flat++;
     sh->textured = 0;
@@ -1335,8 +1337,9 @@ static int s23_simple_flat_face(const int R[3][3], uint32_t f1, int tri,
         sh->emit_a = sh->emit_b = 1;
     }
     /* Near band (mobydraw.s:4750-4758): the back face survives only inside it
-     * and draws opaque there; the front face blends only inside it. */
-    int in_band = (trz - ((f1 & 1u) ? 2048.0 : 0.0) < 0.0);
+     * and draws opaque there; the front face blends only inside it. A face
+     * with bit 0 set is inside at every distance under `lift`. */
+    int in_band = ((f1 & 1u) && lift) || (trz - ((f1 & 1u) ? 2048.0 : 0.0) < 0.0);
     if (back) {
         if (!in_band) { n->flat_back_dropped++; return 0; }
         n->flat_back_emitted++;
@@ -1365,6 +1368,7 @@ static int s23_simple_flat_face(const int R[3][3], uint32_t f1, int tri,
  * @param nA The facing value of (v0,v1,v2) (moby_simple_face_nclips).
  * @param nB The facing value of (v3,v1,v2), on a quad.
  * @param trz The record's translation depth the near band is tested against.
+ * @param lift moby_near_band_lift as the decode read it.
  * @param flat_w The four material words in force.
  * @param ctab The record's decoded colours.
  * @param ncol The number of entries in `ctab`.
@@ -1372,14 +1376,14 @@ static int s23_simple_flat_face(const int R[3][3], uint32_t f1, int tri,
  * @param sh Receives the halves, the textured and blend flags and the colours.
  * @return 0 when the face emits nothing, 1 otherwise. */
 static int s23_simple_shade_face(const int R[3][3], uint32_t f1, int tri,
-                                 double nA, double nB, double trz,
+                                 double nA, double nB, double trz, int lift,
                                  const uint32_t flat_w[4],
                                  const uint32_t* ctab, int ncol,
                                  s23_simple_counts* n, s23_shade* sh) {
     sh->emit_a = sh->emit_b = 0;
     sh->textured = ((int32_t)f1) < 0;
     sh->blend = 0;
-    if (f1 & 2u) return s23_simple_flat_face(R, f1, tri, nA, nB, trz, flat_w, n, sh);
+    if (f1 & 2u) return s23_simple_flat_face(R, f1, tri, nA, nB, trz, lift, flat_w, n, sh);
 
     if (!tri) {
         /* mobydraw.s:4444-4460,4529-4533: the quad's two halves keep on opposite
@@ -1604,7 +1608,8 @@ static int s23_simple_place(CPUState* cpu, int r, const int Rcam[3][3],
  * moby_rank.h rows MOBY_OTK_S23_SIMPLE and MOBY_OTK_S23_SIMPLE_FLAT:
  * face word 1 bit 1 selects the flat-lit branch (mobydraw.s 4720-4722,
  * 4743-4745), whose back faces the walk keeps while TRZ, less 0x800 under word
- * 1 bit 0, is negative (4748-4760). A standard face's bias is the signed top
+ * 1 bit 0, is negative (4748-4760), or at every distance where
+ * moby_near_band_limit lifts the band. A standard face's bias is the signed top
  * nibble of word 0 (4436, 4584), and word 1 bit 0 lets a standard triangle
  * pass the facing test either way round (4602-4605, 4743-4745).
  * @param ork The record's two row states, standard then flat-lit.
@@ -1613,13 +1618,14 @@ static int s23_simple_place(CPUState* cpu, int r, const int Rcam[3][3],
  * @param tri 1 for a triangle; idx[3] is then unused.
  * @param f0 Face word 0.
  * @param f1 Face word 1.
+ * @param lift moby_near_band_lift as the decode read it.
  * @return The bucket word moby_otk_face_bucket returns. */
 static int32_t s23_simple_face_otk(const moby_otk_rec_t ork[2], const moby_otk_vert_t* iv,
-                                   const int idx[4], int tri, uint32_t f0, uint32_t f1) {
+                                   const int idx[4], int tri, uint32_t f0, uint32_t f1, int lift) {
     const int flat = (f1 & 2u) != 0;
     moby_otk_face_t f = { { &iv[idx[0]], &iv[idx[1]], &iv[idx[2]], tri ? NULL : &iv[idx[3]] },
                           flat ? 0 : (int32_t)f0 >> 28,
-                          flat ? ((f1 & 1u) ? 0x800 : 0) : INT32_MIN,
+                          flat ? moby_near_band_limit((f1 & 1u) ? 0x800 : 0, lift) : INT32_MIN,
                           (int8_t)(!flat && tri && (f1 & 1u)), (int8_t)flat, 0 };
     return moby_otk_face_bucket(&ork[flat], &f);
 }
@@ -1642,6 +1648,7 @@ typedef struct {
     int      R[3][3];       /* the composed rotation, Q12 */
     int      itr[3];        /* the integer translation the draw's RTPS loads */
     double   trz;           /* the translation Z the flat-lit near band tests */
+    int      nb_lift;       /* moby_near_band_lift, read once per decode */
     double   ofx, ofy, H;   /* the view's screen offset and H for the flush's RTPS */
     moby_otk_rec_t ork[2];  /* the face walk's paint-key rows, standard then flat-lit */
     uint32_t flat_w[4];     /* the flat-material words in force for this record */
@@ -1814,7 +1821,7 @@ static int s23_abr_flush(moby_simple_emit* se, s23_simple_ws* W, const s23_simpl
     int ltop = -1;
     for (int j = 0; j < W->face_n; j++) {
         const s23_abr_face* F = &W->face[j];
-        const int32_t b = s23_simple_face_otk(ork, W->kv, F->idx, F->tri, F->f0, F->f1);
+        const int32_t b = s23_simple_face_otk(ork, W->kv, F->idx, F->tri, F->f0, F->f1, J->nb_lift);
         W->bucket[j] = b < 0 ? -1 : MOBY_OTK_BUCKET(b);
         W->entry[j] = moby_otk_array_entry(&ork[0], b);
         ltop = moby_otk_top_entry(&ork[0], b, ltop);
@@ -2184,13 +2191,13 @@ static void s23_simple_face(const moby_simple_emit* se, s23_simple_ws* W, const 
     double nA, nB;
     moby_simple_face_nclips(se, idx, tri, &nA, &nB);
     s23_shade sh;
-    if (!s23_simple_shade_face((const int (*)[3])J->R, f1, tri, nA, nB, J->trz, J->flat_w, ctab,
+    if (!s23_simple_shade_face((const int (*)[3])J->R, f1, tri, nA, nB, J->trz, J->nb_lift, J->flat_w, ctab,
                                J->ncol, &W->n, &sh))
         return;
     int u[4] = { 0, 0, 0, 0 }, v[4] = { 0, 0, 0, 0 };
     s23_held_tri T = { .textured = sh.textured, .bpp = 16, .blend = sh.blend };
     if (sh.textured) s23_simple_face_texture(fw, J->clut_bias, u, v, &T);
-    const int32_t otk = s23_simple_face_otk(J->ork, iv, idx, tri, f0, f1);
+    const int32_t otk = s23_simple_face_otk(J->ork, iv, idx, tri, f0, f1, J->nb_lift);
     static const int k_half[2][3] = { { 0, 1, 2 }, { 1, 3, 2 } };
     if (sh.emit_a) { T.otk = otk; s23_simple_hold_half(W, face, &T, idx, k_half[0], sh.col, u, v); }
     if (sh.emit_b) {
@@ -2358,7 +2365,31 @@ typedef struct {
     int    skip_lp;     /* the cull's far-geometry suppression word is set */
     uint32_t flat_w[4];
     long   faces;       /* the faces the jobs will walk */
+    int    nb_census;   /* OPENPETE_NEAR_BAND_CENSUS counts this decode */
+    int    nb_lift;     /* moby_near_band_lift, read once per decode */
 } s23_prefix;
+
+/** @brief Count a record into the near-band census when its face list holds a near-band face.
+ *
+ * A near-band face is a flat-lit face (word 1 bit 1) with word 1 bit 0 set,
+ * whose band is TRZ below 0x800 (mobydraw.s:4750-4758); the game's verdict
+ * is that test, the drawn one adds the decode's lift (J->nb_lift).
+ * @param cpu The guest CPU state, read only.
+ * @param moby The Moby address.
+ * @param J The record, its face run read.
+ * @param trz The translation Z the band tests. */
+static void s23_near_band_census_rec(CPUState* cpu, uint32_t moby, const s23_simple_job* J, double trz) OP_REQUIRES(sim) {
+    const s23_face_words* fw = s_s23_pool.face + J->face_off;
+    int band = 0;
+    for (int i = 0; i < J->face_n && !band; i++) band = (fw[i].f1 & 3u) == 3u;
+    if (!band) return;
+    const int game_near = trz - 2048.0 < 0.0;
+    const double* T = J->TR;
+    const double sx = T[2] > 0.0 ? J->ofx + J->H * T[0] / T[2] : 0.0;
+    const double sy = T[2] > 0.0 ? J->ofy + J->H * T[1] / T[2] : 0.0;
+    moby_near_band_census_rec(moby, (int)cpu->read_half(moby + game_layout.moby.class_off), trz, sx, sy,
+                              game_near, game_near || J->nb_lift);
+}
 
 /** @brief The serial prefix of one queued record: admit, place, compose, project and read everything its face walk needs into its job and the pools.
  *
@@ -2457,6 +2488,8 @@ static int s23_simple_prefix_record(CPUState* cpu, s23_prefix* P, int r, s23_sim
     ngte_view_build(cpu, &view);
     J->ofx = view.ofx; J->ofy = view.ofy; J->H = view.H_canon;
     J->trz = pl.TR[2];
+    J->nb_lift = P->nb_lift;
+    if (P->nb_census) s23_near_band_census_rec(cpu, moby, J, pl.TR[2]);
     J->nv = nv;
     J->key = key;
     moby_simple_scope_take(nv, sc);
@@ -2496,6 +2529,9 @@ static int s23_simple_decode(CPUState* cpu) OP_REQUIRES(sim) {
     P.faces = 0;
     s_s23_pool.vm_n = s_s23_pool.iv_n = s_s23_pool.col_n = s_s23_pool.face_n = 0;
 
+    P.nb_lift = moby_near_band_lift();
+    P.nb_census = moby_near_band_census_on() && !s_sq_ghost_only;
+    if (P.nb_census) moby_near_band_census_begin(P.bracketed);
     int nrec = 0;
     const uint64_t t_pre = moby_native_stage_now();
     for (int r = 0; r < s_sq->qn; r++)
@@ -2518,6 +2554,7 @@ static int s23_simple_decode(CPUState* cpu) OP_REQUIRES(sim) {
         s_flat_front_blended += n->flat_front_blended;
         held += n->held;
     }
+    if (P.nb_census) moby_near_band_census_end();
     return (int)held;
 }
 

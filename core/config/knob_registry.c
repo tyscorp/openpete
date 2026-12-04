@@ -455,6 +455,20 @@ static int hide_player_set(knob_desc_t *k, double v) {
     return 0;
 }
 
+/** @brief 1 when the moby walks draw the near-band form at every distance under extended LOD, else 0.
+ *
+ * The renderer seeds the flag from the options at its init. */
+static double lod_trans_far_get(const knob_desc_t *k) {
+    (void)k;
+    return openpete_native_get_lod_translucent_far();
+}
+/** @brief Set whether the moby walks draw the near-band form at every distance from `v` (nonzero is on). */
+static int lod_trans_far_set(knob_desc_t *k, double v) {
+    (void)k;
+    openpete_native_set_lod_translucent_far(v != 0.0);
+    return 0;
+}
+
 /** @brief 1 when the compose skips the HUD layers, else 0.
  *
  * The renderer seeds the flag from the options at its init. */
@@ -1681,6 +1695,20 @@ static const knob_desc_t g_builtin[] = {
       .help_text = "sector level-of-detail: {def} (default = authentic PSX LOD band) |\n"
           "extended (draw every visible sector at high-poly, out to the cull\n"
           "distance and beyond). Native renderer only. (--no-lod = extended.)" },
+
+    { "lod_translucent_far", "Far translucency", "Display", "--lod-translucent-far", NULL,
+      "Under extended LOD, draw the moby faces the game makes see-through "
+      "only up close (gems, the crystals on poles) see-through at every "
+      "distance, so they no longer switch form as the camera nears them. "
+      "No effect under original LOD.",
+      KNOB_BOOL, KNOB_LIVE, NULL, 0, 0, 0,
+      lod_trans_far_get, lod_trans_far_set, NULL, NULL, KNOB_SRC_DEFAULT, 0, {0}, 0,
+      .replay = KNOB_REPLAY_RENDER, .effect = KNOB_EFFECT_PRESENTATION,
+      .def_str = "0",
+      .help_arg = "0|1", .help_order = 242,
+      .help_text = "1 = under --lod extended, draw the moby faces the game makes\n"
+          "semi-transparent only near the camera (gems, crystals) that way at\n"
+          "every distance. {def} = off (default). Native renderer only." },
 
     { "fog", "Fog", "Display", "--fog", NULL,
       "How distance fog is drawn: original = the game's per-corner fade and "

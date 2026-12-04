@@ -2244,6 +2244,7 @@ static _Atomic(int) s_perf_stats_want  = OPENPETE_PERF_FPS;
 static _Atomic(int) s_vsync_want       = 0;
 static int s_vsync = 0;   /* the device's vsync preference as last latched */
 static int s_hide_player = 0;  /* --hide-player: the feeders drop the player's draws */
+static _Atomic(int) s_lod_trans_far = 0;  /* --lod-translucent-far: the moby near band at every distance */
 static int s_hide_hud = 0;     /* --hide-hud: the compose skips the HUD layers */
 static uint32_t s_hide_hud_layers;  /* HUD layer draws skipped under --hide-hud */
 static uint32_t s_hide_hud_tris;    /* triangles those layers held */
@@ -2276,11 +2277,13 @@ static _Atomic(int) s_texmap_want    = 0;
 static _Atomic(int) s_notex_want     = 0;
 static _Atomic(int) s_wireframe_want = 0;
 /* The live setters' wanted values of the producer-read settings, latched on
- * the sim thread into s_vertex_snap, s_hide_player and s_terrain_vis by
+ * the sim thread into s_vertex_snap, s_hide_player, s_lod_trans_far and
+ * s_terrain_vis by
  * openpete_native_producer_knobs_latch, so every feed of one tick reads one
  * value whichever thread ran the setter. */
 static _Atomic(int) s_vertex_snap_want = 0;
 static _Atomic(int) s_hide_player_want = 0;
+static _Atomic(int) s_lod_trans_far_want = 0;
 static _Atomic(int) s_terrain_vis_want = OPENPETE_SECTOR_VIS_AUTO;
 /** @brief Maps a requested sector visibility mode to a stored one: game, filled and auto as given, anything else frustum.
  * @param mode An openpete_sector_visibility_t value.
@@ -8963,6 +8966,8 @@ int openpete_native_render_init(const openpete_options_t *opts, int win_w, int w
     op_live_set(&s_dither_want, s_dither);
     s_hide_player = opts->hide_player != 0;
     op_live_set(&s_hide_player_want, s_hide_player);
+    s_lod_trans_far = opts->lod_translucent_far != 0;
+    op_live_set(&s_lod_trans_far_want, s_lod_trans_far);
     s_hide_hud = opts->hide_hud > 0;
     hide_classes_parse(opts->hide_classes);
     /* --sector-visibility: the terrain feeder's candidate set (frustum =
@@ -19971,6 +19976,7 @@ static double fov_tan_of(float deg) {
 void openpete_native_producer_knobs_latch(void) {
     (void)op_live_latch(&s_vertex_snap_want, &s_vertex_snap);
     (void)op_live_latch(&s_hide_player_want, &s_hide_player);
+    s_lod_trans_far = op_live_get(&s_lod_trans_far_want);
     (void)op_live_latch(&s_terrain_vis_want, &s_terrain_vis);
     (void)op_live_latch(&s_texmap_drawn_pub, &s_texmap_affine_prod);
     (void)op_live_latch_f(&s_ws_factor_pub, &s_ws_factor_prod);
@@ -20142,6 +20148,15 @@ void openpete_native_set_hide_player(int on) {
 int openpete_native_get_hide_player(void) { return op_live_get(&s_hide_player_want); }
 
 int openpete_native_hide_player_active(void) { return s_hide_player; }
+
+void openpete_native_set_lod_translucent_far(int on) {
+    op_live_set(&s_lod_trans_far_want, on ? 1 : 0);
+    OPL_INFO_F("native", "lod translucent far -> %s", on ? "on" : "off");
+}
+
+int openpete_native_get_lod_translucent_far(void) { return op_live_get(&s_lod_trans_far_want); }
+
+int openpete_native_lod_translucent_far_active(void) { return s_lod_trans_far; }
 
 void openpete_native_set_hide_hud(int on) {
     s_hide_hud = on ? 1 : 0;
