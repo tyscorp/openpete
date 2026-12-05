@@ -963,6 +963,21 @@ if(OPENPETE_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/CMake
         SKIP_RETURN_CODE 64
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+    # Thread roles of the exit handlers in every mode that exits without
+    # openpete_run (--help, the reports, --compile-mods, the batch disc
+    # modes, the surface dump, refused starts): each under
+    # OPENPETE_THREAD_ROLE_FATAL=1 exits with its own status and a role
+    # report with no failed check. Exit 64 = no binary or disc.
+    add_test(NAME batch_roles
+             COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/harness/check_batch_roles.sh
+                     --build-dir=${CMAKE_BINARY_DIR})
+    set_tests_properties(batch_roles PROPERTIES
+        LABELS "disc"
+        RESOURCE_LOCK openpete_game
+        TIMEOUT 900
+        SKIP_RETURN_CODE 64
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
     # Terrain-arena allocation legs: an arena's memory type refused
     # (OPENPETE_RHI_FAIL_MEMTYPE) reports each failed attempt and ends in the
     # cache's init-failure path with the run continuing on the CPU terrain

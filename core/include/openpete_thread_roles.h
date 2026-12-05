@@ -502,6 +502,16 @@ unsigned op_role_mask(void);
  * @return The total of failed role checks and writes after a seal. */
 unsigned long long op_role_failures(void);
 
+/** @brief Register the OPENPETE_THREAD_ROLE_REPORT exit report once, ahead of every role-checked atexit handler.
+ *
+ * atexit runs handlers in reverse registration order, so the report, armed
+ * at main's entry, runs after every handler registered later and counts
+ * their checks. Arming at main's entry also covers the modes that exit
+ * without reaching openpete_run (--help, --config-report, --compile-mods,
+ * --extract-recomp-inputs, --dump-sfx-pack, a refused option). A second
+ * call does nothing. */
+void op_role_report_arm(void);
+
 /* Per-role bind and assert functions: the analysis sees the assert
  * capability, the body checks or sets the mask. Called only through the
  * OP_ROLE_* macros. */

@@ -16,6 +16,7 @@
 #include "openpete_bugreport_replay.h"
 #include "openpete_launcher.h"
 #include "openpete_paths.h"
+#include "openpete_thread_roles.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -163,6 +164,9 @@ int main(int argc, char** argv) {
     /* First, before any atexit registration: the return to the launcher
      * relaunches from the last atexit handler to run. */
     openpete_launcher_return_arm(argc, argv);
+    /* Second: the thread-role exit report runs after every handler a mode
+     * registers later, including the modes that never reach openpete_run. */
+    op_role_report_arm();
     if (openpete_game_build_count == 0) {
         std::fprintf(stderr, "openpete: this executable links no game\n");
         return 1;

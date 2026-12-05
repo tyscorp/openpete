@@ -151,18 +151,25 @@ static void report_at_exit(void) {
     fclose(f);
 }
 
-/* The boot functions set the mask the analysis cannot see them set; their
- * acquire/release attributes describe the effect to callers. */
-void op_role_boot_acquire(void) OP_ACQUIRE_CAP(op_role_sim) OP_NO_THREAD_SAFETY_ANALYSIS {
+void op_role_report_arm(void) {
     int expect = 0;
     if (atomic_compare_exchange_strong(&s_report_registered, &expect, 1))
         atexit(report_at_exit);
+}
+
+/* The boot functions set the mask the analysis cannot see them set; their
+ * acquire/release attributes describe the effect to callers. */
+void op_role_boot_acquire(void) OP_ACQUIRE_CAP(op_role_sim) OP_NO_THREAD_SAFETY_ANALYSIS {
+    op_role_report_arm();
     t_mask |= OP_ROLE_BIT_sim;
 }
 
 /* Static only: main keeps sim in its mask, since exit() and the return from
- * main run the atexit handlers on this thread after openpete_run returns,
- * and each handler asserts sim. */
+ * main run the atexit handlers on this thread after openpete_run returns.
+ * An atexit handler that asserts sim is registered only by code that runs
+ * under openpete_run; a handler registrable before it (the disc trace,
+ * opened by the disc identification every mode runs) asserts no role,
+ * since the modes that exit without openpete_run never hold sim. */
 void op_role_boot_release(void) OP_RELEASE_CAP(op_role_sim) OP_NO_THREAD_SAFETY_ANALYSIS {
 }
 
