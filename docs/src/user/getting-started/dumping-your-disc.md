@@ -27,9 +27,10 @@ images and hashes are on [Spyro 2](../games/spyro-2.md#disc) and
 Use a disc-imaging program that writes raw 2352-byte sectors to a `.bin` with
 a `.cue` sheet. A dump in 2048-byte sectors (a plain `.iso`) drops the
 sector headers and does not match. Compressed formats (`.chd`, `.pbp`) are
-not ingested; convert them back to `.bin`/`.cue` first. Given a `.cue`, OpenPete reads the `.bin` of the same name beside it,
-or else a `.bin` in the same folder, so keep each disc's pair in a folder of
-its own.
+not ingested; convert them back to `.bin`/`.cue` first. Given a `.cue`, OpenPete reads the file its
+first `FILE` line names, or else the `.bin` of the same name beside it, or
+else the only `.bin` in the same folder, so keep each disc's pair in a folder
+of its own.
 
 ## Checking the dump
 
