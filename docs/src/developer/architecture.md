@@ -57,7 +57,7 @@ Two bodies of C run in one process and share one address space model.
 - **PsyCross.** `third_party/PsyCross` re-implements the PSYQ system library
   (`libgpu`, `libcd`, `libspu`, ...) on SDL and OpenGL. Its ABI boundary,
   including the `u_long` and `OT_TAG` width traps, is documented in
-  `psycross-boundary.md`; the fork's per-change record is under `psycross/`.
+  `psycross-boundary.md`; the fork's changes are its own commit history.
 
 Every function of the game runs as recompiled code, in every preset. The
 matching decompile supplies the recompiler's inputs (`PSX.EXE`, the

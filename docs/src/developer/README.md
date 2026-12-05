@@ -55,7 +55,6 @@ The level notes are in the Spyro section.
 
 ## Recompiler and system boundaries
 
-- [`psycross/`](psycross/README.md) - the fork the PsyCross submodule tracks
   and one record per change on it (symptom, root cause, fix, verification).
 - [`psycross-boundary.md`](psycross-boundary.md) - the PsyCross (PSYQ
   re-implementation) ABI boundary: `u_long` and pointer-width divergence,
