@@ -358,7 +358,6 @@ enum { OP_ROLE_LIST(OP_ROLE_ENUM_) };
     ROW("c:arena_page_census.c@F@pc_report", "arg:atexit", "sim") /* thread-roles: atexit handler, run by exit() or main's return with sim in the mask */ \
     ROW("c:code_patch_guard.c@F@exit_report", "arg:atexit", "sim") /* thread-roles: atexit handler, run by exit() or main's return with sim in the mask */ \
     ROW("c:cpu.c@F@census_report", "arg:atexit", "sim") /* thread-roles: atexit handler, run by exit() or main's return with sim in the mask */ \
-    ROW("c:disc_trace.c@F@disc_trace_close", "arg:atexit", "sim") /* thread-roles: atexit handler, run by exit() or main's return with sim in the mask */ \
     ROW("c:glint.c@F@glint_own_report", "arg:atexit", "sim") /* thread-roles: atexit handler, run by exit() or main's return with sim in the mask */ \
     ROW("c:glint.c@F@glint_rebase_report", "arg:atexit", "sim") /* thread-roles: atexit handler, run by exit() or main's return with sim in the mask */ \
     ROW("c:glint.c@F@glint_vtx_report", "arg:atexit", "sim") /* thread-roles: atexit handler, run by exit() or main's return with sim in the mask */ \

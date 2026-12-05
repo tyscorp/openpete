@@ -12,8 +12,10 @@
 # Pass criterion: exit 0; the counters equal the retail disc's (entries 39,
 # sources 2554, dumped 488, no_end 0, failed 0); 488 WAV files whose sorted
 # names hash to the pinned digest (a changed sample byte changes its name);
-# every trace row tagged sfx and direct, at least one. SKIP when the disc
-# image is not named SCUS-94228, since the pins are that disc's.
+# every trace row direct and tagged sfx, or serial (the disc identification
+# reads PVD and SYSTEM.CNF before the census), at least one sfx row. SKIP
+# when the disc image is not named SCUS-94228, since the pins are that
+# disc's.
 #
 # Verdict line:
 #   [sfx-pack] entries=<n> dumped=<n> wavs=<n> sfx_rows=<n> verdict=PASS|FAIL
@@ -49,7 +51,7 @@ LOG="$OUT/run.log"
 TSV="$OUT/trace.tsv"
 mkdir -p "$OUT"
 rm -rf "$DIR"
-PG_CAPTURE_ENV=("OPENPETE_DISC_TRACE=$TSV")
+PG_CAPTURE_ENV=("OPENPETE_DISC_TRACE=$TSV" "OPENPETE_THREAD_ROLE_FATAL=1")
 PG_CAPTURE_TIMEOUT=600
 pg_capture "$LOG" "$TSV" -- --dump-sfx-pack "$DIR" </dev/null
 rc=$?
@@ -66,10 +68,10 @@ if [[ -d "$DIR" ]]; then
 fi
 [[ -z "$bad" && "$wavs" != "$WANT_WAVS" ]] && bad="$wavs WAV files, want $WANT_WAVS"
 [[ -z "$bad" && "$digest" != "$WANT_DIGEST" ]] && bad="WAV name digest $digest differs"
-rows="$(awk -F'\t' 'NR > 1' "$TSV" 2>/dev/null | wc -l)"
-odd="$(awk -F'\t' 'NR > 1 && ($3 != "sfx" || $6 != "direct")' "$TSV" 2>/dev/null | wc -l)"
-[[ -z "$bad" && "$rows" == 0 ]] && bad="no trace rows"
-[[ -z "$bad" && "$odd" != 0 ]] && bad="$odd trace rows not sfx/direct"
+rows="$(awk -F'\t' 'NR > 1 && $3 == "sfx"' "$TSV" 2>/dev/null | wc -l)"
+odd="$(awk -F'\t' 'NR > 1 && (($3 != "sfx" && $3 != "serial") || $6 != "direct")' "$TSV" 2>/dev/null | wc -l)"
+[[ -z "$bad" && "$rows" == 0 ]] && bad="no sfx trace rows"
+[[ -z "$bad" && "$odd" != 0 ]] && bad="$odd trace rows not sfx/serial and direct"
 
 entries="$(sed -n 's/.*entries=\([0-9]*\).*/\1/p' <<<"$counters")"
 dumped="$(sed -n 's/.*dumped=\([0-9]*\).*/\1/p' <<<"$counters")"
