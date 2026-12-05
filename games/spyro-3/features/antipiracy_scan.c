@@ -5,7 +5,7 @@
 // the word at a0 (`lw $sN, 0x0($a0 copy)` at each scanner's head). An EXE
 // plus overlay scanner (func_level_16_80079AF4 is the model) keeps its
 // cursor and CRC as two words of that block: a zero cursor is set to
-// main_TEXT_START + 2 + levelIndex (0x8006C58C), the EXE pass steps
+// main_TEXT_START + 2 + g_LevelIndex (0x8006C58C), the EXE pass steps
 // (crc & 3) + 1 bytes per CRC-16 byte up to main_TEXT_END, then the cursor
 // is set to the overlay's first text address and the overlay pass walks
 // 64 bytes per call to the overlay's data start, where the scan ends; a

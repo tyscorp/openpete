@@ -173,6 +173,8 @@ file(GLOB _docs_top CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/docs/src/*.md)
 # the User pages also read the shipped toml, the shipped-games list, the
 # key-name table and CHANGELOG.md (tools/mkdocs_surface.py).
 file(GLOB _docs_surface CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/packaging/surface/*.json)
+# The Modding changelog reads the release rows and the per-api notes.
+file(GLOB _docs_api_notes CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/core/mods/sdk/changelog/*.md)
 add_custom_command(
     OUTPUT  ${_docs_stamp}
     COMMAND ${CMAKE_SOURCE_DIR}/scripts/build-docs.sh
@@ -202,6 +204,8 @@ add_custom_command(
             ${CMAKE_SOURCE_DIR}/games/shipped.toml
             ${CMAKE_SOURCE_DIR}/CHANGELOG.md
             ${_docs_surface}
+            ${CMAKE_SOURCE_DIR}/core/mods/sdk/api_releases.toml
+            ${_docs_api_notes}
             ${_docs_manifests}
             ${_docs_pages}
             ${_docs_modding}

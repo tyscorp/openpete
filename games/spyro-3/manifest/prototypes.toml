@@ -6,7 +6,7 @@
 #       --out games/spyro-1/manifest/prototypes.toml
 # Types: 'void' | 'int' (any <=32-bit integer scalar) |
 # 'ptr:<T>' (pointer to T, marshalled guest<->host, T opaque).
-# Skipped 61 declarations (fn-ptr/varargs/by-value/>4 args) - raw tier.
+# Skipped 170 declarations (fn-ptr/varargs/by-value/>4 args) - raw tier.
 
 [[proto]]
 name = "ActivateCheat"
@@ -15,12 +15,46 @@ params = [ { type = "int", name = "arg0" } ]
 header = "cheat.h"
 
 [[proto]]
+name = "CDLoadAsync"
+ret = "int"
+params = [ { type = "int", name = "sector" }, { type = "ptr:void", name = "buf" }, { type = "int", name = "len" }, { type = "int", name = "sectorOffset" } ]
+header = "str.h"
+
+[[proto]]
+name = "CDLoadSync"
+ret = "void"
+params = [ { type = "int", name = "sector" }, { type = "ptr:void", name = "buf" }, { type = "int", name = "len" }, { type = "int", name = "sectorOffset" } ]
+header = "str.h"
+
+[[proto]]
+name = "CDLoadTime"
+ret = "int"
+header = "str.h"
+
+[[proto]]
+name = "CDReadDone"
+ret = "void"
+params = [ { type = "int", name = "intr" } ]
+header = "str.h"
+
+[[proto]]
 name = "ClearCheatBuffer"
 ret = "void"
 header = "cheat.h"
 
 [[proto]]
+name = "FindMobyDialogue"
+ret = "int"
+params = [ { type = "ptr:SpeechProps", name = "tag" } ]
+header = "str.h"
+
+[[proto]]
 name = "InitCdAndWad"
+ret = "void"
+header = "init.h"
+
+[[proto]]
+name = "InitGTE"
 ret = "void"
 header = "init.h"
 
@@ -33,6 +67,11 @@ header = "init.h"
 name = "ProcessCheatBuffer"
 ret = "void"
 header = "cheat.h"
+
+[[proto]]
+name = "SpuInitialize"
+ret = "void"
+header = "spu.h"
 
 [[proto]]
 name = "func_80012168"
@@ -270,6 +309,12 @@ ret = "void"
 header = "loaders.h"
 
 [[proto]]
+name = "func_80034DAC"
+ret = "void"
+params = [ { type = "ptr:Moby", name = "pSparx" } ]
+header = "mobyutil.h"
+
+[[proto]]
 name = "func_80035734"
 ret = "void"
 params = [ { type = "ptr:Moby", name = "moby" } ]
@@ -314,6 +359,7 @@ header = "mobyutil.h"
 [[proto]]
 name = "func_800369B8"
 ret = "void"
+params = [ { type = "ptr:Moby", name = "pMoby" }, { type = "int", name = "arg1" } ]
 header = "mobyutil.h"
 
 [[proto]]
@@ -321,6 +367,50 @@ name = "func_80037014"
 ret = "void"
 params = [ { type = "ptr:Moby", name = "moby" } ]
 header = "mobyutil.h"
+
+[[proto]]
+name = "func_80037168"
+ret = "void"
+params = [ { type = "ptr:Moby", name = "arg0" }, { type = "ptr:FodderVars", name = "arg1" }, { type = "int", name = "arg2" } ]
+header = "mobyutil.h"
+
+[[proto]]
+name = "func_8003A010"
+ret = "void"
+params = [ { type = "ptr:Pad", name = "arg0" } ]
+header = "pad.h"
+
+[[proto]]
+name = "func_8003A2B0"
+ret = "void"
+header = "pad.h"
+
+[[proto]]
+name = "func_8003A40C"
+ret = "void"
+header = "pad.h"
+
+[[proto]]
+name = "func_8003A584"
+ret = "void"
+header = "pad.h"
+
+[[proto]]
+name = "func_8003A908"
+ret = "void"
+params = [ { type = "ptr:Pad", name = "arg0" } ]
+header = "pad.h"
+
+[[proto]]
+name = "func_8003A964"
+ret = "void"
+params = [ { type = "ptr:Pad", name = "arg0" }, { type = "ptr:Pad", name = "arg1" } ]
+header = "pad.h"
+
+[[proto]]
+name = "func_8003A9EC"
+ret = "void"
+header = "pad.h"
 
 [[proto]]
 name = "func_8003B918"
@@ -331,6 +421,18 @@ header = "savepoint.h"
 [[proto]]
 name = "func_8003BEDC"
 ret = "void"
+header = "spu.h"
+
+[[proto]]
+name = "func_8003BF6C"
+ret = "int"
+params = [ { type = "int", name = "arg0" }, { type = "int", name = "arg1" } ]
+header = "spu.h"
+
+[[proto]]
+name = "func_8003BFC0"
+ret = "int"
+params = [ { type = "ptr:Moby", name = "arg0" }, { type = "int", name = "arg1" } ]
 header = "spu.h"
 
 [[proto]]
@@ -345,7 +447,140 @@ ret = "void"
 header = "spu.h"
 
 [[proto]]
-name = "func_8003CCF0"
+name = "func_8003E968"
 ret = "void"
-header = "spu.h"
+header = "spyro.h"
+
+[[proto]]
+name = "func_8003F194"
+ret = "void"
+header = "spyro.h"
+
+[[proto]]
+name = "func_80040954"
+ret = "int"
+params = [ { type = "int", name = "arg0" } ]
+header = "spyro.h"
+
+[[proto]]
+name = "func_80043ABC"
+ret = "void"
+params = [ { type = "ptr:Vector3D", name = "arg0" } ]
+header = "spyro.h"
+
+[[proto]]
+name = "func_80043E00"
+ret = "void"
+params = [ { type = "ptr:Vector3D", name = "arg0" } ]
+header = "spyro.h"
+
+[[proto]]
+name = "func_80043F3C"
+ret = "void"
+params = [ { type = "ptr:Vector3D", name = "arg0" } ]
+header = "spyro.h"
+
+[[proto]]
+name = "func_80044240"
+ret = "void"
+header = "spyro.h"
+
+[[proto]]
+name = "func_800443EC"
+ret = "void"
+header = "spyro.h"
+
+[[proto]]
+name = "func_800445F8"
+ret = "void"
+header = "spyro.h"
+
+[[proto]]
+name = "func_80044C28"
+ret = "void"
+header = "spyro.h"
+
+[[proto]]
+name = "func_80044CF0"
+ret = "void"
+header = "spyro.h"
+
+[[proto]]
+name = "func_800451C4"
+ret = "void"
+header = "spyro.h"
+
+[[proto]]
+name = "func_800458F8"
+ret = "void"
+header = "spyro.h"
+
+[[proto]]
+name = "func_80045D70"
+ret = "void"
+header = "spyro.h"
+
+[[proto]]
+name = "func_80047138"
+ret = "void"
+header = "spyro.h"
+
+[[proto]]
+name = "func_800473E4"
+ret = "void"
+header = "spyro.h"
+
+[[proto]]
+name = "func_80047C7C"
+ret = "void"
+header = "spyro.h"
+
+[[proto]]
+name = "func_80048948"
+ret = "void"
+header = "spyro.h"
+
+[[proto]]
+name = "func_800489CC"
+ret = "void"
+header = "spyro.h"
+
+[[proto]]
+name = "func_800491F4"
+ret = "void"
+header = "spyro.h"
+
+[[proto]]
+name = "func_800492DC"
+ret = "void"
+params = [ { type = "ptr:Vector3D", name = "arg0" } ]
+header = "spyro.h"
+
+[[proto]]
+name = "func_80049ACC"
+ret = "void"
+params = [ { type = "int", name = "arg0" }, { type = "ptr:Vector3D", name = "arg1" } ]
+header = "spyro.h"
+
+[[proto]]
+name = "func_8004CCA0"
+ret = "void"
+header = "spyro.h"
+
+[[proto]]
+name = "func_8004F8EC"
+ret = "void"
+header = "str.h"
+
+[[proto]]
+name = "func_8004F984"
+ret = "void"
+params = [ { type = "int", name = "startLba" }, { type = "int", name = "endLba" }, { type = "int", name = "track" } ]
+header = "str.h"
+
+[[proto]]
+name = "func_8004F9C0"
+ret = "void"
+params = [ { type = "int", name = "startLba" }, { type = "int", name = "endLba" }, { type = "int", name = "track" } ]
+header = "str.h"
 

@@ -36,7 +36,9 @@ scripts/build-docs.sh):
   changelog.md  <- the @since tags of api.md's entries x
                    core/mods/sdk/api_releases.toml (the api and widget
                    ABI each release tag ships), checked against the
-                   headers at each tag where git and the tags are present
+                   headers at each tag where git and the tags are present,
+                   x core/mods/sdk/changelog/api-<N>.md (the per-game SDK
+                   names api N renamed or removed, hand-written)
   cpustate.md   <- core/include/psxrt/psx_runtime.h
                    (the CPUState an override receives: struct prose +
                    one row per field)
@@ -471,10 +473,13 @@ def check_releases_against_git(rows: list, api_header: Path,
 
 
 def gen_changelog(rows: list, index: list, api_header: Path,
-                  ui_header: Path) -> str:
+                  ui_header: Path, notes_dir: Path) -> str:
     """One section per release that raised the api, newest first, listing
-    the entries whose @since falls in the versions it added; an api newer
-    than the last release row is listed as Unreleased."""
+    the entries whose @since falls in the versions it added, then the
+    hand-written notes `<notes_dir>/api-<N>.md` of each api N it added (the
+    per-game SDK names an api renamed or removed); an api newer than the
+    last release row is listed as Unreleased. Exits on a notes file whose
+    api no section adds."""
     head_api = header_define(api_header.read_text(encoding="utf-8"),
                              "OPENPETE_MOD_API_VERSION")
     head_ui = header_define(ui_header.read_text(encoding="utf-8"),
@@ -509,9 +514,10 @@ def gen_changelog(rows: list, index: list, api_header: Path,
                "runs on every openpete release whose api is N or later. "
                "The widget ABI (`OPENPETE_MOD_UI_ABI` in `openpete_mod_ui.h`) "
                "is versioned separately and must equal the engine's. "
-               "This page lists additions; the struct layout is frozen "
-               "from api 11, so no entry has been removed or retyped "
-               "since the first SDK release.\n")
+               "The `openpete_mod_api_t` layout is frozen from api 11: no "
+               "entry has been removed or retyped since the first SDK "
+               "release. A section also lists the per-game SDK names "
+               "(functions, globals, types) its api renamed or removed.\n")
     out.append("## Versions\n")
     out.append("| openpete | Mod API (`OPENPETE_MOD_API_VERSION`) "
                "| Widget ABI (`OPENPETE_MOD_UI_ABI`) |")
@@ -524,6 +530,19 @@ def gen_changelog(rows: list, index: list, api_header: Path,
     out.append(f"Releases before {rows[0][0]} carried a pre-SDK mod API "
                "with its own version numbering; the loader refuses a "
                "prebuilt mod object built against an api older than 11.\n")
+
+    notes_by_api = {}
+    for f in sorted(notes_dir.glob("api-*.md")) if notes_dir.is_dir() else []:
+        m = re.fullmatch(r"api-(\d+)\.md", f.name)
+        if not m:
+            sys.exit(f"gen_mod_docs: {f}: a notes file is named api-<N>.md")
+        notes_by_api[int(m.group(1))] = f.read_text(encoding="utf-8").strip()
+    placed = {n for _, lo, hi, _, _ in sections for n in notes_by_api
+              if lo < n <= hi}
+    if set(notes_by_api) - placed:
+        sys.exit(f"gen_mod_docs: {notes_dir}: notes for api "
+                 f"{sorted(set(notes_by_api) - placed)}, which no release "
+                 "or the header adds")
 
     for title, lo, hi, ui_from, ui_to in reversed(sections):
         apis = (f"api {hi}" if hi == lo + 1 or lo == hi
@@ -542,14 +561,17 @@ def gen_changelog(rows: list, index: list, api_header: Path,
         out.append(" ".join(notes) + "\n")
         added = [(int(s), n, g, b) for g, n, s, b in index
                  if lo < int(s) <= hi]
-        if not added:
-            continue
-        out.append("| Entry | Since | Group | Brief |")
-        out.append("|---|---|---|---|")
-        for since, name, grp, brief in sorted(added, key=lambda r: -r[0]):
-            out.append(f"| [`api->{name}`](api.md#api-{name}) | api {since} "
-                       f"| {grp} | {md_prose(brief)} |")
-        out.append("")
+        if added:
+            out.append("| Entry | Since | Group | Brief |")
+            out.append("|---|---|---|---|")
+            for since, name, grp, brief in sorted(added,
+                                                  key=lambda r: -r[0]):
+                out.append(f"| [`api->{name}`](api.md#api-{name}) "
+                           f"| api {since} | {grp} | {md_prose(brief)} |")
+            out.append("")
+        for n in sorted((n for n in notes_by_api if lo < n <= hi),
+                        reverse=True):
+            out.append(notes_by_api[n] + "\n")
     return "\n".join(out)
 
 
@@ -1785,6 +1807,9 @@ def main():
     ap.add_argument("--api-releases",
                     default=REPO / "core/mods/sdk/api_releases.toml",
                     type=Path)
+    ap.add_argument("--api-notes", dest="api_notes",
+                    default=REPO / "core/mods/sdk/changelog", type=Path,
+                    help="hand-written changelog notes, api-<N>.md per api")
     ap.add_argument("--psx-runtime",
                     default=REPO / "core/include/psxrt/psx_runtime.h",
                     type=Path)
@@ -1821,7 +1846,7 @@ def main():
     n_tags = check_releases_against_git(releases, args.api_header,
                                         args.ui_header)
     cl_md = gen_changelog(releases, api_index, args.api_header,
-                          args.ui_header)
+                          args.ui_header, args.api_notes)
     ui_md, n_ui = gen_mod_ui(args.ui_header)
     api_md = api_md.rstrip("\n") + "\n\n" + ui_md
     game_counts = []

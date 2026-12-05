@@ -14,7 +14,7 @@
  * m_Class) is one of the level's scanner functions below. Not every
  * instance of such a class scans: each row carries the scanner's own test
  * that selects the instances that reach its cursor initialisation (the
- * store of main_TEXT_START + 2 + levelIndex, or of the function start for
+ * store of main_TEXT_START + 2 + g_LevelIndex, or of the function start for
  * a one-function scan), read off the overlay asm. A row whose test is not
  * established marks an instance only once the engine has seen it step.
  *
@@ -44,7 +44,7 @@
 #error "s3-antipiracy-sentinel reads Spyro 3's overlay header and scanner rows"
 #endif
 
-#define S3_MOBY_UPDATE_PTR 0x800742D8u /* OvlHeader word 2: MobyUpdate */
+#define S3_MOBY_UPDATE_PTR 0x800742D8u /* MobyUpdate: the moby update table pointer */
 #define S3_MOBY_ARRAY      0x8006C550u /* D_8006C550: first moby record */
 #define S3_MOBY_ARRAY_END  0x8006C5ECu /* D_8006C5EC: end of the record array */
 #define S3_MOBY_SIZE       0x58u

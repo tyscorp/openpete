@@ -8,3 +8,43 @@
 # 'ptr:<T>' (pointer to T, marshalled guest<->host, T opaque).
 # Skipped 2 declarations (fn-ptr/varargs/by-value/>4 args) - raw tier.
 
+[[proto]]
+name = "func_800384B4"
+ret = "int"
+params = [ { type = "int", name = "arg0" }, { type = "int", name = "arg1" }, { type = "int", name = "arg2" } ]
+header = "mobyutil.h"
+
+[[proto]]
+name = "func_8003853C"
+ret = "int"
+params = [ { type = "int", name = "arg0" }, { type = "int", name = "arg1" }, { type = "int", name = "arg2" } ]
+header = "mobyutil.h"
+
+[[proto]]
+name = "func_80050FDC"
+ret = "void"
+params = [ { type = "int", name = "voiceIndex" } ]
+header = "spu.h"
+
+[[proto]]
+name = "func_80051350"
+ret = "void"
+params = [ { type = "ptr:ActiveSound", name = "sound" }, { type = "ptr:SpuVoiceAttr", name = "voiceAttr" } ]
+header = "spu.h"
+
+[[proto]]
+name = "func_80051704"
+ret = "void"
+params = [ { type = "ptr:ActiveSound", name = "sound" }, { type = "ptr:SpuVoiceAttr", name = "voiceAttr" } ]
+header = "spu.h"
+
+[[proto]]
+name = "func_titlescreen_and_loading_80070EEC"
+ret = "void"
+header = "draw.h"
+
+[[proto]]
+name = "func_titlescreen_and_loading_80072B90"
+ret = "void"
+header = "draw.h"
+
