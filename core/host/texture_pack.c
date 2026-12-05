@@ -18,6 +18,7 @@
 #include "openpete_crash.h"
 #include "openpete_discontinuity.h"
 #include "openpete_mods.h" /* asset-overlay roots */
+#include "game_extras.h"   /* game_get_id */
 #include "openpete_native_vram.h"
 #include "openpete_profile.h"
 
@@ -112,7 +113,7 @@ typedef struct {
     int load_failed;
     SDL_AtomicInt px_state;        /* TP_PX_* - publishes px across threads */
     unsigned char urgent;          /* a draw is waiting on this one */
-    unsigned char src;             /* index into s_srcs (0 = base pack dir) */
+    unsigned char src;             /* index into s_srcs */
     char name[96];                 /* filename; for symbolic: asset name (no .png) */
 } tp_pack_entry;
 /* Chunked: the decode worker dereferences an entry by index while a late
@@ -139,10 +140,10 @@ static tp_pack_entry* pack_push(void) {
     return e;
 }
 
-static char s_repl_dir[512];
 static int  s_repl_active = 0;
-/* Layered sources (asset-overlay v1): [0] = the base pack dir; then one
- * per enabled mod with an assets/textures/ dir, in enabled order. A
+/* Layered sources (asset-overlay v1): the explicit folder or the default
+ * folders' per-game sources (tp_repl_scan); then one per enabled mod with
+ * an assets/textures/ dir, in enabled order. A
  * later source shipping the SAME identity replaces the earlier
  * entry at scan time (last-writer-wins - the overlay's single priority
  * truth), logged for the resolved-asset assert. */
@@ -648,16 +649,58 @@ static void tp_decode_prefetch_all(void) {
                 n, n == 1 ? "" : "s");
 }
 
+/* The game that reads the shared default folder's own files as well as its
+ * per-game subfolder: its packs predate the per-game folders. A symbolic
+ * name (`ui_atlas.png`) names a game layer's texture_pack_annotate asset,
+ * and two games can give one name to different textures, so no other game
+ * reads the shared files. */
+#define TP_SHARED_FOLDER_GAME "spyro-1"
+
+/** @brief Append directory dir as an unowned pack source labelled label and scan it.
+ * @param dir The directory; a missing one adds a source with no entries.
+ * @param label The source's log label. */
+static void tp_add_dir_source(const char *dir, const char *label)
+{
+    tp_source *src = src_push();
+    if (!src) return;
+    snprintf(src->dir, sizeof src->dir, "%s", dir);
+    snprintf(src->label, sizeof src->label, "%s", label);
+    tp_scan_dir(src_count() - 1);
+}
+
+/** @brief Append a default pack folder's sources for the running game and scan them.
+ *
+ * Adds `<folder>/<game id>`, preceded by `<folder>` itself when the game is
+ * TP_SHARED_FOLDER_GAME, so the per-game file wins a tie between the two.
+ * A run with no registered game adds nothing.
+ * @param folder The default folder (`assets/textures` beside the executable or in the data directory).
+ * @param label The sources' log label. */
+static void tp_add_game_sources(const char *folder, const char *label)
+{
+    const char *game = game_get_id();
+    char dir[sizeof(((tp_source *)0)->dir)];
+    if (!game || !game[0]) return;
+    if (strcmp(game, TP_SHARED_FOLDER_GAME) == 0) tp_add_dir_source(folder, label);
+    if (snprintf(dir, sizeof dir, "%s/%s", folder, game) >= (int)sizeof dir) {
+        fprintf(stderr, "[texpack] %s/%s: path exceeds %zu bytes - skipped\n",
+                folder, game, sizeof dir - 1);
+        return;
+    }
+    tp_add_dir_source(dir, label);
+}
+
 /** @brief Rebuild the replacement pack index from every source directory.
  *
- * Quiesces the decode worker, clears the pack table and source table, then
- * scans the base directory (--texpack-dir, else OPENPETE_TEXPACK_DIR, else
- * `<exe dir>/assets/textures`), the user pack directory when neither override
- * is set and it differs from the base, and every mod asset root registered
- * so far. Decoded pixels of the cleared entries are not freed here; the
- * caller must have none. Sets s_repl_active from the pack count and starts
- * the prefetch. Returns early, leaving the pack inactive, when the exe base
- * path is unavailable or the base source cannot be added. */
+ * Quiesces the decode worker and clears the pack and source tables. Sources
+ * are then added in a fixed order (later wins): --texpack-dir, else
+ * OPENPETE_TEXPACK_DIR, as one folder read as given; otherwise the default
+ * folders, `<exe dir>/assets/textures` then the user data directory's
+ * `assets/textures` when it differs, each read through tp_add_game_sources;
+ * then every mod asset root registered so far. Decoded pixels of the cleared
+ * entries are not freed here; the caller must have none. Sets s_repl_active
+ * from the pack count and starts the prefetch. Returns early, leaving the
+ * pack inactive, when no override is set and the exe base path is
+ * unavailable. */
 static void tp_repl_scan(void)
 {
     /* The worker indexes s_pack; this rebuilds it. */
@@ -665,43 +708,30 @@ static void tp_repl_scan(void)
     s_repl_active = 0;
     mod_cvec_clear(&s_pack);
     tp_match_reset();
-    /* Precedence: --texpack-dir override > OPENPETE_TEXPACK_DIR env > built-in dir. */
+    mod_cvec_clear(&s_srcs);
+    /* Precedence: --texpack-dir override > OPENPETE_TEXPACK_DIR env > the
+     * default folders. An explicit folder is not joined by anything. */
     const char *env = op_envrow_get("OPENPETE_TEXPACK_DIR");
     if (s_dir_override[0]) {
-        snprintf(s_repl_dir, sizeof s_repl_dir, "%s", s_dir_override);
+        tp_add_dir_source(s_dir_override, "base pack");
     } else if (env && *env) {
-        snprintf(s_repl_dir, sizeof s_repl_dir, "%s", env);
+        tp_add_dir_source(env, "base pack");
     } else {
-        const char *base = SDL_GetBasePath();
-        if (!base) return;
-        snprintf(s_repl_dir, sizeof s_repl_dir, "%sassets/textures", base);
-    }
-    mod_cvec_clear(&s_srcs);
-    {
-        tp_source *base_src = src_push();
-        if (!base_src) return;
-        snprintf(base_src->dir, sizeof base_src->dir, "%s", s_repl_dir);
-        snprintf(base_src->label, sizeof base_src->label, "base pack");
-        tp_scan_dir(0);
-    }
-    /* The shipped pack sits inside the install, which may be read-only -
-     * so the user's own drop-in dir is a SECOND base root, not a
-     * replacement, and outranks the shipped one. An explicit
-     * --texpack-dir / OPENPETE_TEXPACK_DIR names exactly one directory
-     * and is not joined by anything. */
-    if (!s_dir_override[0] && !(env && *env)) {
-        char user[512];
+        const char *bp = SDL_GetBasePath();
+        char base[sizeof(((tp_source *)0)->dir)];
+        if (!bp) return;
+        snprintf(base, sizeof base, "%sassets/textures", bp);
+        tp_add_game_sources(base, "base pack");
+        /* The shipped pack sits inside the install, which may be read-only,
+         * so the user's own drop-in folder is a second default folder that
+         * outranks it. openpete_paths_data_dir fails when the path does not
+         * fit, so sizing `user` short of a source dir by "/textures" keeps
+         * the joined path whole. */
+        char user[sizeof(((tp_source *)0)->dir) - (sizeof "/textures" - 1)];
         if (openpete_paths_data_dir("assets", user, sizeof user, 0) == 0) {
-            char dir[560];
+            char dir[sizeof(((tp_source *)0)->dir)];
             snprintf(dir, sizeof dir, "%s/textures", user);
-            if (strcmp(dir, s_repl_dir) != 0) {
-                tp_source *us = src_push();
-                if (us) {
-                    snprintf(us->dir, sizeof us->dir, "%s", dir);
-                    snprintf(us->label, sizeof us->label, "user pack");
-                    tp_scan_dir(src_count() - 1);
-                }
-            }
+            if (strcmp(dir, base) != 0) tp_add_game_sources(dir, "user pack");
         }
     }
     /* Mod asset roots, enabled order = priority (later wins). */
@@ -1330,7 +1360,9 @@ static int texture_pack_grade_fit_locked(const texture_pack_id *id, const textur
     uint64_t key = (uint64_t)(uintptr_t)repl->pixels
                  ^ (id->phash * 0x9E3779B97F4A7C15ull);
     uint32_t ver;
-    tp_fit_slot *sl = tp_fit_probe(s_fit[openpete_vram_read_view(&ver)], key, ver);
+    /* The view call writes ver, so it is sequenced before ver is read. */
+    const int view = openpete_vram_read_view(&ver);
+    tp_fit_slot *sl = tp_fit_probe(s_fit[view], key, ver);
     if (sl && sl->key == key && sl->gen == s_gen && sl->ver == ver && sl->state) {
         if (sl->state != 1) return 0;
         for (int c = 0; c < 3; c++) { p[c] = sl->p[c]; q[c] = sl->q[c]; }

@@ -927,8 +927,8 @@ typedef struct openpete_options {
     int         record_frames;
 
     /* --texpack-dir PATH: directory of HD texture-replacement PNGs (the texture
-     * pack). NULL = unset (defer to the OPENPETE_TEXPACK_DIR env, else the
-     * built-in <exe>/assets/textures/). Native renderer only; display-only,
+     * pack), read as given. NULL = unset (defer to the OPENPETE_TEXPACK_DIR
+     * env, else <exe>/assets/textures/<game>/). Native renderer only; display-only,
      * never perturbs gameplay state. */
     const char* texpack_dir;
     /* --sfxpack-dir PATH: directory of drop-in sound replacements (WAVs

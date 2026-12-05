@@ -117,6 +117,8 @@ Check, in `--config-report`, for `mute`, and for `sfx` or `music` set to
 - Replacements draw only in the default renderer; `--renderer psycross`
   shows the originals.
 - The folder is read when the game starts: restart after adding files.
+- Each game reads `assets/textures/<game>/`; only Spyro 1 also reads the
+  files directly in `assets/textures/`.
 - The log line `[texpack] replacement pack active` counts the files found;
   if it is absent, the files are in another folder than the one in use
   ([Texture packs](../customizing/texture-packs.md)).

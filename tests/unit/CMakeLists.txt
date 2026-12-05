@@ -1524,6 +1524,27 @@ target_link_libraries(sfx_pack_game_dir_test PRIVATE SDL3::SDL3-static)
 set_target_properties(sfx_pack_game_dir_test PROPERTIES C_STANDARD 11)
 add_test(NAME sfx_pack_game_dir_test COMMAND sfx_pack_game_dir_test)
 
+# texture_pack_game_dir_test - the default texture pack folder is read as its
+# <game id>/ subfolder, and its own files on Spyro 1 only: a Spyro 3 title
+# atlas in the shared folder replaces nothing on Spyro 2. The test TU includes
+# texture_pack.c with stubs for PsyCross, the mod registry, paths, the
+# profiler, the decoder and the game id.
+add_executable(texture_pack_game_dir_test
+    texture_pack_game_dir_test.c
+    ${CMAKE_SOURCE_DIR}/core/mods/mod_vec.c
+    ${CMAKE_SOURCE_DIR}/core/runtime/thread_roles.c
+    ${CMAKE_SOURCE_DIR}/core/diag/log.c)
+target_include_directories(texture_pack_game_dir_test PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/include
+    ${CMAKE_SOURCE_DIR}/core/host
+    ${CMAKE_SOURCE_DIR}/core/mods
+    ${CMAKE_SOURCE_DIR}/third_party/stb
+    ${CMAKE_SOURCE_DIR}/third_party/PsyCross/include
+    ${CMAKE_SOURCE_DIR}/third_party/xxhash)
+target_link_libraries(texture_pack_game_dir_test PRIVATE SDL3::SDL3-static)
+set_target_properties(texture_pack_game_dir_test PROPERTIES C_STANDARD 11)
+add_test(NAME texture_pack_game_dir_test COMMAND texture_pack_game_dir_test)
+
 # spual_interp_test - the SPU mixer's 4-point gaussian for stock voices,
 # looping sample-override voices across the loop seam, and host clips,
 # against the psx-spx formula over the sequence each voice plays. The TU

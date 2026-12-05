@@ -148,17 +148,20 @@ void texture_pack_annotate(int x, int y, int w, int h, const char *name);
 /** @brief Set the replacement-pack directory from the --texpack-dir flag.
  *
  * The override takes precedence over $OPENPETE_TEXPACK_DIR and the
- * built-in <exe>/assets/textures, and while either of the first two is set
- * the user pack directory is not scanned; mod asset roots are scanned in
- * every case. The scan runs in texture_pack_init, so the call comes before
- * it.
+ * default folders (<exe>/assets/textures and the user pack directory, each
+ * read as its `<game id>/` subfolder, preceded by the folder itself on
+ * Spyro 1). The named directory is read as given, with no per-game
+ * subfolder, and while it or the variable is set the default folders are
+ * not scanned; mod asset roots are scanned in every case. The scan runs in
+ * texture_pack_init, so the call comes before it.
  * @param dir Directory; NULL or "" clears the override. */
 void texture_pack_set_dir_override(const char *dir);
 
 /** @brief Return 1 when the pack index holds at least one replacement file from any source.
  *
  * Sources: the pack directory (--texpack-dir, else $OPENPETE_TEXPACK_DIR,
- * else <exe>/assets/textures/ joined by the user pack directory), then
+ * else the `<game id>/` subfolders of <exe>/assets/textures/ and the user
+ * pack directory, with the folders themselves on Spyro 1), then
  * every mod asset root; files of a disabled mod's source count too. After
  * texture_pack_init the call first folds in mod toggles and newly
  * registered asset roots; otherwise it is a flag read, callable per drawn

@@ -2199,10 +2199,10 @@ static const knob_desc_t g_builtin[] = {
       "HD texture-replacement PNG directory, scanned when the renderer starts.",
       KNOB_STRING, KNOB_RESTART_ONLY, NULL, 0, 0, 0,
       NULL, NULL, optstr_get_str, NULL, KNOB_SRC_DEFAULT, 0, {0}, 0,
-      .default_note = "env OPENPETE_TEXPACK_DIR, else assets/textures next to the executable",
+      .default_note = "env OPENPETE_TEXPACK_DIR, else assets/textures/<game> next to the executable",
       .help_arg = "PATH", .help_order = 360,
       .help_text = "directory of HD texture-replacement PNGs (default: env OPENPETE_TEXPACK_DIR,\n"
-          "else <exe>/assets/textures/). Native renderer only." },
+          "else <exe>/assets/textures/<game>/). Native renderer only." },
 
     { "controller_db", "Controller DB", "Paths", "--controller-db", "OPENPETE_CONTROLLER_DB",
       "Extra SDL controller-mapping database, loaded after the shipped "

@@ -12,16 +12,24 @@ textures.
 
 ## Installing a pack
 
-Copy the pack's PNG files into `assets/textures/` in your data directory:
+Copy the pack's PNG files into `assets/textures/<game>/` in your data
+directory, where `<game>` is `spyro-1`, `spyro-2` or `spyro-3`:
 
 === "Windows"
 
-    `<install folder>\assets\textures\`
+    `<install folder>\assets\textures\<game>\`
 
 === "Linux"
 
-    `~/.local/share/openpete/assets/textures/`
-    (`$XDG_DATA_HOME/openpete/assets/textures/` when `XDG_DATA_HOME` is set)
+    `~/.local/share/openpete/assets/textures/<game>/`
+    (`$XDG_DATA_HOME/openpete/assets/textures/<game>/` when `XDG_DATA_HOME`
+    is set)
+
+Each game reads its own folder only: a file name can stand for a different
+texture in another game. Spyro 1 also reads the files directly in
+`assets/textures/`, where packs made before the per-game folders were
+placed; a file in `assets/textures/spyro-1/` wins over one of the same name
+there.
 
 A pack published as a mod installs as a mod instead
 ([Mods](mods.md)). A pack covers what it covers: a texture without a
@@ -32,14 +40,15 @@ starts, so a pack added while the game runs appears on the next start.
 
 Lowest first:
 
-1. `assets/textures/` next to the program (what a release ships).
-2. `assets/textures/` in your data directory.
+1. `assets/textures/<game>/` next to the program (what a release ships).
+2. `assets/textures/<game>/` in your data directory.
 3. Each enabled mod's `assets/textures/`, later mods in load order over
    earlier ones.
 
 `--texpack-dir DIR`<!-- id: flag:--texpack-dir --> (config key
 `texpack_dir`, variable `OPENPETE_TEXPACK_DIR`) replaces the first two
-with one folder; mods still apply on top of it.
+with one folder, read as given on every game; mods still apply on top of
+it.
 
 The log line `[texpack] replacement pack active: N entries` reports how many
 replacements were found.
@@ -53,7 +62,7 @@ original texture, so the way to start is to dump the originals:
    and play through the areas to cover. Every texture drawn is written
    there once, under its name.
 2. Edit or upscale the PNGs at any resolution. Keep each file name.
-3. Copy the edited files into `assets/textures/`.
+3. Copy the edited files into `assets/textures/<game>/`.
 
 The variable can be set in [`openpete.toml`](config-file.md) on any
 platform; remove the line when the dump is done:
