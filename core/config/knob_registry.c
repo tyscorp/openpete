@@ -32,6 +32,7 @@
 #include "openpete_keymap.h"
 #include "openpete_bugreport.h"
 #include "openpete_launcher.h"
+#include "openpete_game_runtime.h"  /* volume_presets */
 #include "openpete_mods.h"
 #include "openpete_record.h"
 #include "openpete_rewind.h"
@@ -802,6 +803,17 @@ static int padunf_set(knob_desc_t *k, double v) { (void)k; openpete_host_input_s
 static double vibration_get(const knob_desc_t *k) { (void)k; return (double)openpete_get_vibration(); }
 /** @brief Request rumble strength `v`, truncated to int; the runtime clamps it. */
 static int vibration_set(knob_desc_t *k, double v) { (void)k; openpete_set_vibration((int)v); return 0; }
+
+/** @brief 1 when the --sfx/--music rows are shown: no game is registered yet, or the game applies the presets.
+ *
+ * The presets drive a game's own volume sliders, so on a game whose
+ * descriptor leaves volume_presets 0 the rows change nothing and are left
+ * out of the overlay; the flags and config keys stay accepted. */
+static int volume_preset_visible(const knob_desc_t *k) {
+    (void)k;
+    const openpete_game_runtime_t *rt = openpete_game_runtime();
+    return !rt->identity || rt->volume_presets != 0;
+}
 
 /* ---- Recording ---- */
 
@@ -2011,6 +2023,7 @@ static const knob_desc_t g_builtin[] = {
       "slider in the game's options menu.",
       KNOB_INT, KNOB_LIVE, NULL, 0, -1, 10,
       sfxvol_get, sfxvol_set, NULL, NULL, KNOB_SRC_DEFAULT, 0, {0}, 0,
+      .visible = volume_preset_visible,
       .replay = KNOB_REPLAY_HOST, .effect = KNOB_EFFECT_GAMEPLAY,
       .def_str = "-1",
       .help_arg = "N", .help_order = 480,
@@ -2024,6 +2037,7 @@ static const knob_desc_t g_builtin[] = {
       "on Spyro 2/3. -1 leaves it alone. Same stamping rules as the SFX row.",
       KNOB_INT, KNOB_LIVE, NULL, 0, -1, 10,
       musicvol_get, musicvol_set, NULL, NULL, KNOB_SRC_DEFAULT, 0, {0}, 0,
+      .visible = volume_preset_visible,
       .replay = KNOB_REPLAY_HOST, .effect = KNOB_EFFECT_GAMEPLAY,
       .def_str = "-1",
       .help_arg = "N", .help_order = 490,

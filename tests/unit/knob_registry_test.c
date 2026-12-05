@@ -14,6 +14,7 @@
 #include "openpete_config.h"
 #include "openpete_fillpick.h"
 #include "openpete_mods.h"
+#include "openpete_game_runtime.h"
 #include "../../core/config/config_schema.h"
 
 #include <math.h>
@@ -193,6 +194,9 @@ void   openpete_fillpick_undo(void)            { }
 int    openpete_fillpick_get(openpete_fillpick_hit *out) { (void)out; return 0; }
 int    openpete_fillpick_count(void)           { return 0; }
 int    openpete_mods_custom_count(void)        { return 0; }
+static const openpete_game_runtime_t k_test_runtime = { 0 };
+/** @brief Game runtime stub: no game registered. */
+const openpete_game_runtime_t* openpete_game_runtime(void) { return &k_test_runtime; }
 int    openpete_mods_custom_info(int i, openpete_mods_custom_info_t *out) { (void)i; (void)out; return 0; }
 int    openpete_mods_custom_warp(int i)        { (void)i; return 0; }
 void   openpete_mods_custom_set_mode(int i, int r) { (void)i; (void)r; }

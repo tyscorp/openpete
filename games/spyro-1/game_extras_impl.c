@@ -915,6 +915,7 @@ const openpete_game_runtime_t spyro1_game_runtime = {
     .resolve_cutscene_arg = spyro1_cutscene_resolve,
     .validate_cheats_arg  = spyro1_cheats_validate,
     .surface              = spyro1_surface,
+    .volume_presets       = 1,
     .features             = &spyro1_feature_list,
     .host                 = &k_host,
     .psyq                 = &spyro1_psyq_hooks,

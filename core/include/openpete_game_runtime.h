@@ -104,6 +104,10 @@ typedef struct openpete_game_runtime {
     void (*surface)(struct openpete_surface_sink* sink);
 
     /* Host feature sets. */
+    /* 1: the game applies the --sfx and --music presets
+     * (openpete_get_{sfx,music}_volume) to its own volume sliders; 0: the
+     * presets have no effect and the dev overlay hides their rows. */
+    int volume_presets;
     const openpete_feature_list_t* features;   /* NULL: no modules */
     const struct game_host_desc*   host;       /* the shared host TUs' tables */
     const struct psyq_game_hooks*  psyq;       /* NULL: every PSYQ hook inert */

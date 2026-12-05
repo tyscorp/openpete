@@ -6,8 +6,9 @@ and mute everything.
 
 !!! note "Spyro 2 and Spyro 3"
     `--sfx` and `--music` preset only Spyro the Dragon's sliders. On Spyro 2
-    and Spyro 3 they are accepted and have no effect; set the volume in the
-    game's own options menu. `--mute` works on every game.
+    and Spyro 3 they are accepted and have no effect, and the dev overlay
+    shows no volume rows; set the volume in the game's own options menu.
+    `--mute` works on every game.
 
 | Flag | Config key | Values | Default |
 | --- | --- | --- | --- |
@@ -36,8 +37,8 @@ sfx   = 7
 game's sliders. The [dev overlay](../help/glossary.md#dev-overlay)'s **Audio** section, on the **Settings** tab, toggles mute and sets
 both presets while the game runs: each volume row's **Override** checkbox
 turns its preset on, with a slider from 0 to 10 beside it, and off leaves
-the game's slider alone. The volume rows show on every game and apply on
-Spyro the Dragon only.
+the game's slider alone. On Spyro 2 and Spyro 3 the section holds the
+mute row only.
 
 Audio is also silent while the game is paused (++f7++) and while
 `--skip-to-level` [fast-forwards](../help/glossary.md#fast-forward) to a level, and returns to the mute setting
