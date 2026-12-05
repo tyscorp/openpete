@@ -1,5 +1,6 @@
 #include "sfx_pack.h"
 #include "openpete_env_rows.h"
+#include "game_extras.h"  /* game_get_id */
 #include "sfx_ident.h"
 
 #include <SDL3/SDL.h>
@@ -333,7 +334,7 @@ static int SDLCALL sfx_decode_worker(void* ud)
             continue;
         }
         SDL_UnlockMutex(s_mx);
-        sp_pcm r;
+        sp_pcm r = { 0 };
         const int ok = decode_file(path, &r);
         SDL_LockMutex(s_mx);
         worker_publish(path, mtime, size, ok, &r);
@@ -486,15 +487,56 @@ static void add_root_source(int r)
     scan_dir(si);
 }
 
+/* The game that reads the shared default folder's own files as well as its
+ * per-game subfolder: its packs predate the per-game folders. A symbolic
+ * name (`sound_0x3d.wav`) names a SoundTable slot, and slot numbers mean
+ * different sounds in each game, so no other game reads the shared files. */
+#define SP_SHARED_FOLDER_GAME "spyro-1"
+
+/** @brief Append directory dir as an unowned source labelled label and scan it.
+ * @param dir The directory; a missing one adds a source with no entries.
+ * @param label The source's log label. */
+static void add_dir_source(const char* dir, const char* label)
+{
+    sp_source* src = src_push();
+    if (!src) return;
+    snprintf(src->dir, sizeof src->dir, "%s", dir);
+    snprintf(src->label, sizeof src->label, "%s", label);
+    scan_dir(src_count() - 1);
+}
+
+/** @brief Append a default pack folder's sources for the running game and scan them.
+ *
+ * Adds `<folder>/<game id>`, preceded by `<folder>` itself when the game is
+ * SP_SHARED_FOLDER_GAME, so the per-game file wins a tie between the two.
+ * A run with no registered game adds nothing.
+ * @param folder The default folder (`assets/sfx` beside the executable or in the data directory).
+ * @param label The sources' log label. */
+static void add_game_sources(const char* folder, const char* label)
+{
+    const char* game = game_get_id();
+    char dir[sizeof(((sp_source*)0)->dir)];
+    if (!game || !game[0]) return;
+    if (strcmp(game, SP_SHARED_FOLDER_GAME) == 0) add_dir_source(folder, label);
+    if (snprintf(dir, sizeof dir, "%s/%s", folder, game) >= (int)sizeof dir) {
+        OPL_WARN_F("sfxpack", "%s/%s: path exceeds %zu bytes - skipped",
+                   folder, game, sizeof dir - 1);
+        return;
+    }
+    add_dir_source(dir, label);
+}
+
 /** @brief Rebuild the source table and refresh the entry table from the directories.
  *
  * Drops file entries whose file no longer stats and keeps code-registered
- * entries. Sources are then re-added in a fixed order: the base directory
- * (the dir override, else OPENPETE_SFXPACK_DIR, else `assets/sfx` beside
- * the executable), the user data `assets/sfx` unless an override or the
- * variable named the base, then one per mod asset root. Each is scanned,
- * which keeps the PCM of unchanged files. Records the root count seen and
- * the census file count. Caller holds s_mx once the lock exists. */
+ * entries. Sources are then re-added in a fixed order: the dir override or
+ * OPENPETE_SFXPACK_DIR as one folder when either is set; otherwise the
+ * default folders, `assets/sfx` beside the executable then `assets/sfx` in
+ * the user data directory, each read through add_game_sources; then one per
+ * mod asset root. Each is scanned, which keeps the PCM of unchanged files.
+ * The running game is fixed for the process, so every rescan rebuilds the
+ * same sources in the same order. Records the root count seen and the census
+ * file count. Caller holds s_mx once the lock exists. */
 static void rescan(void)
 {
     /* Entries whose file vanished are dropped; the rest keep their PCM.
@@ -512,29 +554,20 @@ static void rescan(void)
      * index a surviving entry carries still names its source. */
     mod_fvec_clear(&s_srcs);
     const char* env = op_envrow_get("OPENPETE_SFXPACK_DIR");
-    char base[512];
-    if (s_dir_override[0]) snprintf(base, sizeof base, "%s", s_dir_override);
-    else if (env && *env) snprintf(base, sizeof base, "%s", env);
+    if (s_dir_override[0]) add_dir_source(s_dir_override, "base pack");
+    else if (env && *env) add_dir_source(env, "base pack");
     else {
         const char* bp = SDL_GetBasePath();
+        char base[sizeof(((sp_source*)0)->dir)];
         snprintf(base, sizeof base, "%sassets/sfx", bp ? bp : "./");
-    }
-    sp_source* base_src = src_push();
-    if (!base_src) return;
-    snprintf(base_src->dir, sizeof base_src->dir, "%s", base);
-    snprintf(base_src->label, sizeof base_src->label, "base pack");
-    scan_dir(0);
-    if (!s_dir_override[0] && !(env && *env)) {
+        add_game_sources(base, "base pack");
         /* openpete_paths_data_dir fails when the path does not fit, so sizing
          * `user` short of a source dir by "/sfx" keeps the joined path whole. */
         char user[sizeof(((sp_source*)0)->dir) - (sizeof "/sfx" - 1)];
         if (openpete_paths_data_dir("assets", user, sizeof user, 0) == 0) {
-            sp_source* us = src_push();
-            if (us) {
-                snprintf(us->dir, sizeof us->dir, "%s/sfx", user);
-                snprintf(us->label, sizeof us->label, "user pack");
-                scan_dir(src_count() - 1);
-            }
+            char sfx[sizeof(((sp_source*)0)->dir)];
+            snprintf(sfx, sizeof sfx, "%s/sfx", user);
+            add_game_sources(sfx, "user pack");
         }
     }
     int n_roots = openpete_mods_asset_root_count();

@@ -28,6 +28,8 @@ const char* openpete_mods_asset_root(int i, const char** owner) { (void)i; if (o
 int openpete_paths_data_dir(const char* leaf, char* out, size_t cap, int create) {
     (void)leaf; (void)out; (void)cap; (void)create; return -1;
 }
+/** @brief Game identity stub: no game registered. */
+const char* game_get_id(void) { return ""; }
 int openpete_speculative;
 
 /** @brief Store a little-endian word. */

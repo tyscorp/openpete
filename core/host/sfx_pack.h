@@ -1,8 +1,10 @@
 /* sfx_pack - drop-in sound-effect replacement, the texture pack's twin.
  *
- * Sources (later wins): the base dir (`--sfxpack-dir` / OPENPETE_SFXPACK_DIR
- * / <exe>/assets/sfx), the user's data-dir assets/sfx, then one source
- * per enabled mod asset root (<root>/sfx) in enabled order. Files are
+ * Sources (later wins): `--sfxpack-dir` or OPENPETE_SFXPACK_DIR as one
+ * folder, else the default folders <exe>/assets/sfx and the user's
+ * data-dir assets/sfx, each read as its `<game id>/` subfolder (preceded
+ * by the folder itself on Spyro 1); then one source per enabled mod asset
+ * root (<root>/sfx) in enabled order. Files are
  * named by identity (core/host/sfx_ident.h); `own/` is not scanned.
  *
  * Substitution happens inside PsyCross at the voice's PCM upload
@@ -40,9 +42,10 @@ void sfx_pack_init(void);
  * worker starts again and the override callback decodes on first use.
  * Safe to call more than once. */
 void sfx_pack_shutdown(void);
-/** @brief Name the base sfx directory in place of OPENPETE_SFXPACK_DIR and `assets/sfx`.
+/** @brief Name the base sfx directory in place of OPENPETE_SFXPACK_DIR and the default folders.
  *
- * Also suppresses the user data directory source. Read at each rescan,
+ * The directory is read as given, with no per-game subfolder, and the
+ * user data directory source is suppressed. Read at each rescan,
  * so it is set before sfx_pack_init.
  * @param dir Directory path; NULL or "" clears the override. */
 void sfx_pack_set_dir_override(const char* dir);

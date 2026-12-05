@@ -2221,10 +2221,10 @@ static const knob_desc_t g_builtin[] = {
       "Drop-in sound-effect WAV directory (rescanned at every level load).",
       KNOB_STRING, KNOB_RESTART_ONLY, NULL, 0, 0, 0,
       NULL, NULL, optstr_get_str, NULL, KNOB_SRC_DEFAULT, 0, {0}, 0,
-      .default_note = "env OPENPETE_SFXPACK_DIR, else assets/sfx next to the executable",
+      .default_note = "env OPENPETE_SFXPACK_DIR, else assets/sfx/<game> next to the executable",
       .help_arg = "PATH", .help_order = 350,
       .help_text = "directory of drop-in sound-effect WAVs named by sound-effect id\n"
-          "(default: env OPENPETE_SFXPACK_DIR, else assets/sfx next to the exe)" },
+          "(default: env OPENPETE_SFXPACK_DIR, else assets/sfx/<game> next to the exe)" },
 
     { "mods_dir", "Mods dir", "Paths", "--mods-dir", "OPENPETE_MODS_DIR",
       "Mods root (mod.toml subdirs; load order via enabled.txt).",
