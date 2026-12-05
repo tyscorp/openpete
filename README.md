@@ -18,8 +18,6 @@ live preview.
 - [Developer](docs/src/developer/README.md) - architecture,
   [building](docs/src/developer/building.md), unattended runs, the oracle,
   and the recompiler and renderer notes.
-- [Spyro](docs/src/spyro/index.md) - the game's level format and code
-  overlays.
 
 ## Building
 

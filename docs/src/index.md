@@ -5,4 +5,3 @@
   openpete SDK.
 - [Developer](developer/README.md) - working on openpete: architecture,
   building, gates, recompiler and renderer notes.
-- [Spyro](spyro/index.md) - the game's level format and code overlays.

@@ -359,18 +359,6 @@ sound, draw, and configuration. `tools/gen_mod_sdk.py` generates the
 distributable SDK. The shipped mods are under `mods/`; author documentation
 is the [Modding section](../modding/index.md), source `docs/src/modding/`.
 
-## Level data
-
-How Spyro 1 stores, loads, and runs its levels, reverse-engineered from the
-matching decomp's loader and cross-checked against SpyroEdit:
-
-- [`level-format.md`](../spyro/level-format.md) - on-disc WAD layout, the length-prefixed component
-  container format, the environment and scene parsers, and the geometry,
-  texture, collision, and object (moby) interiors.
-- [`level-overlays.md`](../spyro/level-overlays.md) - per-level code overlays, how they bind to data via
-  the `SetOverlayPointers` callback slots, and how openpete recompiles
-  same-address overlays into co-resident C.
-
 ## Function comments
 
 Every function in `core/` and `games/` carries a doxygen comment (`/** */`,

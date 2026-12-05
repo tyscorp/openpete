@@ -22,18 +22,6 @@ entry point.
   third-party code, what the repository holds of the oracle reference, and
   the code rebuilt from measurements of it.
 
-## Level data
-
-The level notes are in the Spyro section.
-
-- [`level-format.md`](../spyro/level-format.md) - on-disc WAD layout, the
-  length-prefixed component container, and the decoded interiors of
-  environment sectors, faces, textures, collision, and moby instances.
-- [`level-overlays.md`](../spyro/level-overlays.md) - per-level code overlays: the
-  shared `0x8007AA38` window, the id word, the `SetOverlayPointers` callback
-  slots, and how the 37 same-address overlays are recompiled into
-  co-resident C.
-
 ## Modding
 
 - [Modding](../modding/index.md) - the mod-author section of this site
