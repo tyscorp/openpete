@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=OpenPete
-GenericName=Spyro the Dragon
-Comment=Play your own Spyro the Dragon disc, recompiled for your PC
+GenericName=Spyro trilogy
+Comment=Play your own Spyro the Dragon, Spyro 2 or Spyro 3 disc, recompiled for your PC
 Exec=openpete %f
 Icon=com.openpete.OpenPete
 Terminal=false

@@ -2005,28 +2005,30 @@ static const knob_desc_t g_builtin[] = {
       .help_text = "mute all audio at the OpenAL layer (default {def} = audio on; on|off also accepted)" },
 
     { "sfx", "SFX volume", "Audio", "--sfx", NULL,
-      "Preset the game's own SOUND EFFECTS slider, 0 (OFF) to 10 (max); "
-      "-1 leaves it alone. Stamped at a tick boundary and re-stamped over "
-      "the title screen / save-file load, until the player moves that "
+      "Preset Spyro 1's own SOUND EFFECTS slider, 0 (OFF) to 10 (max); no "
+      "effect on Spyro 2/3. -1 leaves it alone. Stamped at a tick boundary "
+      "and re-stamped over the title screen / save-file load, until the player moves that "
       "slider in the game's options menu.",
       KNOB_INT, KNOB_LIVE, NULL, 0, -1, 10,
       sfxvol_get, sfxvol_set, NULL, NULL, KNOB_SRC_DEFAULT, 0, {0}, 0,
       .replay = KNOB_REPLAY_HOST, .effect = KNOB_EFFECT_GAMEPLAY,
       .def_str = "-1",
       .help_arg = "N", .help_order = 480,
-      .help_text = "preset the game's SOUND EFFECTS slider: 0 (OFF) .. 10 (max), or on|off.\n"
-          "Survives the title screen and a save-file load; the game's own options\n"
-          "menu takes it back the moment you move that slider. -1 = don't preset" },
+      .help_text = "preset Spyro 1's SOUND EFFECTS slider: 0 (OFF) .. 10 (max), or on|off.\n"
+          "No effect on Spyro 2/3. Survives the title screen and a save-file load;\n"
+          "the game's own options menu takes it back the moment you move that\n"
+          "slider. -1 = don't preset" },
 
     { "music", "Music volume", "Audio", "--music", NULL,
-      "Preset the game's own MUSIC slider, 0 (OFF) to 10 (max); -1 leaves "
-      "it alone. Same stamping rules as the SFX row.",
+      "Preset Spyro 1's own MUSIC slider, 0 (OFF) to 10 (max); no effect "
+      "on Spyro 2/3. -1 leaves it alone. Same stamping rules as the SFX row.",
       KNOB_INT, KNOB_LIVE, NULL, 0, -1, 10,
       musicvol_get, musicvol_set, NULL, NULL, KNOB_SRC_DEFAULT, 0, {0}, 0,
       .replay = KNOB_REPLAY_HOST, .effect = KNOB_EFFECT_GAMEPLAY,
       .def_str = "-1",
       .help_arg = "N", .help_order = 490,
-      .help_text = "preset the game's MUSIC slider, same scale and rules as --sfx" },
+      .help_text = "preset Spyro 1's MUSIC slider (no effect on Spyro 2/3),\n"
+          "same scale and rules as --sfx" },
 
     /* -------- Input -------- */
     { "vibration", "Vibration", "Input", "--vibration", "OPENPETE_VIBRATION",
@@ -2135,8 +2137,9 @@ static const knob_desc_t g_builtin[] = {
       NULL, NULL, optstr_get_str, NULL, KNOB_SRC_DEFAULT, 0, {0}, 0,
       .default_note = "none: the launcher's pick from the game library",
       .help_arg = "PATH", .help_order = 10,
-      .help_text = "disc image: the .cue, or the .bin/.img/.iso itself. A cue\n"
-          "whose FILE line names a missing bin falls back to the cue's\n"
+      .help_text = "disc image: the .cue, or the .bin/.img/.iso itself, of\n"
+          "raw 2352-byte sectors (no .chd, .pbp or 2048-byte .iso).\n"
+          "A cue whose FILE line names a missing bin falls back to the cue's\n"
           "own basename and then to the lone .bin beside it." },
 
     { "disc_cache", "Disc cache", "Paths", "--disc-cache", "OPENPETE_DISC_CACHE",
@@ -2295,8 +2298,9 @@ static const knob_desc_t g_builtin[] = {
       .default_note = "none",
       .cli_only = 1,
       .help_arg = "PATH", .help_order = 20,
-      .help_text = "copy a disc image (.cue/.bin) into the library\n"
-          "next to the exe and boot it; later runs need no\n"
+      .help_text = "copy a disc image (.cue, or a .bin/.img/.iso of raw\n"
+          "2352-byte sectors) into the library next to the exe\n"
+          "and boot it; later runs need no\n"
           "--disc at all (the original file can be deleted)" },
 
     { "game", "Game", "Paths", "--game", NULL,

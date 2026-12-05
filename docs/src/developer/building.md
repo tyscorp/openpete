@@ -20,7 +20,7 @@ the console BIOS; each is your own copy, given to the wrapper as follows:
 
 | Input | Needed by | Where |
 |-------|-----------|-------|
-| PSYQ SDK headers, 4.0 (Spyro 1) or 4.7 (Spyro 2) | `decomp spyro-1`, `decomp spyro-2` | `OPENPETE_PSYQ_INCLUDE=<directory of the headers>`; the wrapper copies its files into `games/<game>/<game>/psyq/include`, keeping files already there (Spyro 3 tracks its one header) |
+| PSYQ SDK headers, 4.0 (Spyro 1) or 4.7 (Spyro 2) | `decomp spyro-1`, `decomp spyro-2` | `OPENPETE_PSYQ_INCLUDE=<directory of the headers>`; the wrapper copies its files into `games/<game>/<game>/psyq/include`, keeping files already there (Spyro 3 tracks the two headers it includes) |
 | The disc image (`.cue` + `.bin`) | `game <game>` | `games/<game>/<game>/build/` (the name is the basename of `DISC` in `games/<game>/oracle.conf`), or the directory `OPENPETE_DISC_DIR` names; mounted read-only |
 | The SCPH-1001 BIOS | `game <game> --oracle` | `.tools/pcsx-redux/scph1001.bin`, or the file `OPENPETE_BIOS` names; mounted read-only at that path, the one `scripts/setup_duckstation.sh` reads |
 
@@ -356,8 +356,8 @@ level overlays) and `build/psx.map` (symbol addresses). Its prerequisites:
   `games/<game>/<game>/psyq/include` (gitignored in the Spyro 1 and Spyro 2
   decomps). The SDK is Sony proprietary; neither this project nor the
   decompilations distribute it. Spyro 2 builds against the 4.7 headers. The
-  Spyro 3 decomp tracks the one PSYQ header its sources include,
-  `psyq/include/libgpu.h`. `scripts/setup.sh` checks for the Spyro 1 and
+  Spyro 3 decomp tracks the two PSYQ headers its sources include,
+  `psyq/include/libgpu.h` and `psyq/include/libspu.h`. `scripts/setup.sh` checks for the Spyro 1 and
   Spyro 2 headers and states the expected layout. The Spyro 1 decomp
   tracks its assembly and data, and its build reads no disc.
 
@@ -714,8 +714,9 @@ build of every section, the release-commit and docs-coverage checks, the
 leak scan, signing, and the Windows first-boot e2e with the oracle.
 
 Extract the archive anywhere and run the exe with no arguments; a bare path
-to a `.cue/.bin/.img/.iso/.chd/.pbp` means `--ingest`, which copies the disc
-into the library, after which the exe recompiles the module and plays.
+to a `.cue`, or to a `.bin/.img/.iso` of raw 2352-byte sectors, means
+`--ingest`, which copies the disc into the library (a `.chd` or `.pbp` is
+refused), after which the exe recompiles the module and plays.
 `scripts/check_dist_first_boot.sh --all-shipped` checks that whole path
 end-to-end against the 20k hardware oracle for every game of
 `games/shipped.toml` (`--game ID` for one; a run naming neither is refused),

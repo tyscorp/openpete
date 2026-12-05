@@ -4,12 +4,13 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <name>OpenPete</name>
-  <summary>Play your own Spyro the Dragon disc, recompiled for your PC</summary>
+  <summary>Play your own Spyro trilogy discs, recompiled for your PC</summary>
   <description>
     <p>
-      OpenPete plays Spyro the Dragon (PlayStation, 1998) natively on a PC -
-      widescreen, high framerate, HD texture packs - while keeping gameplay
-      bit-identical to original PlayStation hardware.
+      OpenPete plays the PlayStation Spyro trilogy natively on a PC: Spyro the
+      Dragon (1998), Spyro 2: Ripto's Rage! (1999) and Spyro: Year of the
+      Dragon (2000). It adds widescreen, high framerate and HD texture packs
+      while keeping gameplay bit-identical to original PlayStation hardware.
     </p>
     <p>
       No game content is shipped. On first run OpenPete reads a disc image you

@@ -35,10 +35,18 @@ scripts/container.sh game spyro-1              # recompile, build, boot check
 scripts/container.sh windows spyro-1           # the Windows cross build
 ```
 
-A game build needs your own copy of the PSYQ SDK headers (4.0; Spyro 2:
-4.7) for its decompilation and a disc image of your own copy of the
-original disc (NTSC-U, SCUS-94228; described under
-[Disc image](docs/src/developer/building.md#disc-image)).
+The same commands build `spyro-2` and `spyro-3`. Each game needs inputs
+the project does not distribute:
+
+| Game | PSYQ SDK headers (decompilation) | Disc image (`.cue` + `.bin`, NTSC-U) |
+| --- | --- | --- |
+| `spyro-1` | your own copy, version 4.0 | Spyro the Dragon, `SCUS-94228.cue` |
+| `spyro-2` | your own copy, version 4.7 | Spyro 2: Ripto's Rage!, `SCUS-94425.cue` |
+| `spyro-3` | none: the decompilation tracks the two it includes | Spyro: Year of the Dragon, `SCUS-94467.cue` |
+
+The disc image is a raw dump of your own copy of the original disc,
+placed in `games/<game>/<game>/build/` under the name above (described
+under [Disc image](docs/src/developer/building.md#disc-image)).
 [Building](docs/src/developer/building.md) lists where each input goes, the
 native build and its prerequisites, the presets and each gate's container
 form.

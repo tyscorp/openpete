@@ -480,7 +480,9 @@ static char* build_bk2_record_args(int argc, char** argv) {
  * The extension must be .cue, .bin, .img, .iso, .chd or .pbp, compared
  * case-insensitively, and the file must open for reading. Both tests are
  * required: an existence check alone would take a mistyped path, and an
- * extension check alone would take a mistyped flag value.
+ * extension check alone would take a mistyped flag value. A .chd or .pbp
+ * matches so that --ingest refuses it with its own message; the ingest
+ * reads only a .cue or a .bin/.img/.iso of raw 2352-byte sectors.
  * @param a The argument. */
 static int arg_is_disc_image(const char* a) {
     const char* dot = strrchr(a, '.');
@@ -590,7 +592,8 @@ static const openpete_help_only_t k_help_only[] = {
     { "--dump-sfx-pack",                     KNOB_FLAG_ARG_REQUIRED, NULL, "debug",    NULL,
       "DIR", 80,
       "write every game sound on --disc as a content-named WAV\n"
-      "(+ index.txt) into DIR and exit: the sfx pack census" },
+      "(+ index.txt) into DIR and exit: the sfx pack census.\n"
+      "Spyro 1 only; refused on Spyro 2/3" },
     { "--dump-sfx-wads",                     KNOB_FLAG_ARG_REQUIRED, NULL, "debug",    NULL,
       "A.wad,B.wad", 90,
       "also walk these custom-level Data files (a [[level]]\n"
@@ -908,8 +911,10 @@ static void print_help(const char* display_name, const char* argv0,
     fprintf(stderr,
         "OpenPete %s\n"
         "Usage: %s [options] [DISC-IMAGE]\n"
-        "  A bare path to a .cue/.bin/.img/.iso/.chd/.pbp means --ingest, so opening a\n"
-        "  disc image from a file manager or dragging it onto the program just works.\n"
+        "  A bare path to a disc image means --ingest, so opening a disc image from a\n"
+        "  file manager or dragging it onto the program just works. The image is a .cue,\n"
+        "  or a .bin/.img/.iso of raw 2352-byte sectors; a 2048-byte-sector .iso, a .chd\n"
+        "  and a .pbp are refused (convert them to .bin/.cue).\n"
         "  An 'openpete.toml' next to the executable and one in your config dir supply\n"
         "  persistent settings, in layers: global < [game.ID] < [disc.SERIAL] < [disc.SHA]\n"
         "  < [saved] < environment < bk2 sidecar < the flags you type. Inside a layer,\n"

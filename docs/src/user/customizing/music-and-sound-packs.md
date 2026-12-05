@@ -67,7 +67,9 @@ original sounds, so start from a dump:
    It reads the most recently played disc in your [library](../help/glossary.md#library), or the image
    named by `--disc`. The folder receives one WAV per distinct sound and an
    `index.txt` listing each sound's original duration. The program exits
-   when done; no window opens.
+   when done; no window opens. The dump exists for Spyro 1 only: on a
+   Spyro 2 or Spyro 3 disc the program prints `has no sfx census` and
+   exits with status 1.
 2. Edit or re-record the WAVs, keeping each file name.
 3. Copy the edited files into `assets/sfx/`.
 

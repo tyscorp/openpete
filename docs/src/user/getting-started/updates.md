@@ -10,8 +10,8 @@ downloads or installs anything itself.
 | --- | --- | --- |
 | **Check for updates** | No check has run yet | Checks now |
 | **Checking for updates...** | A check is running | Nothing |
-| **Up to date (v0.4.3)** | The last check found no newer release; the version is the one you are running | Checks again |
-| **Update available (v0.5.0)** | A newer release is out; the version is the newest one | Opens [openpete.com](https://openpete.com), where the download is |
+| **Up to date (v0.5.0)** | The last check found no newer release; the version is the one you are running | Checks again |
+| **Update available (v0.5.1)** | A newer release is out; the version is the newest one | Opens [openpete.com](https://openpete.com), where the download is |
 | **Failed to check for updates** | The last check could not reach the server, or the answer was not a version | Checks again |
 
 A found update keeps showing on later launches until you run that version

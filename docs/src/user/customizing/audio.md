@@ -33,10 +33,11 @@ sfx   = 7
 
 `--mute 1` silences all output: sound effects, music and
 [replacement music](music-and-sound-packs.md). It does not change the
-game's sliders. The [dev overlay](../help/glossary.md#dev-overlay)'s **Audio** rows, under **Gameplay**, toggle mute and set
+game's sliders. The [dev overlay](../help/glossary.md#dev-overlay)'s **Audio** section, on the **Settings** tab, toggles mute and sets
 both presets while the game runs: each volume row's **Override** checkbox
 turns its preset on, with a slider from 0 to 10 beside it, and off leaves
-the game's slider alone.
+the game's slider alone. The volume rows show on every game and apply on
+Spyro the Dragon only.
 
 Audio is also silent while the game is paused (++f7++) and while
 `--skip-to-level` [fast-forwards](../help/glossary.md#fast-forward) to a level, and returns to the mute setting
