@@ -12,6 +12,10 @@
  *   rename    op_atomic_rename of a finished `.part` stream (video).
  *   dir       op_atomic_replace_dir (mod install), including the restore of
  *             a tree left aside by a process stopped between its renames.
+ *   twin      two replacements of one target open at once in one process
+ *             (two link-pool threads writing one shader cache file): both
+ *             commit, the target holds the last commit's content whole, and
+ *             no temporary is left.
  * The run fails when no failure was injected (op_atomic_file_injected_count).
  */
 
@@ -226,6 +230,37 @@ static int case_dir(void) {
     return rc;
 }
 
+/** @brief Two replacements of one target open at once: each owns its temporary, both commit, the last commit lands whole, and the directory holds only the target.
+ *
+ * Opened A then B, written A then B, committed A then B: a temporary
+ * named by the process alone is shared, so B's open truncates A's file
+ * and B's rename finds no temporary.
+ * @return 0 on pass, 1 on failure. */
+static int case_twin(void) {
+    char path[700];
+    snprintf(path, sizeof path, "%s/shader.frag.link.spv", s_root);
+    if (put(path, kOld, sizeof kOld - 1) != 0) return fail("seeding the target failed");
+    op_atomic_file_t a, b;
+    int rc_a = -1, rc_b = -1;
+    const int open_a = op_atomic_file_open(&a, path), open_b = op_atomic_file_open(&b, path);
+    const int distinct = open_a == 0 && open_b == 0 && strcmp(a.tmp, b.tmp) != 0;
+    if (open_a == 0) fwrite(kOld, 1, sizeof kOld - 1, a.f);
+    if (open_b == 0) fwrite(kNew, 1, sizeof kNew - 1, b.f);
+    if (open_a == 0) rc_a = op_atomic_file_commit(&a);
+    if (open_b == 0) rc_b = op_atomic_file_commit(&b);
+    const int landed = holds(path, kNew, sizeof kNew - 1);
+    const int dir_n = dir_entries(s_root);
+    printf("twin     temporaries %s; commits rc=%d,%d; last %s, entries=%d\n",
+           distinct ? "distinct" : "SHARED", rc_a, rc_b, landed ? "landed whole" : "MISSING", dir_n);
+    int rc = 0;
+    if (!distinct) rc |= fail("twin: the two writers share a temporary");
+    if (rc_a != 0 || rc_b != 0) rc |= fail("twin: a commit failed");
+    if (!landed) rc |= fail("twin: the target does not hold the last commit whole");
+    if (dir_n != 1) rc |= fail("twin: a temporary was left beside the target");
+    remove(path);
+    return rc;
+}
+
 int main(int argc, char** argv) {
     snprintf(s_root, sizeof s_root, "%s", argc > 1 ? argv[1] : "/tmp/atomic_write_test.d");
     char cmd[2 * sizeof s_root + 32];
@@ -239,6 +274,7 @@ int main(int argc, char** argv) {
     rc |= case_file("unsynced", "shot.png", w_unsynced);
     rc |= case_file("rename", "video.mkv", w_rename);
     rc |= case_dir();
+    rc |= case_twin();
     unsigned long total = op_atomic_file_injected_count();
     printf("failures injected: %lu\n", total);
     if (total == 0) rc |= fail("VACUOUS: no failure was injected");

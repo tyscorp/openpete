@@ -24,6 +24,9 @@
 
 /* Failures OPENPETE_WRITE_FAIL injected (op_atomic_file_injected_count). */
 static atomic_ulong s_injected;
+/* The serial of the next temporary this process opens: two writers of one
+ * target in one process (two threads) never share a temporary. */
+static atomic_uint s_tmp_serial;
 
 /** @brief Report whether OPENPETE_WRITE_FAIL names path, and the byte count the injected failure keeps.
  *
@@ -100,7 +103,7 @@ static BOOL move_replace(const wchar_t* wtmp, const wchar_t* wpath, const char* 
  * @return 0 on success, -1 on failure. */
 static int replace_target(const char* tmp, const char* path, unsigned flags) {
 #ifdef _WIN32
-    wchar_t wtmp[OP_ATOMIC_PATH_MAX + 24], wpath[OP_ATOMIC_PATH_MAX];
+    wchar_t wtmp[OP_ATOMIC_PATH_MAX + 32], wpath[OP_ATOMIC_PATH_MAX];
     if (!MultiByteToWideChar(CP_ACP, 0, tmp, -1, wtmp, (int)(sizeof wtmp / sizeof wtmp[0])) ||
         !MultiByteToWideChar(CP_ACP, 0, path, -1, wpath, (int)(sizeof wpath / sizeof wpath[0])))
         return -1;
@@ -152,7 +155,8 @@ int op_atomic_file_open_ex(op_atomic_file_t* af, const char* path, unsigned flag
         return -1;
     }
     snprintf(af->path, sizeof af->path, "%s", path);
-    snprintf(af->tmp, sizeof af->tmp, "%s.tmp-%d", path, (int)op_getpid());
+    snprintf(af->tmp, sizeof af->tmp, "%s.tmp-%d-%u", path, (int)op_getpid(),
+             atomic_fetch_add(&s_tmp_serial, 1u));
     af->f = fopen(af->tmp, "wb");
     if (!af->f) {
         if (!(flags & OP_ATOMIC_QUIET))

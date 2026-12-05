@@ -2,7 +2,9 @@
  * content, never a mix.
  *
  * The new content is written to a temporary file in the target's own
- * directory ("<path>.tmp-<pid>"), every write and the close are checked, the
+ * directory ("<path>.tmp-<pid>-<serial>", the serial unique within the
+ * process, so concurrent writers of one target each own a temporary and the
+ * last rename wins whole), every write and the close are checked, the
  * data is flushed to the device (fsync, or _commit on Windows), and the
  * temporary is then renamed over the target (rename on POSIX, MoveFileExW
  * with MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH on Windows,
@@ -47,7 +49,7 @@ extern "C" {
 typedef struct op_atomic_file {
     FILE* f;                            /* the temporary, open "wb" */
     char  path[OP_ATOMIC_PATH_MAX];     /* the target */
-    char  tmp[OP_ATOMIC_PATH_MAX + 24]; /* the temporary's path */
+    char  tmp[OP_ATOMIC_PATH_MAX + 32]; /* the temporary's path */
     unsigned flags;                     /* OP_ATOMIC_NOSYNC, OP_ATOMIC_QUIET or 0 */
 } op_atomic_file_t;
 

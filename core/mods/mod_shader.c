@@ -2406,12 +2406,16 @@ typedef struct {
     int*           handle;    /* the pending shaders, in material-table order */
     mod_shader_t** sh;
     int*           decided;   /* profiles decided, per shader */
+    int*           rep;       /* per shader, the index of the shader whose decision it takes: its own,
+                               * or an earlier twin's (link_shader_twin) */
+    int*           todo;      /* the shaders decided by a participant: each rep[i] == i, in table order */
     int            n;
+    int            n_todo;
     atomic_int     next;      /* the next shader to take */
     atomic_int     slots;     /* task link contexts taken */
     atomic_int     by_tasks;  /* shaders the tasks decided */
     atomic_int     refs;      /* the sync's thread plus each queued task */
-    int            done;      /* shaders decided, under mx */
+    int            done;      /* todo shaders decided, under mx */
     SDL_Mutex*     mx;
     SDL_Condition* cv;
     Uint64         t0;        /* the resolve's open, for the link trace */
@@ -2551,13 +2555,91 @@ static void link_pool_release(link_pool_job_t* j) {
     free(j->handle);
     free(j->sh);
     free(j->decided);
+    free(j->rep);
+    free(j->todo);
     free(j->trace);
     dep_memo_free(j->memo);
     free(j);
 }
 
+/** @brief Return whether a string is equal to another, NULL equal only to NULL. */
+static int link_str_eq(const char* a, const char* b) {
+    return a == b || (a && b && strcmp(a, b) == 0);
+}
+
+/** @brief Return whether two composition members, pending or decided, are equal in every field the compose reads. */
+static int link_member_equal(const openpete_mod_link_member_t* a, const openpete_mod_link_member_t* b) {
+    if (a->verdict != b->verdict || a->contract != b->contract || a->profile != b->profile ||
+        a->identity != b->identity || a->kills != b->kills || a->block_fields != b->block_fields ||
+        a->block_bytes != b->block_bytes)
+        return 0;
+    int nf = a->block_fields > 0 ? a->block_fields : 0;
+    if (nf > OPENPETE_MOD_LINK_FIELDS_MAX) nf = OPENPETE_MOD_LINK_FIELDS_MAX;
+    return strcmp(a->reason, b->reason) == 0 && memcmp(a->sha, b->sha, sizeof a->sha) == 0 &&
+           memcmp(a->block_offs, b->block_offs, (size_t)nf * sizeof a->block_offs[0]) == 0 &&
+           link_str_eq(a->text, b->text) && link_str_eq(a->exts, b->exts);
+}
+
+/** @brief Return whether two shaders decide the same composition members: the same owner, file and stage, and every member equal before the decision.
+ *
+ * A mod that names one fragment in several materials registers it once per
+ * material, and each registration is a separate shader. The decision reads
+ * only the owner, the source file under mod_dir/path, and the members, so
+ * twins decide equal members and write the same cache files.
+ * @param a A shader.
+ * @param b Another shader.
+ * @return 1 for twins, else 0. */
+static int link_shader_twin(const mod_shader_t* a, const mod_shader_t* b) {
+    if (a->owner != b->owner || a->stage != b->stage || a->link_n != b->link_n ||
+        strcmp(a->path, b->path) != 0 || strcmp(a->mod_dir, b->mod_dir) != 0)
+        return 0;
+    for (int p = 0; p < a->link_n; p++)
+        if (!link_member_equal(&a->link[p], &b->link[p])) return 0;
+    return 1;
+}
+
+/** @brief Copy a decided composition member, duplicating its text and extension lines.
+ *
+ * @param dst Receives the copy; its previous text is freed first.
+ * @param src The member.
+ * @return 0, or -1 on allocation failure with dst left pending and textless. */
+static int link_member_copy(openpete_mod_link_member_t* dst, const openpete_mod_link_member_t* src) {
+    openpete_mod_link_member_free(dst);
+    char* text = src->text ? strdup(src->text) : NULL;
+    char* exts = src->exts ? strdup(src->exts) : NULL;
+    if ((src->text && !text) || (src->exts && !exts)) {
+        free(text);
+        free(exts);
+        return -1;
+    }
+    *dst = *src;
+    dst->text = text;
+    dst->exts = exts;
+    return 0;
+}
+
+/** @brief Add a shader to a link pool job unless its handle is already there, as a todo shader or as the twin of one.
+ *
+ * @param j The job, with room for the shader.
+ * @param handle The shader's handle.
+ * @param sh The shader. */
+static void link_pool_job_add(link_pool_job_t* j, int handle, mod_shader_t* sh) {
+    for (int k = 0; k < j->n; k++)
+        if (j->handle[k] == handle) return;
+    int twin = -1;
+    for (int k = 0; k < j->n_todo && twin < 0; k++)
+        if (link_shader_twin(j->sh[j->todo[k]], sh)) twin = j->todo[k];
+    if (twin < 0) j->todo[j->n_todo++] = j->n;
+    j->rep[j->n] = twin < 0 ? j->n : twin;
+    j->handle[j->n] = handle;
+    j->sh[j->n++] = sh;
+}
+
 /** @brief Collect every live material's live fragment shader with a pending member, once each, in material-table order, into a new link pool job.
  *
+ * A shader whose twin (link_shader_twin) is already in the job takes the
+ * twin's decision (link_pool_copy_twins) instead of being decided, so
+ * each cache file is written by one participant.
  * @return The job, held once by the caller; NULL when no shader is pending
  *         or on allocation failure. */
 static link_pool_job_t* link_pool_job_new(void) {
@@ -2568,26 +2650,24 @@ static link_pool_job_t* link_pool_job_new(void) {
     j->handle = calloc((size_t)cap, sizeof(int));
     j->sh = calloc((size_t)cap, sizeof(mod_shader_t*));
     j->decided = calloc((size_t)cap, sizeof(int));
+    j->rep = calloc((size_t)cap, sizeof(int));
+    j->todo = calloc((size_t)cap, sizeof(int));
     j->mx = SDL_CreateMutex();
     j->cv = SDL_CreateCondition();
     j->memo = dep_memo_new();         /* NULL: each stamp check reads its files */
-    if (!j->handle || !j->sh || !j->decided || !j->mx || !j->cv) { link_pool_release(j); return NULL; }
+    if (!j->handle || !j->sh || !j->decided || !j->rep || !j->todo || !j->mx || !j->cv) { link_pool_release(j); return NULL; }
     for (int i = 0; i < cap; i++) {
         const mod_material_t* m = mod_mat_at(i);
         if (!m->live || m->frag < 0) continue;
         mod_shader_t* sh = shader_at(m->frag);
         if (!sh->live || !shader_link_pending(sh)) continue;
-        int dup = 0;
-        for (int k = 0; k < j->n; k++) dup |= j->handle[k] == m->frag;
-        if (dup) continue;
-        j->handle[j->n] = m->frag;
-        j->sh[j->n++] = sh;
+        link_pool_job_add(j, m->frag, sh);
     }
     if (j->n == 0) { link_pool_release(j); return NULL; }
     return j;
 }
 
-/** @brief Decide shaders of a link pool job until none is left to take.
+/** @brief Decide the todo shaders of a link pool job until none is left to take.
  *
  * @param j The job.
  * @param ctx The link context, or NULL for a pool task, which takes a
@@ -2595,7 +2675,8 @@ static link_pool_job_t* link_pool_job_new(void) {
  * @param task Nonzero for a pool task. */
 static void link_pool_take(link_pool_job_t* j, openpete_mod_link_ctx_t* ctx, int task) {
     int slotted = !task;
-    for (int i = atomic_fetch_add(&j->next, 1); i < j->n; i = atomic_fetch_add(&j->next, 1)) {
+    for (int k = atomic_fetch_add(&j->next, 1); k < j->n_todo; k = atomic_fetch_add(&j->next, 1)) {
+        const int i = j->todo[k];
         if (!slotted) {
             slotted = 1;
             ctx = link_task_ctx(atomic_fetch_add(&j->slots, 1));
@@ -2616,7 +2697,7 @@ static void link_pool_take(link_pool_job_t* j, openpete_mod_link_ctx_t* ctx, int
         }
         if (task) atomic_fetch_add(&j->by_tasks, 1);
         SDL_LockMutex(j->mx);
-        if (++j->done == j->n) SDL_SignalCondition(j->cv);
+        if (++j->done == j->n_todo) SDL_SignalCondition(j->cv);
         SDL_UnlockMutex(j->mx);
     }
 }
@@ -2632,24 +2713,6 @@ static void link_pool_task(void* tag) {
 static int link_verify_on(void) {
     const char* e = op_envrow_get("OPENPETE_MATERIAL_LINK_VERIFY");
     return e && *e && *e != '0';
-}
-
-/** @brief Return whether a string is equal to another, NULL equal only to NULL. */
-static int link_str_eq(const char* a, const char* b) {
-    return a == b || (a && b && strcmp(a, b) == 0);
-}
-
-/** @brief Return whether two decided composition members are equal in every field the compose reads. */
-static int link_member_equal(const openpete_mod_link_member_t* a, const openpete_mod_link_member_t* b) {
-    if (a->verdict != b->verdict || a->contract != b->contract || a->profile != b->profile ||
-        a->identity != b->identity || a->kills != b->kills || a->block_fields != b->block_fields ||
-        a->block_bytes != b->block_bytes)
-        return 0;
-    int nf = a->block_fields > 0 ? a->block_fields : 0;
-    if (nf > OPENPETE_MOD_LINK_FIELDS_MAX) nf = OPENPETE_MOD_LINK_FIELDS_MAX;
-    return strcmp(a->reason, b->reason) == 0 && memcmp(a->sha, b->sha, sizeof a->sha) == 0 &&
-           memcmp(a->block_offs, b->block_offs, (size_t)nf * sizeof a->block_offs[0]) == 0 &&
-           link_str_eq(a->text, b->text) && link_str_eq(a->exts, b->exts);
 }
 
 /** @brief Copy every shader of a link pool job before it is decided, for link_verify; NULL when verification is off or on allocation failure. */
@@ -2697,7 +2760,7 @@ static int link_trace_mode(void) {
     return e && *e ? atoi(e) : 0;
 }
 
-/** @brief Log one line per shader of a traced link pool job: thread, start and end from the resolve's open, and the us in each phase. */
+/** @brief Log one line per decided shader of a traced link pool job: thread, start and end from the resolve's open, and the us in each phase. */
 static void link_trace_log(const link_pool_job_t* j) {
     static const char* const k_ph[MOD_LT_N] = { "src", "key", "pre_setup", "pre_run", "pre_inc", "pre_del",
                                                 "header", "checks", "text", "cache", "stamp", "post",
@@ -2706,6 +2769,7 @@ static void link_trace_log(const link_pool_job_t* j) {
                                                 "io_read", "io_close", "n_files", "n_kb" };
     if (!j->trace) return;
     for (int i = 0; i < j->n; i++) {
+        if (j->rep[i] != i) continue;   /* a twin copies its decision: nothing traced */
         const link_trace_t* t = &j->trace[i];
         char buf[1024];
         int o = 0;
@@ -2718,12 +2782,12 @@ static void link_trace_log(const link_pool_job_t* j) {
     }
 }
 
-/** @brief Queue up to LINK_POOL_TASKS tasks on the link pool, one fewer than the job's shaders, each holding the job.
+/** @brief Queue up to LINK_POOL_TASKS tasks on the link pool, one fewer than the job's todo shaders, each holding the job.
  *
  * @return The tasks queued. */
 static int link_pool_queue(link_pool_job_t* j) {
     const openpete_mods_task_submit_fn submit = atomic_load(&s_link_submit);
-    const int want = link_trace_mode() == 2 ? 0 : j->n - 1 < LINK_POOL_TASKS ? j->n - 1 : LINK_POOL_TASKS;
+    const int want = link_trace_mode() == 2 ? 0 : j->n_todo - 1 < LINK_POOL_TASKS ? j->n_todo - 1 : LINK_POOL_TASKS;
     int tasks = 0;
     while (submit && tasks < want) {
         atomic_fetch_add(&j->refs, 1);
@@ -2733,11 +2797,42 @@ static int link_pool_queue(link_pool_job_t* j) {
     return tasks;
 }
 
+/** @brief Give each twin of a decided link pool job its representative's decided members, and log its verdicts as the representative's were logged.
+ *
+ * A member whose copy fails to allocate is decided from the twin's own
+ * files on the sync's link context, which by then finds every cache file
+ * the representative wrote.
+ * @param j The job, every todo shader decided.
+ * @return The twins copied. */
+static int link_pool_copy_twins(link_pool_job_t* j) {
+    int twins = 0;
+    for (int i = 0; i < j->n; i++) {
+        if (j->rep[i] == i) continue;
+        mod_shader_t* sh = j->sh[i];
+        const mod_shader_t* from = j->sh[j->rep[i]];
+        int copied = 1;
+        for (int p = 0; p < sh->link_n; p++) {
+            if (sh->link[p].verdict != OPENPETE_MOD_LINK_PENDING) continue;
+            copied &= link_member_copy(&sh->link[p], &from->link[p]) == 0;
+        }
+        j->decided[i] = j->decided[j->rep[i]];
+        if (!copied) {
+            (void)shader_link_decide_ctx(link_ctx(), sh);   /* decides and logs what stayed pending */
+            continue;
+        }
+        if (j->decided[i]) shader_link_log(sh->owner, sh->path, sh);
+        twins++;
+    }
+    return twins;
+}
+
 /** @brief Decide the composition verdict of every live material's fragment shader still pending its source checks, on the link pool and the calling thread, then copy each decided shader's verdicts onto its materials in material-table order.
  *
  * The decided state equals that of openpete_mods_shader_link_resolve run
  * on each shader in table order: each shader is decided once, from its own
- * files, and the materials are written only here, after every shader is. */
+ * files, or takes the decision of its twin (link_shader_twin), which the
+ * serial order would have found in the cache its twin wrote; the
+ * materials are written only here, after every shader is. */
 static void chain_resolve_pending_links(void) {
     const Uint64 t0 = SDL_GetTicksNS();  /* clock-guard: wall: resolve duration for the log */
     link_pool_job_t* j = link_pool_job_new();
@@ -2748,18 +2843,19 @@ static void chain_resolve_pending_links(void) {
     const int tasks = link_pool_queue(j);
     link_pool_take(j, link_ctx(), 0);
     SDL_LockMutex(j->mx);
-    while (j->done < j->n) SDL_WaitCondition(j->cv, j->mx);
+    while (j->done < j->n_todo) SDL_WaitCondition(j->cv, j->mx);
     SDL_UnlockMutex(j->mx);
+    const int twins = link_pool_copy_twins(j);
     int members = 0;
     for (int i = 0; i < j->n; i++) {
         members += j->decided[i];
         if (j->decided[i]) shader_link_to_materials(j->handle[i], j->sh[i]);
     }
     OPL_INFO_F("mods", "material composition: link resolve: %d shader(s), %d member(s) in %.3f ms wall on "
-               "thread %" PRIu64 "%s, %d pool task(s) queued, %d shader(s) decided by them", j->n, members,
+               "thread %" PRIu64 "%s, %d pool task(s) queued, %d shader(s) decided by them, %d twin(s) copied", j->n, members,
                (double)(SDL_GetTicksNS() - t0) / 1e6, (uint64_t)SDL_GetCurrentThreadID(),  /* clock-guard: wall: resolve duration for the log */
                SDL_GetCurrentThreadID() == atomic_load(&s_sim_tid) ? " (the sim thread)" : "", tasks,
-               atomic_load(&j->by_tasks));
+               atomic_load(&j->by_tasks), twins);
     link_trace_log(j);
     link_verify(j, snap);
     link_pool_release(j);

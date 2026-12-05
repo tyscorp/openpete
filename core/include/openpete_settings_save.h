@@ -14,7 +14,7 @@
  * The dirty set is guarded by one mutex, shared by the imgui frame thread
  * (the overlay's enqueue) and the host loop (the menu's marks and every
  * flush). Only the host loop flushes, so the in-memory [saved] zone and the
- * atomic writer's "<path>.tmp-<pid>" temporary have one user.
+ * atomic writer's temporary have one user.
  *
  * A failed write keeps the dirty set, raises a SAVE FAILED notification,
  * and is retried by the next mark, enqueue, menu close or shutdown. A run
