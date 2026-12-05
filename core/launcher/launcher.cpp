@@ -2534,6 +2534,7 @@ void job_reap() {
     s_jobs.in_flight--;
     s_jobs.cur.running = false;
     job_record(s_jobs.cur);
+    OPL_INFO_F("launcher", "launch-time job ended: %s", s_jobs.cur.g->game_id);
 }
 
 /** @brief Start the queued job at the head: install its game, count it in flight, run the pipeline compile at low priority, and start its asset part on the ingest thread and its module part on the job thread. */
