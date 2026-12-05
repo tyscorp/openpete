@@ -2193,7 +2193,12 @@ int  openpete_mods_material_has_instance(void);
  * 0x080-0x0FF under an OR. */
 #define OPENPETE_MATERIAL_SLOT_CHAIN 0x080
 #define OPENPETE_MATERIAL_CHAINS     256
-#define OPENPETE_MATERIAL_CHAIN_CAP  4
+/* Members one chain composes at most; a walk over it keeps the highest
+ * ranked. The one source of the cap: the chain block size, the linker's
+ * per-case block arrays and header id array, the dispatcher's loop bound
+ * and the per-length census derive from it. A multiple of 4, since the
+ * chain header holds the case ids as uvec4s. */
+#define OPENPETE_MATERIAL_CHAIN_CAP  8
 /* Terrain chain entries a present holds: the terrain field names entry id
  * as OPENPETE_MATERIAL_TERRAIN_CHAIN | id (0x080-0x0FF), a retained pass as
  * OPENPETE_MATERIAL_TER_PASS_CHAIN + id. */
@@ -2240,9 +2245,12 @@ void openpete_mods_material_chain_set_publish(const openpete_mods_material_chain
  * @return The record. */
 const openpete_mods_material_chain_set_t* openpete_mods_material_chain_set_current(void);
 /* Bytes of one chain uniform block: the chain header (member count at 0,
- * the member case ids as a uvec4 at 16) in the first 256 bytes, then one
- * 256-byte member block per chain position, lowest-ranked first. */
-#define OPENPETE_MATERIAL_CHAIN_BLOCK_BYTES 1280u
+ * the member case ids as OPENPETE_MATERIAL_CHAIN_CAP / 4 uvec4s from 16)
+ * in the first 256 bytes, then one 256-byte member block per chain
+ * position, lowest-ranked first: 256 + 8 x 256 = 2304 bytes at a cap of
+ * 8. A draw binds the whole range; a fill writes the header and the
+ * blocks of the chain's members only. */
+#define OPENPETE_MATERIAL_CHAIN_BLOCK_BYTES (OPENPETE_MATERIAL_UNIFORMS_MAX * (1u + OPENPETE_MATERIAL_CHAIN_CAP))
 /* Blocks of the chain uniform set: the engine block, two per moby entry
  * (stock, portal), three per terrain entry (stock, portal, terrain) and two
  * per draw-time entry (stock or decal, portal). */

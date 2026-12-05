@@ -329,6 +329,18 @@ static void census_print_classes(void) {
     fprintf(stderr, "\n");
 }
 
+/** @brief Format the chain draw counts by member count, 2 to OPENPETE_MATERIAL_CHAIN_CAP, as space-separated `<members>=<draws>` pairs.
+ *
+ * @param out Receives the text.
+ * @param cap Its size. */
+static void census_chain_lengths(char* out, size_t cap) {
+    size_t off = 0;
+    out[0] = '\0';
+    for (int k = 2; k <= OPENPETE_MATERIAL_CHAIN_CAP && off < cap; k++)
+        off += (size_t)snprintf(out + off, cap - off, "%s%d=%u", k > 2 ? " " : "", k,
+                                mod_mat_census_chain(MOD_MAT_CHAIN_DRAWS_2 + k - 2));
+}
+
 void mod_mat_census_print(void) {
     OP_ROLE_ASSERT(sim);
     if (s_census <= 0) return;
@@ -353,13 +365,14 @@ void mod_mat_census_print(void) {
     fprintf(stderr, "[material-census] view-installed resolves=%u tick-memo replays=%u\n",
             atomic_load_explicit(&s_cen_view_resolves, memory_order_relaxed),
             atomic_load_explicit(&s_cen_memo_replays, memory_order_relaxed));
+    char lengths[16 * OPENPETE_MATERIAL_CHAIN_CAP];
+    census_chain_lengths(lengths, sizeof lengths);
     fprintf(stderr, "[material-census] chains: walks=%u absent-excluded=%u table-full=%u; draws by members "
-                    "2=%u 3=%u 4=%u; draws stock: held=%u lacked=%u unusable=%u stale=%u; "
+                    "%s; draws stock: held=%u lacked=%u unusable=%u stale=%u; "
                     "terrain-chains=%u terrain-passes=%u; draw-time: dt-chains=%u held-excluded=%u "
                     "pending-excluded=%u matched-stock=%u\n",
             mod_mat_census_chain(MOD_MAT_CHAIN_WALKS), mod_mat_census_chain(MOD_MAT_CHAIN_ABSENT),
-            mod_mat_census_chain(MOD_MAT_CHAIN_FULL), mod_mat_census_chain(MOD_MAT_CHAIN_DRAWS_2),
-            mod_mat_census_chain(MOD_MAT_CHAIN_DRAWS_2 + 1), mod_mat_census_chain(MOD_MAT_CHAIN_DRAWS_2 + 2),
+            mod_mat_census_chain(MOD_MAT_CHAIN_FULL), lengths,
             mod_mat_census_chain(MOD_MAT_CHAIN_HELD), mod_mat_census_chain(MOD_MAT_CHAIN_LACKED),
             mod_mat_census_chain(MOD_MAT_CHAIN_UNUSABLE), mod_mat_census_chain(MOD_MAT_CHAIN_STALE),
             mod_mat_census_chain(MOD_MAT_CHAIN_TER_WALKS), mod_mat_census_chain(MOD_MAT_CHAIN_TER_PASSES),
@@ -2516,7 +2529,7 @@ int openpete_mods_material_chain_block(int entry, int profile, const void* engin
         ids[n++] = (uint32_t)id;
     }
     memcpy(o, &n, sizeof n);
-    memcpy(o + 16, ids, n * sizeof *ids);    /* std140: uvec4 op_chain_ids at offset 16 */
+    memcpy(o + 16, ids, n * sizeof *ids);    /* std140: uvec4 op_chain_ids[CAP / 4] from offset 16 */
     return 0;
 }
 

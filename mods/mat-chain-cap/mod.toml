@@ -1,4 +1,4 @@
-# mat-chain-cap - material composition fixture: five channel-wide moby tint rows in one mod; at api 13 the later row ranks higher, so the chain keeps rows 2-5 and drops row 1, the lowest-ranked.
+# mat-chain-cap - material composition fixture: nine channel-wide moby tint rows in one mod, one over the chain cap of 8; at api 13 the later row ranks higher, so the chain keeps rows 2-9 and drops row 1, the lowest-ranked.
 # Never enable it to play.
 
 [mod]
@@ -35,3 +35,23 @@ params  = [0.0, 0.0, 1.0, 0.25]
 frag    = "shaders/tint.frag"
 channel = "moby"
 params  = [1.0, 1.0, 0.0, 0.25]
+
+[[material]]
+frag    = "shaders/tint.frag"
+channel = "moby"
+params  = [0.0, 1.0, 1.0, 0.25]
+
+[[material]]
+frag    = "shaders/tint.frag"
+channel = "moby"
+params  = [1.0, 0.0, 1.0, 0.25]
+
+[[material]]
+frag    = "shaders/tint.frag"
+channel = "moby"
+params  = [0.5, 0.5, 0.5, 0.25]
+
+[[material]]
+frag    = "shaders/tint.frag"
+channel = "moby"
+params  = [1.0, 0.5, 0.0, 0.25]

@@ -12,6 +12,7 @@
  * the block's array element at the chain position. */
 
 #include "mod_mat_link.h"
+#include "openpete_mods.h"
 #include "openpete_env_rows.h"
 #include "mod_glsl.h"
 #include "mod_spv_reflect.h"
@@ -21,6 +22,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+_Static_assert(OPENPETE_MATERIAL_CHAIN_CAP % 4 == 0, "the chain header holds the case ids as whole uvec4s");
+_Static_assert(OPENPETE_MATERIAL_CHAIN_BLOCK_BYTES ==
+                   OPENPETE_MOD_LINK_BLOCK_BYTES * (1u + OPENPETE_MATERIAL_CHAIN_CAP),
+               "a chain block is the header plus one member block per position");
+_Static_assert(4u + 16u * (OPENPETE_MATERIAL_CHAIN_CAP / 4) <= OPENPETE_MOD_LINK_BLOCK_BYTES,
+               "the chain header fits below the first member block");
+_Static_assert(OPENPETE_MATERIAL_CHAIN_BLOCK_BYTES <= 16384u,
+               "a chain draw's bound range stays within the guaranteed maxUniformBufferRange");
 
 /* ------------------------------------------------------------------ */
 /* growing string                                                      */
@@ -910,7 +920,7 @@ static void emit_block(walk_t* w, uint32_t block_bytes) {
     emit_tok(w, &w->tk->v[sc->blk_close]);
     sb_fmt(w->out, ";\nlayout(set = 3, binding = 1, std140) uniform op_chain_ub%d {\n"
                    "    layout(offset = 256) op_chain_blk%d", w->k, w->k);
-    sb_fmt(w->out, " op_chain_at%d[%d];\n};", w->k, OPENPETE_MOD_LINK_CHAIN_CAP);
+    sb_fmt(w->out, " op_chain_at%d[%d];\n};", w->k, OPENPETE_MATERIAL_CHAIN_CAP);
 }
 
 /** @brief Emit one member's prefixed text: its tokens through the prefix rules, its material block replaced.
@@ -993,10 +1003,10 @@ static void emit_extensions(const order_t* ord, int n, sbuf_t* out) {
 static void emit_dispatcher(int cases, sbuf_t* out) {
     sb_str(out, "vec4 op_material(vec4 base)\n{\n"
                 "    vec4 op_chain_c = base;\n");
-    sb_fmt(out, "    uint op_chain_k = min(op_chain_n, %du);\n", OPENPETE_MOD_LINK_CHAIN_CAP, 0);
+    sb_fmt(out, "    uint op_chain_k = min(op_chain_n, %du);\n", OPENPETE_MATERIAL_CHAIN_CAP, 0);
     sb_str(out, "    for (uint op_chain_i = 0u; op_chain_i < op_chain_k; op_chain_i++) {\n"
                 "        op_chain_pos = op_chain_i;\n"
-                "        switch (op_chain_ids[op_chain_i]) {\n");
+                "        switch (op_chain_ids[op_chain_i >> 2u][op_chain_i & 3u]) {\n");
     for (int k = 0; k < cases; k++)
         sb_fmt(out, "        case %du: op_chain_c = m%d_op_material(op_chain_c); break;\n", k, k);
     sb_str(out, "        default: break;\n"
@@ -1018,9 +1028,9 @@ static int module_text(openpete_mod_link_ctx_t* ctx, const order_t* ord, int n, 
     sb_str(out, k_contract_header[contract]);
     sb_str(out, "\"\n"
                 "layout(set = 3, binding = 1, std140) uniform op_chain_head {\n"
-                "    uint  op_chain_n;\n"
-                "    uvec4 op_chain_ids;\n"
-                "};\n"
+                "    uint  op_chain_n;\n");
+    sb_fmt(out, "    uvec4 op_chain_ids[%d];\n", OPENPETE_MATERIAL_CHAIN_CAP / 4, 0);
+    sb_str(out, "};\n"
                 "uint op_chain_pos;\n");
     int cases = 0;
     for (int i = 0; i < n; i++) {

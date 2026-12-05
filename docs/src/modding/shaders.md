@@ -232,7 +232,7 @@ cannot be linked.
   skipped, a material with a vertex stage joins only as the lowest (the
   draw uses its vertex stage), and a material whose `op_material`
   returns its parameter unchanged is left out.
-- At most 4 materials compose on one draw. Over 4, the walk keeps the 4
+- At most 8 materials compose on one draw. Over 8, the walk keeps the 8
   highest-ranked and drops the rest, the lowest-ranked first.
 - Linking recompiles each member from its source into one module per
   shading contract, every member's identifiers renamed, so a mod's

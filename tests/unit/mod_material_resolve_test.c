@@ -57,7 +57,7 @@ typedef struct {
     int enabled;
 } stub_mod_t;
 
-static stub_mod_t s_mods[8];
+static stub_mod_t s_mods[OPENPETE_MATERIAL_CHAIN_CAP + 8];
 static int s_mod_n;
 static int s_guard_depth, s_guard_max;
 static const char* s_guard_owner;
@@ -1168,9 +1168,14 @@ static int chain_of(uint32_t tag, mod_mat_chain_res_t* r) {
     return c == 1 ? r->n : c;
 }
 
-/** @brief Two and three composable declaratives compose lowest first; a chain over the cap keeps the highest four. */
+/* Stub mod ids for the members a cap test registers past the first few. */
+static const char* const k_fx_ids[] = { "fx-0", "fx-1", "fx-2", "fx-3", "fx-4", "fx-5", "fx-6", "fx-7",
+                                        "fx-8", "fx-9", "fx-10", "fx-11", "fx-12", "fx-13", "fx-14", "fx-15" };
+_Static_assert(sizeof k_fx_ids / sizeof *k_fx_ids > OPENPETE_MATERIAL_CHAIN_CAP, "an id per cap test member");
+
+/** @brief Two and three composable declaratives compose lowest first; a chain over the cap keeps the highest OPENPETE_MATERIAL_CHAIN_CAP. */
 static void case_chain_compose(void) {
-    begin("Chain: two, three and five composable declaratives");
+    begin("Chain: two, three and cap + 1 composable declaratives");
     stub_mod_t* a = mod("fx-a", 0, 13);
     stub_mod_t* b = mod("fx-b", 1, 13);
     stub_mod_t* c = mod("fx-c", 2, 13);
@@ -1192,29 +1197,33 @@ static void case_chain_compose(void) {
     openpete_mods_material_frame_reset(1);
     const int s3 = openpete_mods_material_moby_slot(NULL, 5, 0x80010000u);
     CHECK(chain_of(moby_tag(5, s3), &r) == 3 && r.mat[0] == ma && r.mat[2] == mc, "three members");
-    stub_mod_t* d = mod("fx-d", 3, 13);
-    stub_mod_t* e = mod("fx-e", 4, 13);
-    const int md = regf(d, sel_moby(-1), 10, 1, 0, NULL);
-    const int me = regf(e, sel_moby(-1), 11, 1, 0, NULL);
+    /* Members 3..CAP on shaders 10, 11, 12 in turn: CAP + 1 in all, a lowest. */
+    int top[OPENPETE_MATERIAL_CHAIN_CAP + 1] = { ma, mb, mc };
+    for (int i = 3; i <= OPENPETE_MATERIAL_CHAIN_CAP; i++)
+        top[i] = regf(mod(k_fx_ids[i], i, 13), sel_moby(-1), 10 + i % 3, 1, 0, NULL);
     openpete_mods_material_frame_reset(1);
-    const int s5 = openpete_mods_material_moby_slot(NULL, 5, 0x80010000u);
-    CHECK(chain_of(moby_tag(5, s5), &r) == 4 && r.mat[0] == mb && r.mat[1] == mc && r.mat[2] == md &&
-          r.mat[3] == me, "over the cap: the four highest");
+    const int sc = openpete_mods_material_moby_slot(NULL, 5, 0x80010000u);
+    int kept = chain_of(moby_tag(5, sc), &r) == OPENPETE_MATERIAL_CHAIN_CAP;
+    for (int k = 0; kept && k < OPENPETE_MATERIAL_CHAIN_CAP; k++) kept = r.mat[k] == top[k + 1];
+    CHECK(kept, "over the cap: the %d highest, a dropped", OPENPETE_MATERIAL_CHAIN_CAP);
     CHECK(mod_mat_census_chain(MOD_MAT_CHAIN_DRAWS_2) == 1 && mod_mat_census_chain(MOD_MAT_CHAIN_DRAWS_2 + 1) == 1 &&
-          mod_mat_census_chain(MOD_MAT_CHAIN_DRAWS_2 + 2) == 1, "census by members");
+          mod_mat_census_chain(MOD_MAT_CHAIN_DRAWS_2 + OPENPETE_MATERIAL_CHAIN_CAP - 2) == 1, "census by members");
     unsigned char blkout[OPENPETE_MATERIAL_CHAIN_BLOCK_BYTES];
     const unsigned char eng[4] = {9, 9, 9, 9};
     CHECK(openpete_mods_material_chain_block(0, 0, eng, 4, blkout) == 0, "block");
-    uint32_t n = 0, ids[4];
+    uint32_t n = 0, ids[OPENPETE_MATERIAL_CHAIN_CAP];
     memcpy(&n, blkout, 4);
     memcpy(ids, blkout + 16, sizeof ids);
-    CHECK(n == 4 && ids[0] == 1 && ids[1] == 2 && ids[2] == 0 && ids[3] == 1, "header n %u ids %u %u %u %u", n,
-          ids[0], ids[1], ids[2], ids[3]);
+    int ids_ok = n == OPENPETE_MATERIAL_CHAIN_CAP;
+    for (int k = 0; ids_ok && k < OPENPETE_MATERIAL_CHAIN_CAP; k++) ids_ok = ids[k] == (uint32_t)((k + 1) % 3);
+    CHECK(ids_ok, "header n %u, case ids (position + 1) mod 3 from offset 16", n);
     CHECK(memcmp(blkout + 256, blk, sizeof blk) == 0, "position 0 holds b's params");
     CHECK(memcmp(blkout + 512, eng, sizeof eng) == 0, "position 1 (c, no params) holds the engine block");
+    CHECK(memcmp(blkout + 256 * OPENPETE_MATERIAL_CHAIN_CAP, eng, sizeof eng) == 0,
+          "the last position (no params) holds the engine block");
     openpete_mods_material_chain_set_publish(NULL);
     mod_mat_census_force(0);
-    OUTCOME("a,b: chain [a b]; a,b,c: [a b c]; five: [b c d e], a dropped; the block header lists case ids lowest first");
+    OUTCOME("a,b: chain [a b]; a,b,c: [a b c]; cap + 1: the cap from b up, a dropped; the block header lists case ids lowest first");
 }
 
 /** @brief A terminal top draws alone; a terminal member below a composable one ends the chain; OP_SEL_EXCLUSIVE is terminal and refused below pin 13. */
@@ -1823,7 +1832,7 @@ static int dt_of(uint32_t tag, int contract, mod_mat_chain_res_t* r, int* mat) {
     return m == MOD_MAT_RESOLVE_CHAIN ? r->n : m >= 0 ? 1 : 0;
 }
 
-/** @brief Two composable declaratives on the player channel compose at draw time; the outcome is cached per tag and contract; over the cap the highest four stay. */
+/** @brief Two composable declaratives on the player channel compose at draw time; the outcome is cached per tag and contract; over the cap the highest OPENPETE_MATERIAL_CHAIN_CAP stay. */
 static void case_dt_chain(void) {
     begin("Draw-time chain: player channel");
     stub_mod_t* a = mod("fx-a", 0, 13);
@@ -1853,18 +1862,24 @@ static void case_dt_chain(void) {
           "draw-time blocks follow the terrain entries");
     CHECK(dt_of(chan_tag(OP_CHAN_FLAME, 0), SCENE, &r, NULL) == 0, "flame: no candidate, stock");
     CHECK(mod_mat_census_chain(MOD_MAT_CHAIN_DT_STOCK) == 0, "stock with no candidate is not counted");
-    stub_mod_t* c = mod("fx-c", 2, 13);
-    stub_mod_t* d = mod("fx-d", 3, 13);
-    stub_mod_t* e = mod("fx-e", 4, 13);
-    regf(c, sel_ch(OP_CHAN_PLAYER), 12, 1, 0, NULL);
-    regf(d, openpete_mod_material_sel_any(), 13, 1, 0, NULL);
-    const int me = regf(e, sel_ch(OP_CHAN_PLAYER), 14, 1, 0, NULL);
-    CHECK(dt_of(chan_tag(OP_CHAN_PLAYER, 0), SCENE, &r, NULL) == 4 && r.mat[0] == mb && r.mat[3] == me,
-          "five members over the cap: the four highest, a channel -1 member among them");
-    CHECK(mod_mat_census_chain(MOD_MAT_CHAIN_DRAWS_2 + 2) == 1, "a draw of 4 members");
+    /* Members 2..CAP on shaders 12, 13, 14 in turn, member 3 on channel -1:
+     * CAP + 1 in all, a lowest. */
+    int me = -1, many = -1, any_kept = 0;
+    for (int i = 2; i <= OPENPETE_MATERIAL_CHAIN_CAP; i++) {
+        me = regf(mod(k_fx_ids[i], i, 13), i == 3 ? openpete_mod_material_sel_any() : sel_ch(OP_CHAN_PLAYER),
+                  12 + i % 3, 1, 0, NULL);
+        if (i == 3) many = me;
+    }
+    CHECK(dt_of(chan_tag(OP_CHAN_PLAYER, 0), SCENE, &r, NULL) == OPENPETE_MATERIAL_CHAIN_CAP && r.mat[0] == mb &&
+          r.mat[OPENPETE_MATERIAL_CHAIN_CAP - 1] == me, "%d members over the cap: the %d highest",
+          OPENPETE_MATERIAL_CHAIN_CAP + 1, OPENPETE_MATERIAL_CHAIN_CAP);
+    for (int k = 0; k < OPENPETE_MATERIAL_CHAIN_CAP; k++) any_kept |= r.mat[k] == many;
+    CHECK(any_kept, "the channel -1 member among them");
+    CHECK(mod_mat_census_chain(MOD_MAT_CHAIN_DRAWS_2 + OPENPETE_MATERIAL_CHAIN_CAP - 2) == 1, "a draw of %d members",
+          OPENPETE_MATERIAL_CHAIN_CAP);
     openpete_mods_material_chain_set_publish(NULL);
     mod_mat_census_force(0);
-    OUTCOME("player a,b: chain [a b] in the draw-time range, cached across model records; five: [b c d e]");
+    OUTCOME("player a,b: chain [a b] in the draw-time range, cached across model records; over the cap: b up");
 }
 
 /** @brief A held owner is left out of the draw-time walk, so the draw keeps the outcome it had before the owner entered; matched stock is counted. */

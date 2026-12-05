@@ -220,17 +220,17 @@ gallery_rows_rung() {  # gallery_rows_rung <table> <census>
 
 # ── material composition: moby chains of pinned-13 materials ──────────
 # The mat-chain-* fixtures are channel-wide moby declaratives. a, b and c
-# (tint, scale, lift) and the five rows of mat-chain-cap are composable
+# (tint, scale, lift) and the nine rows of mat-chain-cap are composable
 # (api 13); mat-chain-old12 is pinned at 12, so terminal; mat-chain-unlinkable
 # declares a buffer of its own, so it is unlinkable. Each mat-chain-ref*
 # mod is one exclusive material whose shader is the members' functions
 # written by hand in chain order, so a composed capture must equal its
 # reference pixel for pixel: a,b = ref2; a,b,c = ref3; mat-chain-cap = the
-# four highest rows (refcap); a,unlinkable,b = ref2 (the unlinkable member
+# eight highest rows (refcap), the cap being 8; a,unlinkable,b = ref2 (the unlinkable member
 # below b is skipped); a,b,unlinkable = unlinkable alone (on top it draws
 # alone); a,old12 = old12 alone (a pinned-12 material on top is terminal).
 # Engagement: every reference repaints the stock frame, a,b differs from
-# a alone, the census counts chain draws of 2, 3 and 4 members, and the
+# a alone, the census counts chain draws of 2, 3 and 8 members, and the
 # a,b leg counts members excluded at extraction as absent from the
 # installed set: the first moby scene after entry is extracted before
 # the compose installs the combined module, so that count is never 0.
@@ -315,7 +315,7 @@ chain_rung() {  # chain_rung <scene> <frame>
         if [ "${n:-1}" -eq 0 ]; then ok "chains: $1 is pixel-identical to $2"
         else bad "chains: $1 differs from $2 by ${n:-?} px"; fi
     done
-    for want in "ab 2" "abc 3" "cap 4" "aub 2"; do
+    for want in "ab 2" "abc 3" "cap 8" "aub 2"; do
         set -- $want
         n=$(chain_census "chain-$1" "$2")
         if [ "${n:-0}" -gt 0 ]; then ok "chains: $1 drew $n chain(s) of $2 members"

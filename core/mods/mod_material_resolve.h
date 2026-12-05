@@ -468,7 +468,7 @@ enum {
     MOD_MAT_CHAIN_DT_PENDING,    /* absent composable tops the draw-time walk excluded while a module is pending */
     MOD_MAT_CHAIN_DT_STOCK,      /* draw-time resolves with a matching declarative that drew stock */
     MOD_MAT_CHAIN_CENSUS_N,
-    MOD_MAT_CHAIN_DRAWS_2 = MOD_MAT_CHAIN_CENSUS_N   /* chain draws of 2, +1 of 3, +2 of 4 members */
+    MOD_MAT_CHAIN_DRAWS_2 = MOD_MAT_CHAIN_CENSUS_N   /* chain draws of 2 members; + k - 2 of k, to OPENPETE_MATERIAL_CHAIN_CAP */
 };
 /** @brief Return a composition census counter.
  *

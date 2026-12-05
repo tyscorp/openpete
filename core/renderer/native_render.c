@@ -22972,6 +22972,10 @@ static void nr_chain_install(void) {
 
 /** @brief Write the blocks of a run of chain entries for every profile each entry's draws use.
  *
+ * Each write covers the header and the member blocks of the chain's
+ * member count, not every position of the cap: the dispatcher reads no
+ * position at or past the count, so the rest of the block may hold any
+ * earlier content.
  * @param first The first entry id.
  * @param n Entries in the run.
  * @param eng The engine block.
@@ -22981,8 +22985,10 @@ static void fill_chain_entries(int first, int n, const void* eng, uint32_t eng_l
     for (int e = first; e < first + n; e++)
         for (int p = 0; p < OPENPETE_MATERIAL_CHAIN_PROFILES; p++) {
             const int b = openpete_mods_material_chain_ubo_block(e, p);
-            if (b >= 0 && openpete_mods_material_chain_block(e, p, eng, eng_len, blk) == 0)
-                rhi_ubo_write(s_chain_ubo, (uint32_t)b, blk, sizeof blk);
+            if (b < 0 || openpete_mods_material_chain_block(e, p, eng, eng_len, blk) != 0) continue;
+            uint32_t members;
+            memcpy(&members, blk, sizeof members);
+            rhi_ubo_write(s_chain_ubo, (uint32_t)b, blk, OPENPETE_MATERIAL_UNIFORMS_MAX * (1u + members));
         }
 }
 
