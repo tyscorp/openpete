@@ -314,6 +314,20 @@ const char *const *openpete_devui_mod_notes(size_t *count);
 
 #ifdef __cplusplus
 }
+
+struct ImTextureData;
+
+/** @brief Retire a user texture registered with imgui (ImGui::RegisterUserTexture): destroy it once no submitted frame can draw it, then unregister and free it.
+ *
+ * The texture is stamped with the current rhi_frame_serial. Before each imgui
+ * frame its UnusedFrames is held at 0 until RHI_FRAMES_IN_FLIGHT frames have
+ * begun since the stamp, whose begins waited the fence of every frame that
+ * could have drawn it, then raised past the backend's threshold, so the
+ * Vulkan backend's next render destroys its image, view and descriptor set.
+ * The next imgui frame after that unregisters and frees the ImTextureData.
+ * The caller drops its pointer. Imgui frame thread only.
+ * @param tex The texture, or NULL (ignored). */
+void openpete_devui_texture_retire(ImTextureData *tex);
 #endif
 
 #endif /* OPENPETE_DEVUI_H */

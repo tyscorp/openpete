@@ -2185,6 +2185,7 @@ core/ui/devui.cpp	-	s_open_moves	static	-
 core/ui/devui.cpp	-	s_padnav_fed	static	-	
 core/ui/devui.cpp	-	s_padnav_prev_nav_id	static	-	
 core/ui/devui.cpp	-	s_padnav_withheld	static	-	
+core/ui/devui.cpp	-	s_tex_retired	static	-	read and written on the imgui frame thread only
 core/ui/devui.cpp	-	s_title_cur	static	-	
 core/ui/devui.cpp	-	s_title_edges	static	-	
 core/ui/devui.cpp	-	s_win	static	-	

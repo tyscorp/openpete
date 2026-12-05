@@ -34,6 +34,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"   /* ImGui::RegisterUserTexture */
 
+#include "openpete_devui.h"
 #include "openpete_log.h"
 #include "openpete_time.h"
 
@@ -504,17 +505,12 @@ BoxState& box_state(const char* game) {
 
 /** @brief Upload RGBA pixels as a texture the page owns, registered with imgui and created by its renderer backend at the next render.
  *
- * @param img Receives the texture; a previous one is released first.
+ * @param img Receives the texture; a previous one is retired first (openpete_devui_texture_retire).
  * @param rgba width * height * 4 bytes.
  * @param w The width.
  * @param h The height. */
 void image_set(Image& img, const unsigned char* rgba, int w, int h) {
-    if (img.tex) {
-        img.tex->DestroyPixels();   /* else the backend's destroy re-creates it from them */
-        img.tex->UnusedFrames = 1 << 20;
-        img.tex->SetStatus(ImTextureStatus_WantDestroy);
-        img.tex = nullptr;   /* stays registered; the backend destroys it at its next render */
-    }
+    openpete_devui_texture_retire(img.tex);   /* a frame in flight may still draw it */
     auto* t = IM_NEW(ImTextureData)();
     t->Create(ImTextureFormat_RGBA32, w, h);
     memcpy(t->Pixels, rgba, (size_t)w * (size_t)h * 4u);
@@ -965,10 +961,7 @@ void launcher_page_set_picture(const char* game, const unsigned char* rgba, int 
 void launcher_page_release(void) {
     for (BoxState& b : s_boxes)
         for (Image* im : {&b.logo, &b.picture}) {
-            if (!im->tex) continue;
-            im->tex->DestroyPixels();
-            im->tex->UnusedFrames = 1 << 20;
-            im->tex->SetStatus(ImTextureStatus_WantDestroy);
+            openpete_devui_texture_retire(im->tex);
             *im = {};
         }
 }

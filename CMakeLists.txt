@@ -2491,7 +2491,7 @@ if(OPENPETE_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/CMake
                                 job-pool-low job-pick-other lock failed-marker headless-no-disc bind-repair
                                 ingest-held cache cache-ingest multi-install-launch
                                 job-ingest-stop-assets job-pick-other-assets
-                                shader-step-during shader-step-after shader-step-order shader-step-atlas input picker
+                                shader-step-during shader-step-after shader-step-order shader-step-atlas logo-swap input picker
                                 sky-cache sky-reveal
                                 preview preview-hold preview-stop
                                 quit-copy quit-translate quit-build quit-assets quit-mods quit-east-once

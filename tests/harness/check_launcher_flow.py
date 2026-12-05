@@ -170,6 +170,12 @@ Cases:
             does not start (no hand-off), the step case's checks, and the next launch compiles the mod.
             quit-page-sigterm: SIGTERM sent from outside to the idle game page ends the process,
             exit 0, within QUIT_BOUND_MS.
+  logo-swap  over a library of Spyro 1 and Spyro 2 whose asset caches a headless launch wrote, the
+            game page's window resizes through LOGO_SWAP_SIZES once both title logos are read; each
+            resize resamples the drawn logos (logo_fit) and releases their old textures. The texture
+            audit (OPENPETE_IMGUI_TEX_TRACE) counts no texture destroyed while a frame fewer than
+            RHI_FRAMES_IN_FLIGHT serials old draws it, no draw with no set and no failed backend
+            call. Engaged at two destroyed drawn textures per resize.
   shader-step-*  T8's shader step on the launcher's ahead compile (windowed, a cold pipeline
             cache, OPENPETE_PRECOMPILE_FORCE=1 so bring-up's compile stage runs on lavapipe):
             shader-step-during: a pick at the selector's first frame, over an entry whose launcher
@@ -1886,7 +1892,8 @@ ATLAS_SCREEN = "2880x1920"
 # when a fullscreen pick at ATLAS_SCREEN overflowed it.
 ATLAS_OLD_POOL = 8
 TEX_TOTALS = re.compile(r"tex-trace totals \(teardown\): (\d+) render\(s\), peak (\d+) texture set\(s\) of the "
-                        r"pool's (\d+), (\d+) create\(s\) over the pool, (\d+) draw\(s\) with no set")
+                        r"pool's (\d+), (\d+) create\(s\) over the pool, (\d+) draw\(s\) with no set, "
+                        r"(\d+) destroy\(s\) of a drawn texture, (\d+) while an unretired frame draws it")
 TEX_CREATE = re.compile(r"tex-trace: serial \d+ texture #([1-9]\d*) \d+x\d+ status -1 -> 0")
 
 
@@ -1918,7 +1925,7 @@ def case_shader_step_atlas(a):
     if not m:
         bad.append("no texture audit totals line")
     else:
-        renders, peak, pool, over, no_set = (int(x) for x in m.groups())
+        renders, peak, pool, over, no_set, _, _ = (int(x) for x in m.groups())
         if over:
             bad.append(f"{over} texture(s) created past the pool's {pool} sets (peak {peak})")
         if no_set:
@@ -1932,6 +1939,48 @@ def case_shader_step_atlas(a):
               f"{sorted(grown, key=int)} created after the hand-off; {m.group(1)} render(s), peak {m.group(2)} "
               f"of {m.group(3)} sets, {m.group(4)} over the pool") if m else ""
     return verdict("shader-step-atlas", bad, detail)
+
+
+# The window sizes logo-swap steps through once both logos are read: each changes the boxes' drawn size, so
+# draw_logo resamples every logo to its new drawn size (logo_fit) and the page retires the texture the
+# frames before drew.
+LOGO_SWAP_SIZES = ("1000x700", "1280x800", "900x620", "1280x800")
+
+
+def case_logo_swap(a):
+    """Window resizes on the game page swap the drawn title logos: no texture is destroyed while a frame not yet retired draws it (windowed)."""
+    d = cl.case_dir(a.out, "logo-swap")
+    seed_entry(d, "spyro-1", 2)
+    seed_entry(d, "spyro-2", 1)
+    bad = []
+    rc, _ = nox(a, d, "cache", ["--game", "spyro-1", "--frame-limit", "1"])
+    if rc != 0:
+        bad.append(f"cache run: exit {rc}")
+    acts = [f"logos+{1000 + 1000 * i}:resize={sz}" for i, sz in enumerate(LOGO_SWAP_SIZES)]
+    acts.append(f"logos+{1000 + 1000 * len(LOGO_SWAP_SIZES)}:quit")
+    env = {"OPENPETE_LAUNCHER_INPUT": ",".join(acts), "OPENPETE_IMGUI_TEX_TRACE": "1"}
+    rc, log, gates = cl.gated_launch(
+        a.binary, d, "run", ["--launcher-window", "1280x800"], env,
+        [cl.Gate("logos", [r"game page: spyro-1 title logo \d+x\d+ read", r"game page: spyro-2 title logo \d+x\d+ read"])],
+        timeout=600)
+    bad += gates
+    if rc != 0:
+        bad.append(f"run: exit {rc}")
+    m = TEX_TOTALS.search(log)
+    if not m:
+        return verdict("logo-swap", bad + ["no texture audit totals line"])
+    renders, peak, pool, over, no_set, destroys, unretired = (int(x) for x in m.groups())
+    if unretired:
+        bad.append(f"{unretired} texture(s) destroyed while a frame not yet retired draws it")
+    if no_set:
+        bad.append(f"{no_set} draw(s) with no descriptor set")
+    if "imgui's Vulkan backend: a call failed" in log:
+        bad.append("a call of imgui's Vulkan backend failed")
+    if destroys < 2 * len(LOGO_SWAP_SIZES):
+        bad.append(f"VACUOUS: {destroys} drawn texture(s) destroyed over {len(LOGO_SWAP_SIZES)} resizes "
+                   f"(engaged at {2 * len(LOGO_SWAP_SIZES)}: two logos per resize)")
+    return verdict("logo-swap", bad, f"{len(LOGO_SWAP_SIZES)} resizes, {destroys} drawn texture(s) destroyed, "
+                                     f"{unretired} while unretired; {renders} render(s), peak {peak} of {pool} sets")
 
 
 # ---- the game page's commands (input) ----
@@ -3203,7 +3252,7 @@ CASES = {"startup": case_startup, "resolution": case_resolution, "multi-install"
          "job-ingest-stop-assets": case_job_ingest_stop_assets,
          "job-pick-other-assets": case_job_pick_other_assets,
          "shader-step-during": case_shader_step_during, "shader-step-after": case_shader_step_after,
-         "shader-step-order": case_shader_step_order, "shader-step-atlas": case_shader_step_atlas, "input": case_input, "picker": case_picker,
+         "shader-step-order": case_shader_step_order, "shader-step-atlas": case_shader_step_atlas, "logo-swap": case_logo_swap, "input": case_input, "picker": case_picker,
          "sky-cache": case_sky_cache, "sky-reveal": case_sky_reveal,
          "preview": case_preview, "preview-hold": case_preview_hold,
          "preview-stop": case_preview_stop,

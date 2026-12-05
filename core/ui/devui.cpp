@@ -60,6 +60,7 @@ extern "C" {
 #include <vector>
 
 #include <errno.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -330,6 +331,51 @@ int openpete_devui_init(struct rhi_device *dev, struct SDL_Window *win,
 }
 
 static void devui_tex_audit_report(const char *when);
+static void devui_tex_audit_forget(const ImTextureData *tex);
+
+/* The user textures openpete_devui_texture_retire took, each with the frame
+ * serial of its retirement; a frame that began fewer than
+ * RHI_FRAMES_IN_FLIGHT serials after it may still draw the texture. */
+struct devui_retired_tex {
+    ImTextureData *tex;
+    uint64_t serial;
+};
+static std::vector<devui_retired_tex> s_tex_retired;
+
+/* Documented at the declaration in openpete_devui.h. */
+void openpete_devui_texture_retire(ImTextureData *tex)
+{
+    if (!tex) return;
+    tex->DestroyPixels();   /* else the backend's destroy re-creates it from them */
+    tex->UnusedFrames = 0;
+    tex->SetStatus(ImTextureStatus_WantDestroy);
+    s_tex_retired.push_back({tex, rhi_frame_serial(s_dev)});
+}
+
+/** @brief Free each retired texture the backend destroyed, and release the others to the backend's destroy once every frame that could draw them has retired.
+ *
+ * Runs before ImGui::NewFrame, so the texture list the frame's Render builds
+ * never holds a freed texture. A texture retired at serial S is released
+ * once rhi_frame_serial reaches S + RHI_FRAMES_IN_FLIGHT: the begin of that
+ * frame waited the fence of frame S, the last that can reference it.
+ * @param all Free every retired texture whatever its state (the backend's
+ *        shutdown has destroyed its Vulkan objects). */
+static void devui_tex_retire_age(bool all)
+{
+    const uint64_t serial = rhi_frame_serial(s_dev);
+    size_t keep = 0;
+    for (const devui_retired_tex &r : s_tex_retired) {
+        if (all || r.tex->Status == ImTextureStatus_Destroyed) {
+            devui_tex_audit_forget(r.tex);
+            ImGui::UnregisterUserTexture(r.tex);
+            IM_DELETE(r.tex);
+            continue;
+        }
+        r.tex->UnusedFrames = serial - r.serial >= RHI_FRAMES_IN_FLIGHT ? INT_MAX : 0;
+        s_tex_retired[keep++] = r;
+    }
+    s_tex_retired.resize(keep);
+}
 
 /** @brief Save the ini, destroy the imgui backends and context, and return the overlay to its uninitialised state.
  *
@@ -341,6 +387,7 @@ static void devui_teardown(bool platform_up)
     devui_save_ini(true);
     s_ini_path[0] = '\0';
     ImGui_ImplVulkan_Shutdown();
+    devui_tex_retire_age(true);
     if (platform_up) ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
     s_ctx    = false;
@@ -3692,11 +3739,22 @@ static void draw_always_sections(void)
  * followed across every RenderDrawData. The backend walks the texture list
  * in order, creating and destroying each texture's descriptor set as it goes,
  * so the most sets alive at once is replayed from the list order; a create
- * that makes more sets alive than DEVUI_TEX_SETS counts as over the pool. */
+ * that makes more sets alive than DEVUI_TEX_SETS counts as over the pool.
+ * Each texture's last drawing frame serial is kept; a destroy in the frame
+ * with serial N of a texture drawn at serial U with N - U <
+ * RHI_FRAMES_IN_FLIGHT counts as unretired: frame U's fence is waited only
+ * by the begin of frame U + RHI_FRAMES_IN_FLIGHT, so its command buffer may
+ * still sample the destroyed image and descriptor set. */
+struct devui_tex_audit_entry {
+    const ImTextureData *tex;
+    int status;                    /* last logged; -1 before the first      */
+    uint64_t drawn;                /* serial of the last render drawing it  */
+    bool ever_drawn;
+};
 struct devui_tex_audit_state {
     std::vector<char> had_set;     /* per list index: a set before the update  */
-    std::vector<std::pair<const ImTextureData *, int>> status;  /* last logged */
-    unsigned renders, peak, over, no_set_draws;
+    std::vector<devui_tex_audit_entry> status;
+    unsigned renders, peak, over, no_set_draws, drawn_destroys, unretired;
 };
 
 /** @brief Return the texture audit's state, or NULL when OPENPETE_IMGUI_TEX_TRACE is unset or 0 (read once).
@@ -3725,7 +3783,46 @@ static void devui_tex_audit_before(const ImDrawData *dd)
         st->had_set.push_back(t->BackendUserData != nullptr);
 }
 
-/** @brief Audit imgui's textures after the backend's update and draw: log status changes, replay the update's live descriptor sets against the pool, and count draws with no set.
+/** @brief Audit one texture after the backend's update and draw: replay its descriptor set against the pool, count a destroy while an unretired frame draws it, stamp the serial it is drawn at, and log a status change.
+ *
+ * @param st The audit's state.
+ * @param t The texture.
+ * @param had Whether it held a descriptor set before the backend's update.
+ * @param serial The frame serial of this render.
+ * @param drawn The texture ids this render's draw commands sample.
+ * @param live The descriptor sets alive in the replay; updated. */
+static void devui_tex_audit_texture(devui_tex_audit_state *st, const ImTextureData *t, bool had,
+                                    uint64_t serial, const std::unordered_set<ImTextureID> &drawn,
+                                    unsigned *live)
+{
+    const bool has = t->BackendUserData != nullptr;
+    if (!had && has && ++*live > DEVUI_TEX_SETS) st->over++;
+    if (had && !has) --*live;
+    st->peak = std::max(st->peak, *live);
+    auto it = std::find_if(st->status.begin(), st->status.end(),
+                           [t](const devui_tex_audit_entry &e) { return e.tex == t; });
+    if (it == st->status.end()) it = st->status.insert(st->status.end(), {t, -1, 0, false});
+    if (had && !has && it->ever_drawn) {
+        st->drawn_destroys++;
+        if (serial - it->drawn < RHI_FRAMES_IN_FLIGHT) {
+            st->unretired++;
+            OPL_WARN_F("devui", "tex-trace: serial %llu texture #%d %dx%d destroyed while frame %llu, "
+                       "not yet retired, draws it", (unsigned long long)serial, t->UniqueID, t->Width,
+                       t->Height, (unsigned long long)it->drawn);
+        }
+    }
+    if (has && drawn.count(t->TexID)) {
+        it->drawn = serial;
+        it->ever_drawn = true;
+    }
+    if (it->status == (int)t->Status) return;
+    OPL_INFO_F("devui", "tex-trace: serial %llu texture #%d %dx%d status %d -> %d, %u set(s) alive",
+               (unsigned long long)serial, t->UniqueID, t->Width, t->Height, it->status, (int)t->Status,
+               *live);
+    it->status = (int)t->Status;
+}
+
+/** @brief Audit imgui's textures after the backend's update and draw: count draws with no set, then audit each texture (devui_tex_audit_texture) in the backend's list order.
  *
  * @param dd The draw data just rendered.
  * @param dev The device whose frame serial stamps the log lines. */
@@ -3733,28 +3830,32 @@ static void devui_tex_audit_after(const ImDrawData *dd, rhi_device *dev)
 {
     devui_tex_audit_state *st = devui_tex_audit_state_get();
     if (!st || !dd || !dd->Textures) return;
-    const unsigned long long serial = (unsigned long long)rhi_frame_serial(dev);
+    const uint64_t serial = rhi_frame_serial(dev);
     st->renders++;
     unsigned live = 0;
     for (char had : st->had_set) live += had ? 1u : 0u;
-    for (int i = 0; i < dd->Textures->Size; i++) {
-        const ImTextureData *t = (*dd->Textures)[i];
-        const bool had = i < (int)st->had_set.size() && st->had_set[i];
-        const bool has = t->BackendUserData != nullptr;
-        if (!had && has && ++live > DEVUI_TEX_SETS) st->over++;
-        if (had && !has) live--;
-        st->peak = std::max(st->peak, live);
-        auto it = std::find_if(st->status.begin(), st->status.end(),
-                               [t](const std::pair<const ImTextureData *, int> &p) { return p.first == t; });
-        if (it == st->status.end()) it = st->status.insert(st->status.end(), {t, -1});
-        if (it->second == (int)t->Status) continue;
-        OPL_INFO_F("devui", "tex-trace: serial %llu texture #%d %dx%d status %d -> %d, %u set(s) alive",
-                   serial, t->UniqueID, t->Width, t->Height, it->second, (int)t->Status, live);
-        it->second = (int)t->Status;
-    }
+    std::unordered_set<ImTextureID> drawn;
     for (const ImDrawList *dl : dd->CmdLists)
-        for (const ImDrawCmd &c : dl->CmdBuffer)
-            if (!c.UserCallback && c.GetTexID() == ImTextureID_Invalid) st->no_set_draws++;
+        for (const ImDrawCmd &c : dl->CmdBuffer) {
+            if (c.UserCallback) continue;
+            if (c.GetTexID() == ImTextureID_Invalid) st->no_set_draws++;
+            else drawn.insert(c.GetTexID());
+        }
+    for (int i = 0; i < dd->Textures->Size; i++)
+        devui_tex_audit_texture(st, (*dd->Textures)[i], i < (int)st->had_set.size() && st->had_set[i],
+                                serial, drawn, &live);
+}
+
+/** @brief Drop a texture about to be freed from the texture audit, so a later texture at its address starts unlogged and undrawn.
+ *
+ * @param tex The texture. */
+static void devui_tex_audit_forget(const ImTextureData *tex)
+{
+    devui_tex_audit_state *st = devui_tex_audit_state_get();
+    if (!st) return;
+    st->status.erase(std::remove_if(st->status.begin(), st->status.end(),
+                                    [tex](const devui_tex_audit_entry &e) { return e.tex == tex; }),
+                     st->status.end());
 }
 
 /** @brief Log the texture audit's totals when OPENPETE_IMGUI_TEX_TRACE is set.
@@ -3765,8 +3866,9 @@ static void devui_tex_audit_report(const char *when)
     const devui_tex_audit_state *st = devui_tex_audit_state_get();
     if (!st) return;
     OPL_INFO_F("devui", "tex-trace totals (%s): %u render(s), peak %u texture set(s) of the pool's %d, "
-               "%u create(s) over the pool, %u draw(s) with no set", when, st->renders, st->peak,
-               DEVUI_TEX_SETS, st->over, st->no_set_draws);
+               "%u create(s) over the pool, %u draw(s) with no set, %u destroy(s) of a drawn texture, "
+               "%u while an unretired frame draws it", when, st->renders, st->peak, DEVUI_TEX_SETS,
+               st->over, st->no_set_draws, st->drawn_destroys, st->unretired);
 }
 
 int openpete_devui_frame_wanted(void)
@@ -3827,6 +3929,7 @@ void openpete_devui_render(struct rhi_device *dev)
     else        io.ConfigFlags |=  ImGuiConfigFlags_NoMouseCursorChange;
 
     devui_feed_padnav(io);
+    devui_tex_retire_age(false);
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     /* The backend clears HasGamepad on every NewFrame because it holds no
@@ -3881,6 +3984,7 @@ int openpete_devui_render_frame_under(struct rhi_device *dev, void (*draw)(void 
     devui_drain_events(true);
     ImGuiIO &io = ImGui::GetIO();
     io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
+    devui_tex_retire_age(false);
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
