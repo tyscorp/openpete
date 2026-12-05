@@ -2189,6 +2189,8 @@ core/ui/devui.cpp	-	s_title_cur	static	-
 core/ui/devui.cpp	-	s_title_edges	static	-	
 core/ui/devui.cpp	-	s_win	static	-	
 core/ui/devui.cpp	depth_widget	s_last_on	local	-	
+core/ui/devui.cpp	devui_tex_audit_state_get	on	local	-	read and written on the imgui frame thread only (the harness texture audit)
+core/ui/devui.cpp	devui_tex_audit_state_get	st	local	-	read and written on the imgui frame thread only (the harness texture audit)
 core/ui/devui.cpp	devui_toggle_trace	en	local	-	
 core/ui/devui.cpp	devui_toggle_trace	last	local	-	
 core/ui/devui.cpp	draw_note_prompt	s_focus	local	-	

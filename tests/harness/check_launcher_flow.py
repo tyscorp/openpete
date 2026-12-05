@@ -180,6 +180,14 @@ Cases:
             shader-step-after: a pick held until the ahead walk has returned every create info
             (OPENPETE_LAUNCHER_PICK_AFTER_WALK=end) starts the game with every bring-up create held
             by the cache (bring-up compiles no pipeline); the progress screens drawn are reported.
+            shader-step-atlas: over a library of the three games whose launcher asset caches a
+            windowed run wrote (six pictures registered with imgui), a pick at the selector's first
+            frame into a fullscreen game on an ATLAS_SCREEN display draws the progress screen at a
+            size that grows imgui's font atlas twice in one update while the pictures the hand-off
+            released still hold descriptor sets; the texture audit (OPENPETE_IMGUI_TEX_TRACE)
+            counts no texture created past the backend's descriptor pool, no draw with no set and
+            no failed backend call. Engaged when two atlas generations are created after the
+            hand-off and the peak of live sets exceeds ATLAS_OLD_POOL.
             shader-step-order: with the terrain cache described (OPENPETE_TERRAIN_CACHE_FORCE=1),
             the walk's terrain group at the first texture mapping returns before the group of
             the other built-in pipelines; the pick is held until the walk logs group 2's return
@@ -1871,6 +1879,61 @@ def case_shader_step_order(a):
     return verdict("shader-step-order", bad, detail)
 
 
+# The display of shader-step-atlas: at this size the compile stage's progress screen grows the font atlas
+# 512x128 -> 512x256 -> 512x512 in one update (at 1920x1080 it grows once).
+ATLAS_SCREEN = "2880x1920"
+# The pool size the case's engagement is measured against: the texture sets the imgui backend's pool held
+# when a fullscreen pick at ATLAS_SCREEN overflowed it.
+ATLAS_OLD_POOL = 8
+TEX_TOTALS = re.compile(r"tex-trace totals \(teardown\): (\d+) render\(s\), peak (\d+) texture set\(s\) of the "
+                        r"pool's (\d+), (\d+) create\(s\) over the pool, (\d+) draw\(s\) with no set")
+TEX_CREATE = re.compile(r"tex-trace: serial \d+ texture #([1-9]\d*) \d+x\d+ status -1 -> 0")
+
+
+def case_shader_step_atlas(a):
+    """A pick into a fullscreen game at the selector's first frame: the font atlas grows on the progress screen and every texture gets a descriptor set (windowed)."""
+    d = cl.case_dir(a.out, "shader-step-atlas")
+    for i, g in enumerate(("spyro-1", "spyro-2", "spyro-3")):
+        seed_entry(d, g, 3 - i)
+    # The launch-time jobs write every entry's asset cache while the page waits for the delayed pick.
+    rc, log = cl.launch(a.binary, d, "assets", ["--frame-limit", "1"],
+                        {"OPENPETE_PRECOMPILE_AHEAD": "0", "OPENPETE_LAUNCHER_SELECT_GAME": "spyro-1",
+                         "OPENPETE_LAUNCHER_PICK_DELAY_MS": "25000"}, timeout=900, screen=ATLAS_SCREEN)
+    pictures = len(re.findall(r"asset cache of spyro-\d (?:written|is current)", log))
+    if rc != 0:
+        raise RuntimeError(f"the asset cache run exited {rc}; see {d}/assets.log")
+    for f in glob.glob(os.path.join(d, "state", "openpete", "cache", "vk-pipelines-*.bin")):
+        os.remove(f)
+    env = dict(SHADER_ENV, OPENPETE_PRECOMPILE_PANEL_MS="0", OPENPETE_IMGUI_TEX_TRACE="1",
+               OPENPETE_LAUNCHER_SELECT_GAME="spyro-1")
+    rc, log = cl.launch(a.binary, d, "run", ["--frame-limit", "20", "--fullscreen", "1"], env, timeout=900,
+                        screen=ATLAS_SCREEN)
+    bad = common_flow(log)
+    if rc != 0:
+        bad.append(f"exit {rc}")
+    page = len(re.findall(r"game page: spyro-\d (?:title logo|box picture) \d+x\d+ read from the asset cache", log))
+    hand = log.find("window, device and imgui handed to the game")
+    grown = {m.group(1) for m in TEX_CREATE.finditer(log, hand)} if hand >= 0 else set()
+    m = TEX_TOTALS.search(log)
+    if not m:
+        bad.append("no texture audit totals line")
+    else:
+        renders, peak, pool, over, no_set = (int(x) for x in m.groups())
+        if over:
+            bad.append(f"{over} texture(s) created past the pool's {pool} sets (peak {peak})")
+        if no_set:
+            bad.append(f"{no_set} draw(s) with no descriptor set")
+        if len(grown) < 2 or peak <= ATLAS_OLD_POOL:
+            bad.append(f"VACUOUS: {len(grown)} atlas generation(s) created after the hand-off, peak {peak} sets "
+                       f"(engaged at 2 and above {ATLAS_OLD_POOL})")
+    if "imgui's Vulkan backend: a call failed" in log:
+        bad.append("a call of imgui's Vulkan backend failed")
+    detail = (f"{page} page picture(s) read, {pictures} asset cache line(s) in the warm run, atlas textures "
+              f"{sorted(grown, key=int)} created after the hand-off; {m.group(1)} render(s), peak {m.group(2)} "
+              f"of {m.group(3)} sets, {m.group(4)} over the pool") if m else ""
+    return verdict("shader-step-atlas", bad, detail)
+
+
 # ---- the game page's commands (input) ----
 
 # Box i's centre on the game page at 1280x800, in the launcher's 640x448 layout space (mouse= warps
@@ -3140,7 +3203,7 @@ CASES = {"startup": case_startup, "resolution": case_resolution, "multi-install"
          "job-ingest-stop-assets": case_job_ingest_stop_assets,
          "job-pick-other-assets": case_job_pick_other_assets,
          "shader-step-during": case_shader_step_during, "shader-step-after": case_shader_step_after,
-         "shader-step-order": case_shader_step_order, "input": case_input, "picker": case_picker,
+         "shader-step-order": case_shader_step_order, "shader-step-atlas": case_shader_step_atlas, "input": case_input, "picker": case_picker,
          "sky-cache": case_sky_cache, "sky-reveal": case_sky_reveal,
          "preview": case_preview, "preview-hold": case_preview_hold,
          "preview-stop": case_preview_stop,

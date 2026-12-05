@@ -67,6 +67,14 @@ extern "C" {
 
 /* The imgui context and its two backends exist (openpete_devui_create). */
 static bool        s_ctx    = false;
+/* Texture descriptor sets in the pool imgui's Vulkan backend creates. One
+ * update can hold every launcher picture (a logo and a box picture per game)
+ * and three font atlas generations at once: a frame at a new display size
+ * grows the atlas twice, and the backend creates the new atlases' sets before
+ * it reaches, later in its texture list, the pictures the hand-off released.
+ * A conforming driver refuses a set past the pool (VK_ERROR_OUT_OF_POOL_MEMORY)
+ * and the backend then draws with a null set. The pool costs 32 bytes a set. */
+#define DEVUI_TEX_SETS 64
 /* The overlay is attached to the session's options (openpete_devui_init). */
 static bool        s_inited = false;
 static bool        s_open   = false;
@@ -236,6 +244,14 @@ static bool devui_platform_init(SDL_Window *win)
     return true;
 }
 
+/** @brief Log a failed Vulkan call of imgui's backend (its CheckVkResultFn); the first 8 failures log. */
+static void devui_check_vk(VkResult err)
+{
+    static SDL_AtomicInt n;
+    if (err >= 0 || SDL_AddAtomicInt(&n, 1) >= 8) return;
+    OPL_ERROR_F("devui", "imgui's Vulkan backend: a call failed with VkResult %d", (int)err);
+}
+
 int openpete_devui_create(struct rhi_device *dev, struct SDL_Window *win)
 {
     if (s_ctx) return dev == s_dev ? 1 : 0;
@@ -270,7 +286,8 @@ int openpete_devui_create(struct rhi_device *dev, struct SDL_Window *win)
     ii.Queue              = (VkQueue)info.queue;
     ii.PipelineCache      = (VkPipelineCache)info.pipeline_cache;
     ii.DescriptorPool     = VK_NULL_HANDLE;
-    ii.DescriptorPoolSize = 8;   /* backend creates + owns its own pool */
+    ii.DescriptorPoolSize = DEVUI_TEX_SETS;   /* backend creates + owns its own pool */
+    ii.CheckVkResultFn    = devui_check_vk;
     ii.PipelineInfoMain.RenderPass  = (VkRenderPass)info.render_pass;
     ii.PipelineInfoMain.Subpass     = 0;
     ii.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
@@ -312,12 +329,15 @@ int openpete_devui_init(struct rhi_device *dev, struct SDL_Window *win,
     return 1;
 }
 
+static void devui_tex_audit_report(const char *when);
+
 /** @brief Save the ini, destroy the imgui backends and context, and return the overlay to its uninitialised state.
  *
  * @param platform_up Whether the SDL3 platform backend is running and is
  *        shut down too (false after it failed to restart). */
 static void devui_teardown(bool platform_up)
 {
+    devui_tex_audit_report("teardown");
     devui_save_ini(true);
     s_ini_path[0] = '\0';
     ImGui_ImplVulkan_Shutdown();
@@ -3667,6 +3687,88 @@ static void draw_always_sections(void)
     }
 }
 
+/* The texture audit (harness variable OPENPETE_IMGUI_TEX_TRACE): imgui's
+ * textures (the font atlas's generations and the launcher's pictures) are
+ * followed across every RenderDrawData. The backend walks the texture list
+ * in order, creating and destroying each texture's descriptor set as it goes,
+ * so the most sets alive at once is replayed from the list order; a create
+ * that makes more sets alive than DEVUI_TEX_SETS counts as over the pool. */
+struct devui_tex_audit_state {
+    std::vector<char> had_set;     /* per list index: a set before the update  */
+    std::vector<std::pair<const ImTextureData *, int>> status;  /* last logged */
+    unsigned renders, peak, over, no_set_draws;
+};
+
+/** @brief Return the texture audit's state, or NULL when OPENPETE_IMGUI_TEX_TRACE is unset or 0 (read once).
+ *
+ * Imgui frame thread only. */
+static devui_tex_audit_state *devui_tex_audit_state_get(void)
+{
+    static int on = -1;
+    static devui_tex_audit_state st;
+    if (on < 0) {
+        const char *e = op_envrow_get("OPENPETE_IMGUI_TEX_TRACE");
+        on = (e && *e && *e != '0') ? 1 : 0;
+    }
+    return on ? &st : nullptr;
+}
+
+/** @brief Record which textures hold a descriptor set before the backend's update.
+ *
+ * @param dd The draw data about to be rendered. */
+static void devui_tex_audit_before(const ImDrawData *dd)
+{
+    devui_tex_audit_state *st = devui_tex_audit_state_get();
+    if (!st || !dd || !dd->Textures) return;
+    st->had_set.clear();
+    for (const ImTextureData *t : *dd->Textures)
+        st->had_set.push_back(t->BackendUserData != nullptr);
+}
+
+/** @brief Audit imgui's textures after the backend's update and draw: log status changes, replay the update's live descriptor sets against the pool, and count draws with no set.
+ *
+ * @param dd The draw data just rendered.
+ * @param dev The device whose frame serial stamps the log lines. */
+static void devui_tex_audit_after(const ImDrawData *dd, rhi_device *dev)
+{
+    devui_tex_audit_state *st = devui_tex_audit_state_get();
+    if (!st || !dd || !dd->Textures) return;
+    const unsigned long long serial = (unsigned long long)rhi_frame_serial(dev);
+    st->renders++;
+    unsigned live = 0;
+    for (char had : st->had_set) live += had ? 1u : 0u;
+    for (int i = 0; i < dd->Textures->Size; i++) {
+        const ImTextureData *t = (*dd->Textures)[i];
+        const bool had = i < (int)st->had_set.size() && st->had_set[i];
+        const bool has = t->BackendUserData != nullptr;
+        if (!had && has && ++live > DEVUI_TEX_SETS) st->over++;
+        if (had && !has) live--;
+        st->peak = std::max(st->peak, live);
+        auto it = std::find_if(st->status.begin(), st->status.end(),
+                               [t](const std::pair<const ImTextureData *, int> &p) { return p.first == t; });
+        if (it == st->status.end()) it = st->status.insert(st->status.end(), {t, -1});
+        if (it->second == (int)t->Status) continue;
+        OPL_INFO_F("devui", "tex-trace: serial %llu texture #%d %dx%d status %d -> %d, %u set(s) alive",
+                   serial, t->UniqueID, t->Width, t->Height, it->second, (int)t->Status, live);
+        it->second = (int)t->Status;
+    }
+    for (const ImDrawList *dl : dd->CmdLists)
+        for (const ImDrawCmd &c : dl->CmdBuffer)
+            if (!c.UserCallback && c.GetTexID() == ImTextureID_Invalid) st->no_set_draws++;
+}
+
+/** @brief Log the texture audit's totals when OPENPETE_IMGUI_TEX_TRACE is set.
+ *
+ * @param when The point of the log line. */
+static void devui_tex_audit_report(const char *when)
+{
+    const devui_tex_audit_state *st = devui_tex_audit_state_get();
+    if (!st) return;
+    OPL_INFO_F("devui", "tex-trace totals (%s): %u render(s), peak %u texture set(s) of the pool's %d, "
+               "%u create(s) over the pool, %u draw(s) with no set", when, st->renders, st->peak,
+               DEVUI_TEX_SETS, st->over, st->no_set_draws);
+}
+
 int openpete_devui_frame_wanted(void)
 {
     if (!s_inited) return 0;
@@ -3760,7 +3862,9 @@ void openpete_devui_render(struct rhi_device *dev)
     ImGui::Render();
     devui_save_ini(false);
     devui_publish_io_wants();
+    devui_tex_audit_before(ImGui::GetDrawData());
     ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), (VkCommandBuffer)cb);
+    devui_tex_audit_after(ImGui::GetDrawData(), dev);
 }
 
 int openpete_devui_render_frame(struct rhi_device *dev, void (*draw)(void *ud), void *ud)
@@ -3783,7 +3887,9 @@ int openpete_devui_render_frame_under(struct rhi_device *dev, void (*draw)(void 
     draw(ud);
     ImGui::Render();
     if (under) under(under_ud);
+    devui_tex_audit_before(ImGui::GetDrawData());
     ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), (VkCommandBuffer)cb);
+    devui_tex_audit_after(ImGui::GetDrawData(), dev);
     return 1;
 }
 
