@@ -20,6 +20,23 @@
 #           > 0, fold failures 0, and the cache's own claims_sum 0.
 #   control register = false: the faces select an id with no registration;
 #           the walked draw drops them (dropped > 0, drawn 0).
+#   blend   (Spyro 2) the probe with abr = 0 and the three texel alpha
+#           classes, walked (--terrain-cache 0) and cache-forced, both at
+#           --vertex-precision subpixel: the two captures must match pixel
+#           for pixel, the cache-against-walk tolerance of
+#           check_cache_walk_ab.sh's rows (0 differing pixels). Spyro 3's
+#           tile 16 is the start's whole ground, whose blended faces
+#           overlap; there the walked and cached composites of overlapping
+#           blended terrain differ with stock textures as well, so the leg
+#           would measure that and not the texel rule.
+#   capacity (Spyro 1) the fold's growth: a texture pack dumped from the
+#           level and upscaled 4x, with the probe's ids = 2048 (every
+#           Tiledef entry of tiles 0 on taking the next id) at an overview
+#           pose, cache forced. The fold must hold more entries than the
+#           former fixed table (416), grow its atlas at least once, never
+#           fill its table, leave no sector claimed for a fold failure at
+#           the last walk, and leave no mod-textured terrain to the walked
+#           path at the capture.
 # Poses: Spyro 1 Artisans tile 39 at the docs-look freecam pose, VBL 1900;
 # Spyro 2 Glimmer tile 22 at the glimmer-32x9-leftedge freecam pose, VBL
 # 2473; Spyro 3 Sunrise Spring tile 16 from the level's start, VBL 1900.
@@ -73,7 +90,7 @@ leg() {
     local PG_CAPTURE_TIMEOUT=300
     pg_capture "$WORK/$tag.log" "$WORK/$tag-vk.png" -- \
         --mute 1 --vibration 0 --no-card --mods-dir "$md" \
-        "${POSE[@]}" --lod extended --screenshot-native-only \
+        "${POSE[@]}" --lod extended --screenshot-native-only "${LEG_ARGS[@]}" \
         --screenshot-on-frame "$FRAME" --screenshot-output "$WORK/$tag.png" \
         --frame-limit $((FRAME + 10)) || bad "$tag: run failed (log $WORK/$tag.log)"
 }
@@ -85,10 +102,64 @@ field() {
     echo "${v:--1}"
 }
 
+LEG_ARGS=()
 leg nomod "$WORK/mods-none"
 leg walked "$WORK/mods-on"
 leg cache "$WORK/mods-on" OPENPETE_TERRAIN_CACHE_FORCE=1
 leg control "$WORK/mods-off"
+
+# capacity_legs: the dump run and the capacity run (Spyro 1 only); the
+# capacity log lands at $WORK/capacity.log.
+OVERVIEW="pos=(70000, 50000, 60000) yaw=1024 pitch=600"
+capacity_legs() {
+    mkdir -p "$WORK/mods-cap" "$WORK/pack1" "$WORK/pack4"
+    cp -r mods/terrain-texture-probe "$WORK/mods-cap/terrain-texture-probe"
+    rm -rf "${WORK:?}/mods-cap/terrain-texture-probe/.build"
+    echo terrain-texture-probe > "$WORK/mods-cap/enabled.txt"
+    printf 'slot = 0\nids = 2048\n' > "$WORK/mods-cap/terrain-texture-probe/config.toml"
+    local -a PG_CAPTURE_ENV=("OPENPETE_TEXPACK_DUMP_DIR=$WORK/pack1")
+    local PG_CAPTURE_TIMEOUT=300
+    pg_capture "$WORK/dump.log" "$WORK/dump-vk.png" -- \
+        --mute 1 --vibration 0 --no-card --mods-dir "$WORK/mods-none" \
+        --skip-to-level artisans --freecam-pose "$OVERVIEW" --lod extended \
+        --screenshot-native-only --screenshot-on-frame "$FRAME" \
+        --screenshot-output "$WORK/dump.png" --frame-limit $((FRAME + 10)) ||
+        bad "dump: run failed (log $WORK/dump.log)"
+    python3 - "$WORK/pack1" "$WORK/pack4" <<'PY' || bad "pack: upscale failed"
+import os, sys
+from PIL import Image
+src, dst = sys.argv[1], sys.argv[2]
+for f in os.listdir(src):
+    if f.endswith(".png"):
+        im = Image.open(os.path.join(src, f))
+        im.resize((im.width * 4, im.height * 4), Image.NEAREST).save(os.path.join(dst, f))
+PY
+    PG_CAPTURE_ENV=(OPENPETE_MODTEX_CENSUS=1 OPENPETE_TERRAIN_CACHE_FORCE=1
+                    OPENPETE_TERRAIN_GPU_CENSUS=1)
+    pg_capture "$WORK/capacity.log" "$WORK/capacity-vk.png" -- \
+        --mute 1 --vibration 0 --no-card --mods-dir "$WORK/mods-cap" \
+        --texpack-dir "$WORK/pack4" \
+        --skip-to-level artisans --freecam-pose "$OVERVIEW" --lod extended \
+        --screenshot-native-only --screenshot-on-frame "$FRAME" \
+        --screenshot-output "$WORK/capacity.png" --frame-limit $((FRAME + 10)) ||
+        bad "capacity: run failed (log $WORK/capacity.log)"
+}
+[ "$GAME" = spyro-1 ] && capacity_legs
+
+# blend_legs: the walked and cache-forced captures of blended alpha-class
+# faces (Spyro 2); logs at $WORK/bwalk.log and $WORK/bcache.log.
+blend_legs() {
+    mkdir -p "$WORK/mods-blend"
+    cp -r mods/terrain-texture-probe "$WORK/mods-blend/terrain-texture-probe"
+    rm -rf "${WORK:?}/mods-blend/terrain-texture-probe/.build"
+    echo terrain-texture-probe > "$WORK/mods-blend/enabled.txt"
+    printf 'slot = %s\nabr = 0\nalpha = true\n' "$SLOT" > "$WORK/mods-blend/terrain-texture-probe/config.toml"
+    LEG_ARGS=(--vertex-precision subpixel --terrain-cache 0)
+    leg bwalk "$WORK/mods-blend"
+    LEG_ARGS=(--vertex-precision subpixel)
+    leg bcache "$WORK/mods-blend" OPENPETE_TERRAIN_CACHE_FORCE=1
+    LEG_ARGS=()
+}
 
 echo "[modterr] $GAME census (walked drawn/dropped/pending, cache tris/claims):"
 for t in nomod walked cache control; do
@@ -125,6 +196,47 @@ if [ "$(field control walked terrain)" = 0 ] && [ "$(field control walked droppe
     ok "control: $(field control walked dropped) triangles of an unregistered id drew nothing"
 else
     bad "control: terrain $(field control walked terrain), dropped $(field control walked dropped)"
+fi
+
+if [ "$GAME" = spyro-2 ]; then
+    blend_legs
+    nd="$(python3 - "$WORK/bwalk.png" "$WORK/bcache.png" <<'PY'
+import sys
+from PIL import Image, ImageChops
+a = Image.open(sys.argv[1].replace(".png", "-vk.png")).convert("RGB")
+b = Image.open(sys.argv[2].replace(".png", "-vk.png")).convert("RGB")
+d = ImageChops.difference(a, b)
+print(sum(1 for p in d.getdata() if max(p) > 0))
+PY
+)"
+    bw="$(field bwalk walked terrain)" bt="$(field bcache 'cache bake' tris)"
+    echo "[modterr]   blend walked=$bw cache=$bt differing_pixels=${nd:-?}"
+    if [ "$bw" -gt 0 ] && [ "$bt" -gt 0 ] && [ "${nd:--1}" = 0 ]; then
+        ok "blend: walked and cached blended faces match pixel for pixel"
+    else
+        bad "blend: walked $bw, cached $bt triangles, ${nd:-?} differing pixels"
+    fi
+fi
+
+if [ "$GAME" = spyro-1 ]; then
+    # fold <key>: the fold census value, or -1 when the line is absent.
+    fold() {
+        local v
+        v="$(grep -m1 '^\[modtex\] fold:' "$WORK/capacity.log" 2>/dev/null | grep -o "$1=[0-9]*" | cut -d= -f2)"
+        echo "${v:--1}"
+    }
+    packn="$(find "$WORK/pack4" -name '*.png' | wc -l)"
+    last_tp="$(grep '^\[tgpu-cen' "$WORK/capacity.log" | tail -1 | grep -o ' tp=[0-9]*' | cut -d= -f2)"
+    walked_mod="$(field capacity walked terrain)"
+    echo "[modterr]   capacity pack=$packn entries_peak=$(fold entries_peak) atlas_h=$(fold atlas_h)" \
+         "grows=$(fold grows) table_full=$(fold table_full) last_walk_fold_claims=${last_tp:-?}" \
+         "walked_mod_terrain=$walked_mod"
+    if [ "$packn" -gt 0 ] && [ "$(fold entries_peak)" -gt 416 ] && [ "$(fold grows)" -ge 1 ] &&
+       [ "$(fold table_full)" = 0 ] && [ "${last_tp:--1}" = 0 ] && [ "$walked_mod" -le 0 ]; then
+        ok "capacity: $(fold entries_peak) fold entries, atlas grown to $(fold atlas_h) rows, no sector left on the CPU walk"
+    else
+        bad "capacity: the fold left sectors on the CPU walk or never passed its former bounds"
+    fi
 fi
 
 echo

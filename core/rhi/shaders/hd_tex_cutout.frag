@@ -1,6 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "psx_key_contest.glsl"
+#include "hd_bilinear.glsl"
 #include "psx_src_tint.glsl"
 #ifdef OP_MOBY_SHELL
 /* The _shell variant (opaque ACTOR faces): moby_shell.glsl. */
@@ -40,7 +41,8 @@ layout(push_constant) uniform HdRect {
     vec4 fogA, fogB;        /* per-channel fog transform; identity = (1,1,1)/(0,0,0) */
     vec4 fogAN, fogBN;      /* deepest-ladder-row affine; fogAN.a > 0 enables the
                              * CONTINUOUS model (see fog block in main) */
-    vec4 fogLad;            /* x,y: per-fragment ramp t = clamp(w*x + y, 0, 1) */
+    vec4 fogLad;            /* x,y: per-fragment ramp t = clamp(w*x + y, 0, 1);
+                             * z = 1: a mod texture (manual bilinear below) */
 } pc;
 
 layout(location = 0) in vec2 vUVq;    /* x ratio (divide by vQ) */
@@ -138,7 +140,12 @@ void main()
     vec2 vUV = vUVq / vQ;
     vec4 vColor = vColorq / vQ;
     vec2 t = vec2((vUV.x - pc.u0) / pc.uw, (vUV.y - pc.v0) / pc.vh);
-    vec4 c = texture(u_hd, clamp(t, 0.0, 1.0));
+    /* A mod texture (fogLad.z = 1) filters as the terrain cache's fold does
+     * (hd_bilinear.glsl), so the walked and the retained draw of one face
+     * take the same texels and weights. */
+    vec4 c = pc.fogLad.z > 0.5
+        ? op_hd_bilinear(u_hd, ivec2(0), vec2(textureSize(u_hd, 0)), clamp(t, 0.0, 1.0))
+        : texture(u_hd, clamp(t, 0.0, 1.0));
     if (c.a < 0.5) discard;
     /* See hd_tex.frag: re-apply the CLUT-ladder fog a replacement can't get
      * from the palette. This is the pipe that terrain actually draws through.

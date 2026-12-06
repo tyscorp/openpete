@@ -30,6 +30,7 @@ list(APPEND RHI_SHADERS launcher_sky.vert launcher_sky.frag)
 # on all of them: the set is tiny, and a per-shader dependency scan would be
 # one more thing to keep in sync with the #include lines.
 set(RHI_SHADER_INCLUDES ${RHI_SHADER_SRC_DIR}/psx_clut.glsl
+                        ${RHI_SHADER_SRC_DIR}/hd_bilinear.glsl
                         ${RHI_SHADER_SRC_DIR}/psx_texel.glsl
                         ${RHI_SHADER_SRC_DIR}/psx_hq_fog.glsl
                         ${RHI_SHADER_SRC_DIR}/psx_key_contest.glsl

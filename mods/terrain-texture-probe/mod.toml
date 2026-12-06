@@ -7,7 +7,12 @@
 # entry's far and near halves span the whole image (the 32-unit square at
 # u0 = v0 = 0), and the HQ quadrant entries (and on Spyro 1 the cell
 # entries) address their sub-rects of it on the 64-unit extent. The
-# harness sets `slot` per game to a tile its pose shows. With `register = false`
+# harness sets `slot` per game to a tile its pose shows. With `ids` above 1
+# the probe registers ids 0x4000 .. 0x4000 + ids - 1 (each tinted by its
+# index) and gives each Tiledef entry of tile `slot` and the tiles after it
+# the next id until every id is selected: the fold-capacity leg. On Spyro 2
+# and 3 `abr` blends the faces and `alpha` gives the checker the three texel
+# alpha classes: the walked-against-cache blend leg. With `register = false`
 # the faces select the id but nothing registers it: the control leg, which
 # draws nothing for them. Tiledef words are gameplay-readable level data,
 # so the mod is mutative.
@@ -34,6 +39,27 @@ type = "int"
 default = 30
 label = "Live ticks before the patch"
 help = "Ticks the level runs with stock Tiledefs before the rewrite."
+
+[[config]]
+key = "ids"
+type = "int"
+default = 1
+label = "Distinct ids"
+help = "The ids registered and selected: tile slot's entries, then the next tiles', each take the next id (Spyro 1 bounds the tiles by m_TextureCount; Spyro 2 and 3 patch tile slot alone)."
+
+[[config]]
+key = "abr"
+type = "int"
+default = -1
+label = "Blend rate"
+help = "Spyro 2 and 3: 0 to 3 blends the faces at that semi-transparency rate (tpage 0x8180 | abr << 5); -1 leaves them opaque."
+
+[[config]]
+key = "alpha"
+type = "bool"
+default = false
+label = "Texel alpha classes"
+help = "true = the white squares opaque, the red ones alpha 160 (semi-transparent), the left quarter alpha 64 (transparent)."
 
 [[config]]
 key = "register"

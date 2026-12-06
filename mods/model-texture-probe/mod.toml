@@ -1,0 +1,54 @@
+# model-texture-probe - CI fixture for a mod texture on model faces.
+#
+# Entry registers a 64x64 blue and white checker (8-texel squares) as mod
+# texture 0x7E03. Once the level has run `delay` live ticks, the tick hook
+# takes the moby class `cls` (-1: the first drawn moby in the moby array
+# whose model is of the targeted kind and has textured faces, logged by
+# class) and, on every tick after, rewrites the textured faces of the
+# current header of each live moby of that class to select the id (tpage
+# mode bits 3, the id in the CLUT halfword): an animated model's HP and LP
+# faceblocks (header +0x10, +0x18), or with `simple = true` a simple
+# model's two face lists (header offsets in the low halves of +0x08 and
+# +0x0C). Only the two texture words carrying the CLUT and the tpage
+# halfwords change; the face words that give the record stride (w1's sign)
+# are left as they are, so the game's own walks of the faceblock keep their
+# alignment. With `register = false` the faces select the id but nothing
+# registers it: the control leg, which draws nothing for them. Face words
+# are gameplay-readable model data, so the mod is mutative.
+
+[mod]
+id      = "model-texture-probe"
+name    = "Model Texture Probe"
+version = "0.1.0"
+game    = ["spyro-2", "spyro-3"]
+api     = 13
+state   = "none"
+sim_mutative = true
+
+[[config]]
+key = "cls"
+type = "int"
+default = -1
+label = "Moby class"
+help = "The moby class whose model faces select the probe texture; -1 picks the first drawn moby of the targeted kind."
+
+[[config]]
+key = "simple"
+type = "bool"
+default = false
+label = "Simple models"
+help = "true = target a simple model (a KUSEG model-table word, the static draw) instead of an animated one."
+
+[[config]]
+key = "delay"
+type = "int"
+default = 30
+label = "Live ticks before the patch"
+help = "Ticks the level runs with stock faces before the rewrite."
+
+[[config]]
+key = "register"
+type = "bool"
+default = true
+label = "Register the texture"
+help = "false = faces select the id but nothing registers it (control)."

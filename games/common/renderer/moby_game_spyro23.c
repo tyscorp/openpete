@@ -202,8 +202,10 @@ int s23_decode_faces_stride(CPUState* cpu, uint32_t fb, uint32_t bytecount,
                 unsigned cl = (td0 >> 16) & 0xFFFFu;
                 unsigned tp = (td1 >> 16) & 0x7FFFu;
                 F->blendbit = (uint8_t)((td1 >> 31) & 1u);
+                /* NGTE_TP_REPLACED_ID: colour depth 3 names a mod texture
+                 * (api->texture_register) whose id the CLUT halfword carries. */
                 ngte_tpage t;
-                ngte_decode_tpage(tp, cl, 0u, &t);
+                ngte_decode_tpage(tp, cl, NGTE_TP_REPLACED_ID, &t);
                 F->abr = (uint8_t)t.abr;
                 F->tpx = (int16_t)t.tpx;
                 F->tpy = (int16_t)t.tpy;
@@ -2127,7 +2129,8 @@ static uint32_t s23_simple_flat_reload(CPUState* cpu, uint32_t moby, uint32_t fl
  *
  * Word 2 carries corner 0's UV and the CLUT, word 3 corner 1's UV and the
  * texture page, word 4 the UVs of corners 2 and 3. A face whose page word
- * has bit 31 set draws at the page's ABR.
+ * has bit 31 set draws at the page's ABR. Colour depth 3 names a mod
+ * texture (NGTE_TP_REPLACED_ID): bpp 32, the id in tpx, no CLUT row bias.
  * @param fw The face's words.
  * @param clut_bias The record's CLUT row bias.
  * @param u Receives the four corners' U.
@@ -2141,9 +2144,9 @@ static void s23_simple_face_texture(const s23_face_words* fw, int clut_bias, int
     u[2] = (int)(t2 & 0xFFu); v[2] = (int)((t2 >> 8) & 0xFFu);
     u[3] = (int)((t2 >> 16) & 0xFFu); v[3] = (int)((t2 >> 24) & 0xFFu);
     ngte_tpage t;
-    ngte_decode_tpage((t1 >> 16) & 0x7FFFu, (t0 >> 16) & 0xFFFFu, 0u, &t);
+    ngte_decode_tpage((t1 >> 16) & 0x7FFFu, (t0 >> 16) & 0xFFFFu, NGTE_TP_REPLACED_ID, &t);
     T->tpx = t.tpx; T->tpy = t.tpy; T->bpp = t.bpp;
-    T->clx = t.clx; T->cly = t.cly + clut_bias;
+    T->clx = t.clx; T->cly = t.bpp == 32 ? 0 : t.cly + clut_bias;   /* a mod texture has no CLUT row */
     if ((t1 >> 31) & 1u) T->blend = moby_abr_blend(t.abr);
 }
 

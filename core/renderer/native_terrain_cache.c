@@ -149,12 +149,10 @@ typedef struct {
     float   frim_nrm[6][4];
     float   frim_bbox[6][4];
     float   frim_pv[96][4];  /* vec2 array: std140 stride 16 */
-    /* HD texture-replacement fold: the continuous-fog ramp (ts, tb) +
-     * entry count/enable, then the entry table (4 vec4 per entry: page
-     * rect, atlas rect, fogA + filter class, fogB). Snapshotted from
-     * openpete_native_hdfold_table at frame_begin. */
+    /* HD texture-replacement fold: the continuous-fog ramp (ts, tb), the
+     * entry count and the enable, from openpete_native_hdfold_count at
+     * frame_begin. The entries ride set 4 (tc_hd_flush). */
     float   hd_lad[4];
-    float   hd_entry[OPENPETE_HDFOLD_MAX][16];
     /* Portal cover planes for the blended passes' fragment discard
      * (terrain.frag, portal_cover.glsl): active opening planes in screen
      * space. cov_poly holds one screen point per vec4 slot, 16 slots per
@@ -231,6 +229,10 @@ typedef struct {
      * this build's chunks. */
     uint32_t       mark_high[OPTC_ARENA_COUNT][TC_BUF_SLOTS];
     uint32_t       mark_pair[OPTC_ARENA_COUNT][TC_BUF_SLOTS];
+    /* The fold entries the build's sectors name: generation and count
+     * (openpete_native_hdfold_count); the present uploads that many. */
+    uint32_t       hd_gen;
+    int32_t        hd_n;
     tc_ranges      rl;                /* last: see tc_ranges */
 } tc_state;
 
@@ -320,6 +322,21 @@ static struct {
                                        * ranges                               */
     rhi_texture  *hd_dummy;           /* 1x1 stand-in for the set-4 atlas and
                                        * for the set-2 prop key image         */
+    /* The fold entry table at set 4 binding 1: TC_HD_SLICES slices of
+     * hd_cap entries, one per write, so a write never touches a slice an
+     * unretired frame bound (hd_slice_serial). hd_old holds the buffers
+     * growth replaced until their frames retire. */
+    rhi_buffer   *hd_buf;
+    uint32_t      hd_cap;             /* entries per slice                    */
+    uint32_t      hd_stride;          /* bytes per slice                      */
+    int           hd_cur;             /* the slice draws bind                 */
+    uint64_t      hd_slice_serial[4]; /* the last frame that bound each slice */
+    uint32_t      hd_w_gen, hd_w_epoch; /* what hd_cur holds                  */
+    int32_t       hd_w_n;             /* the state count written, -1 none      */
+    int           hd_avail;           /* the entries hd_cur holds              */
+    float       (*hd_tmp)[16];        /* the copy buffer, hd_cap entries      */
+    rhi_buffer   *hd_old[4];
+    uint64_t      hd_old_serial[4];
     _Atomic(tc_store *) prev_live;    /* previous-tick store (set 2, binding 1):
                                        * corner records and colour tables     */
     uint32_t      shadow_cap;         /* units prev_shadow holds (>= prev_cap) */
@@ -807,6 +824,131 @@ static void tc_store_free(rhi_device *dev, tc_store *st)
     atomic_fetch_sub_explicit(&s_tc.stores_alive, 1, memory_order_relaxed);
 }
 
+/* Fold table slices: one per write, enough that the slice a write takes
+ * was last bound RHI_FRAMES_IN_FLIGHT frames ago (one write per frame). */
+#define TC_HD_SLICES (RHI_FRAMES_IN_FLIGHT + 1)
+_Static_assert(TC_HD_SLICES <= 4, "terrain-cache fold table: hd_slice_serial holds 4 slices");
+/* The fold table's first capacity in entries; it doubles to fit. */
+#define TC_HD_CAP0 512u
+/* Bytes per fold entry: 4 vec4. */
+#define TC_HD_ENTRY_BYTES (16u * sizeof(float))
+
+/** @brief Replace the fold table buffer with one of `cap` entries per slice; the old one is destroyed once its frames retire.
+ *
+ * Device-owning thread. The new buffer holds no entries until the next
+ * tc_hd_flush writes them.
+ * @param dev Device.
+ * @param cap Entries per slice.
+ * @return 0, or -1 when the buffer, its copy buffer or a retire slot is
+ *         unavailable (the old buffer stays). */
+static int tc_hd_make(rhi_device *dev, uint32_t cap)
+{
+    int k = -1;
+    for (int i = 0; i < 4 && s_tc.hd_buf; i++) if (!s_tc.hd_old[i]) { k = i; break; }
+    if (s_tc.hd_buf && k < 0) return -1;
+    const uint32_t al = rhi_storage_offset_align(dev);
+    const uint32_t stride = (uint32_t)((cap * TC_HD_ENTRY_BYTES + al - 1u) / al * al);
+    float (*tmp)[16] = (float (*)[16])malloc((size_t)cap * TC_HD_ENTRY_BYTES);
+    rhi_buffer *b = tmp ? rhi_create_storage_buffer_device(dev, (size_t)stride * TC_HD_SLICES) : NULL;
+    if (!b) { free(tmp); return -1; }
+    if (s_tc.hd_buf) {
+        s_tc.hd_old[k] = s_tc.hd_buf;
+        s_tc.hd_old_serial[k] = rhi_frame_serial(dev);
+    }
+    free(s_tc.hd_tmp);
+    s_tc.hd_tmp = tmp;
+    s_tc.hd_buf = b;
+    s_tc.hd_cap = cap;
+    s_tc.hd_stride = stride;
+    s_tc.hd_cur = 0;
+    memset(s_tc.hd_slice_serial, 0, sizeof s_tc.hd_slice_serial);
+    s_tc.hd_w_n = -1;                         /* holds nothing */
+    return 0;
+}
+
+/** @brief Destroy the fold table buffers, the replaced ones included; shutdown only.
+ * @param dev Device. */
+static void tc_hd_free_all(rhi_device *dev)
+{
+    for (int i = 0; i < 4; i++) {
+        if (s_tc.hd_old[i]) rhi_destroy_buffer(dev, s_tc.hd_old[i]);
+        s_tc.hd_old[i] = NULL;
+    }
+    if (s_tc.hd_buf) rhi_destroy_buffer(dev, s_tc.hd_buf);
+    s_tc.hd_buf = NULL;
+    free(s_tc.hd_tmp);
+    s_tc.hd_tmp = NULL;
+    s_tc.hd_cap = 0;
+}
+
+/** @brief Destroy the replaced fold table buffers whose frames retired.
+ * @param fs The frame serial. */
+static void tc_hd_retire(uint64_t fs)
+{
+    for (int i = 0; i < 4; i++)
+        if (s_tc.hd_old[i] && s_tc.hd_old_serial[i] + RHI_FRAMES_IN_FLIGHT <= fs) {
+            rhi_destroy_buffer(s_tc.dev, s_tc.hd_old[i]);
+            s_tc.hd_old[i] = NULL;
+        }
+}
+
+/** @brief Grow the fold table to hold at least n entries per slice, doubling from its capacity.
+ * @param n The entries a slice must hold. */
+static void tc_hd_reserve(uint32_t n)
+{
+    if (n <= s_tc.hd_cap) return;
+    uint32_t cap = s_tc.hd_cap ? s_tc.hd_cap : TC_HD_CAP0;
+    while (cap < n) cap *= 2u;
+    (void)tc_hd_make(s_tc.dev, cap);
+}
+
+/** @brief Write a state's fold entries into the next slice and bind it, when that slice's frames retired.
+ *
+ * The first write after a (re)allocation uses the current slice, which no
+ * frame has read. A slice still in flight leaves the bound one as it is,
+ * and the next frame retries.
+ * @param fs The frame serial.
+ * @param n The state's entry count.
+ * @param gen The state's fold generation.
+ * @param ep The fold epoch. */
+static void tc_hd_write(uint64_t fs, int32_t n, uint32_t gen, uint32_t ep)
+{
+    const int k = s_tc.hd_w_n < 0 ? s_tc.hd_cur : (s_tc.hd_cur + 1) % TC_HD_SLICES;
+    if (s_tc.hd_slice_serial[k] != 0 && s_tc.hd_slice_serial[k] + RHI_FRAMES_IN_FLIGHT > fs)
+        return;
+    const int want = n < (int32_t)s_tc.hd_cap ? n : (int)s_tc.hd_cap;
+    const int got = s_tc.hd_tmp ? openpete_native_hdfold_read(gen, want, s_tc.hd_tmp) : 0;
+    if (got > 0)
+        rhi_update_buffer_range(s_tc.hd_buf, s_tc.hd_tmp, (size_t)k * s_tc.hd_stride,
+                                (size_t)got * TC_HD_ENTRY_BYTES);
+    s_tc.hd_cur = k;
+    s_tc.hd_w_n = n; s_tc.hd_w_gen = gen; s_tc.hd_w_epoch = ep;
+    s_tc.hd_avail = got;
+}
+
+/** @brief Bring the bound fold table slice up to the selected state's entries; once per frame, inside it.
+ *
+ * Destroys replaced buffers whose frames retired. When the state's
+ * generation, count or the fold epoch moved since the slice was written,
+ * grows the buffer to fit (doubling), copies the entries
+ * (openpete_native_hdfold_read) into the next slice and binds that one from
+ * now on. The slice bound this frame is stamped with the frame serial.
+ * @param fs The frame serial.
+ * @return The entries the bound slice holds of the state's count; fewer
+ *         only when the buffer could not grow. */
+static int tc_hd_flush(uint64_t fs)
+{
+    tc_hd_retire(fs);
+    const int32_t n = s_tc.sel.hd_n > 0 ? s_tc.sel.hd_n : 0;
+    const uint32_t gen = s_tc.sel.hd_gen, ep = openpete_native_hdfold_epoch();
+    if (n != s_tc.hd_w_n || gen != s_tc.hd_w_gen || ep != s_tc.hd_w_epoch) {
+        tc_hd_reserve((uint32_t)n);
+        tc_hd_write(fs, n, gen, ep);
+    }
+    s_tc.hd_slice_serial[s_tc.hd_cur] = fs;
+    return s_tc.hd_w_n < 0 ? 0 : s_tc.hd_avail;
+}
+
 /** @brief Free every buffer pair one arena owns and clear the pointers.
  *
  * The pairs are its live buffers and the ones its two handshakes may still
@@ -1287,6 +1429,12 @@ int openpete_tercache_init(rhi_device *dev, void (*batch)(int open))
      * first build, which may run on the thread that runs the guest. */
     s_tc.ubo = rhi_create_ubo(dev, (uint32_t)TC_UBO_BLOCK, 2);
     if (!s_tc.ubo) return 0;
+    if (tc_hd_make(dev, TC_HD_CAP0) != 0) {
+        fprintf(stderr, "[ter-gpu] init failed (fold table) - "
+                        "terrain cache disabled, CPU path stays\n");
+        openpete_tercache_shutdown(dev);
+        return 0;
+    }
     s_tc.prev_cap = tc_prev_cap_init();
     tc_store *st = tc_store_make(dev, s_tc.prev_cap);
     atomic_store_explicit(&s_tc.prev_live, st, memory_order_release);
@@ -1386,6 +1534,7 @@ void openpete_tercache_shutdown(rhi_device *dev)
         if (s_tc.ps.pipe_ca[i]) rhi_destroy_pipeline(dev, s_tc.ps.pipe_ca[i]);
     }
     if (s_tc.ubo)             rhi_destroy_ubo(dev, s_tc.ubo);
+    tc_hd_free_all(dev);
     tc_store_free(dev, atomic_load_explicit(&s_tc.prev_live, memory_order_relaxed));
     tc_store_free(dev, s_tc.prev_new);
     tc_store_free(dev, s_tc.rz_store);
@@ -3389,12 +3538,13 @@ static void tc_globals_f32(tc_globals_ubo *gu, const openpete_tercache_globals *
     for (int i = 0; i < 96; i++) tc_f32_copy(gu->frim_pv[i], g->rim_pv[i], 2);
 }
 
-/** @brief Pack published globals into the std140 globals block: the matrix, the camera and projection fields, fog and flag words, scroll offsets, rim and cover planes, and the HD-fold table when asked.
+/** @brief Pack published globals into the std140 globals block: the matrix, the camera and projection fields, fog and flag words, scroll offsets, rim and cover planes, and the HD-fold count and ramp when asked.
  *
  * @param gu The block; zeroed here.
  * @param g The published globals.
- * @param hdfold 1 to snapshot the HD-fold entry table and ramp, 0 to leave them zero (no fold entry). */
-static void tc_globals_pack(tc_globals_ubo *gu, const openpete_tercache_globals *g, int hdfold)
+ * @param T The state whose fold generation and count to record, or NULL
+ *        to leave the fold zero (no fold entry). */
+static void tc_globals_pack(tc_globals_ubo *gu, const openpete_tercache_globals *g, tc_state *T)
 {
     memset(gu, 0, sizeof(*gu));
     for (int k = 0; k < 3; k++) {
@@ -3412,15 +3562,17 @@ static void tc_globals_pack(tc_globals_ubo *gu, const openpete_tercache_globals 
     memcpy(gu->sdv, g->scroll_dv, sizeof(gu->sdv));
     memcpy(gu->sdvc, g->scroll_dvc, sizeof(gu->sdvc));
     gu->rim_cnt[0]  = g->rim_n;
-    if (hdfold) {   /* HD-fold entry table + continuous-fog ramp (level-lifetime state,
-         * snapshotted per build like the rest of the globals). */
-        int n = 0; float lad[2];
-        const void *tab = openpete_native_hdfold_table(&n, lad);
+    if (T) {   /* HD-fold count + continuous-fog ramp (level-lifetime state,
+         * snapshotted per build like the rest of the globals); the present
+         * uploads the build's entries (tc_hd_flush). */
+        float lad[2];
+        uint32_t gen = 0;
+        const int n = openpete_native_hdfold_count(&gen, lad);
         gu->hd_lad[0] = lad[0]; gu->hd_lad[1] = lad[1];
         gu->hd_lad[2] = (float)n;
         gu->hd_lad[3] = n > 0 ? 1.0f : 0.0f;
-        if (n > 0)
-            memcpy(gu->hd_entry, tab, (size_t)n * sizeof(gu->hd_entry[0]));
+        T->hd_gen = gen;
+        T->hd_n = n;
     }
     gu->cov_cnt[0]   = g->cov_n;
     gu->cov_cnt[1]   = g->cov_blend;
@@ -3484,7 +3636,7 @@ void openpete_tercache_frame_begin(const openpete_tercache_globals *g,
      * draw (inside the frame, current slot only). */
     tc_state *T = tc_begin_state(stamp, immediate);
     tc_globals_ubo *gu = &T->g;
-    tc_globals_pack(gu, g, 1);
+    tc_globals_pack(gu, g, T);
 
     /* reset sector flags; origins are rewritten by sector_set */
     for (int i = 0; i < OPTC_SLOTS; i++) T->sec[i].o[3] = 0.0f;
@@ -3506,6 +3658,7 @@ void openpete_tercache_frame_skip(uint32_t stamp, int immediate)
     tc_store_adopt();
     tc_state *T = tc_begin_state(stamp, immediate);
     memset(&T->g, 0, sizeof(T->g));
+    T->hd_n = 0;
     for (int i = 0; i < OPTC_SLOTS; i++) T->sec[i].o[3] = 0.0f;
     T->rl.n = -1;                         /* no range list until the commit */
     tc_state_mark(T);
@@ -4148,6 +4301,8 @@ static void tc_ubo_flush_frame(void)
     const int snap_now = openpete_native_vertex_snap_present();   /* 0 or 1 */
     const uint64_t fs = rhi_frame_serial(s_tc.dev);
     if (s_tc.ubo_flush_serial == fs) return;
+    const int hd_avail = tc_hd_flush(fs);
+    if ((float)hd_avail < s_tc.sel.g.hd_lad[2]) s_tc.sel.g.hd_lad[2] = (float)hd_avail;
     rhi_ubo_write(s_tc.ubo, 0, &s_tc.sel.g, sizeof(s_tc.sel.g));
     rhi_ubo_write(s_tc.ubo, 1, s_tc.sel.sec, sizeof(s_tc.sel.sec));
     s_tc.ubo_flush_serial = fs;
@@ -4206,7 +4361,11 @@ static int tc_bind_draw_inputs(rhi_texture *vram, const openpete_tercache_keys *
     }
     rhi_texture *at = openpete_native_hdfold_atlas();
     if (!at) at = s_tc.hd_dummy;
-    if (at) rhi_bind_texture_set(s_tc.dev, at, 4);
+    if (rhi_bind_texture_storage(s_tc.dev, at, s_tc.hd_buf, s_tc.hd_stride, 4,
+                                 (uint32_t)s_tc.hd_cur * s_tc.hd_stride) != 0) {
+        atomic_fetch_add_explicit(&s_tc.bind_refusals, 1u, memory_order_relaxed);
+        return -1;
+    }
     rhi_ubo_bind_at(s_tc.dev, s_tc.ubo, 5, 0);
     rhi_ubo_bind_at(s_tc.dev, s_tc.ubo, 6, 1);
     return 0;
@@ -5029,7 +5188,7 @@ openpete_tercache_preview_gpu *openpete_tercache_preview_prepare(rhi_device *dev
     const uint32_t px = 0;
     rhi_update_rgba8(dev, g->dummy, &px);
     static tc_globals_ubo gu;   /* display owner only */
-    tc_globals_pack(&gu, &p->g, 0);
+    tc_globals_pack(&gu, &p->g, NULL);
     g->b = (struct tc_preview_batch_gpu *)calloc((size_t)(p->nbatch > 0 ? p->nbatch : 1), sizeof(*g->b));
     if (!g->b) { tc_preview_gpu_free(g); return NULL; }
     g->nbatch = p->nbatch;
@@ -5055,7 +5214,10 @@ static int tc_preview_bind(openpete_tercache_preview_gpu *g, int pipe, int i, co
     if (rhi_bind_texture_storage(g->dev, g->dummy, g->store,
                                  (uint32_t)(OPTC_PREV_REC_WORDS * sizeof(uint32_t)), 2, 0) != 0)
         return -1;
-    rhi_bind_texture_set(g->dev, g->dummy, 4);
+    /* Set 4's storage is never read: the preview's globals name no fold entry. */
+    if (rhi_bind_texture_storage(g->dev, g->dummy, g->store,
+                                 (uint32_t)(OPTC_PREV_REC_WORDS * sizeof(uint32_t)), 4, 0) != 0)
+        return -1;
     rhi_ubo_bind_at(g->dev, g->b[i].ubo, 5, 0);
     rhi_ubo_bind_at(g->dev, g->b[i].ubo, 6, 1);
     tc_push(g->dev, pc);

@@ -262,8 +262,8 @@ layout(std140, set = 5, binding = 0) uniform TerrainGlobals {
     vec4  rim_nrm[6];    /* unit view normal; w = outline vn              */
     vec4  rim_bbox[6];   /* outline UV bbox pulo, puhi, pvlo, pvhi        */
     vec2  rim_pv[96];    /* outlines in (U,W), 16 slots per plane         */
-    vec4  hd_lad;        /* HD fold: CONT-fog ramp ts, tb; count; enable  */
-    vec4  hd_ent[1664];  /* 416 entries x 4 vec4 (rect/atlas/fogA/fogB)   */
+    vec4  hd_lad;        /* HD fold: CONT-fog ramp ts, tb; count; enable;
+                          * the entries ride set 4 (terrain_shade.glsl)   */
     /* Portal cover planes, read by terrain.frag (portal_cover.glsl): active
      * opening planes in SCREEN space. cov_cnt.x = plane count (0 = test
      * off); cov_abc.w = the plane's outline point count (pn < 3 never

@@ -1297,7 +1297,11 @@ typedef struct rhi_pipeline_desc {
                                  * the key target twice), 2: the prop key
                                  * image,
                                  * 3: the material contract's UBO pair,
-                                 * 4: HD-replacement atlas sampler,
+                                 * 4: the HD-replacement atlas sampler at
+                                 * binding 0 beside the fold entry table, a
+                                 * dynamic storage buffer at binding 1 (the
+                                 * tex_ssbo_set2 layout, bound with
+                                 * rhi_bind_texture_storage),
                                  * 5: TerrainGlobals, 6: TerrainSectors - both
                                  * single-binding via rhi_ubo_bind_at},
                                  * push constants visible to VERTEX|FRAGMENT

@@ -629,7 +629,9 @@ int  openpete_native_tercache_usable(void) OP_REQUIRES_SHARED(sim);
  * is a no-op with a window, so exactly one of the two sites is live in any
  * mode and the device is never serviced from two threads, and a no-op when
  * the retained path is not usable this present
- * (openpete_native_tercache_usable). */
+ * (openpete_native_tercache_usable). It also runs the fold's upload and
+ * atlas growth (openpete_native_hdfold_flush), which a windowed present
+ * runs at its frame's start. */
 void openpete_native_tercache_service_headless(void) OP_REQUIRES_SHARED(sim);
 
 /* ---- HD texture-replacement fold (pack art in the retained path) --------
@@ -637,8 +639,10 @@ void openpete_native_tercache_service_headless(void) OP_REQUIRES_SHARED(sim);
  * helpers plus the frame upload point). The feeder's bake interns one entry
  * per emitted textured tri; the retained fragment stage samples the fold
  * atlas instead of the VRAM model when a face carries an entry id (upper
- * halves of the mat_far1/mat_near1 clut words). */
-#define OPENPETE_HDFOLD_MAX 416   /* entry-table cap (globals-UBO budget) */
+ * halves of the mat_far1/mat_near1 clut words). The entry table grows on
+ * demand; the cache uploads it to the storage buffer at set 4 beside the
+ * atlas. */
+#define OPENPETE_HDFOLD_MAX 65535  /* entry ids are the 16-bit vertex field, 0 = none */
 
 /** @brief Return 1 when the HD texture-replacement fold is active.
  *
@@ -682,28 +686,44 @@ void openpete_native_hdfold_modtex_refresh(void);
  * @param us The tri's three U texel coordinates in page space.
  * @param vs The tri's three V texel coordinates in page space.
  * @return 0 when the fold is off or the tri has no replacement, a 1-based
- *         entry id, or -1 when the entry table, the atlas or the upload
- *         queue is full; on -1 the caller claims the sector back to the CPU
- *         walk. */
+ *         entry id, or -1 when the entry table holds OPENPETE_HDFOLD_MAX
+ *         entries or the image does not fit the live atlas (a growth is
+ *         then requested, and the epoch steps when it goes live); on -1
+ *         the caller claims the sector back to the CPU walk. */
 int  openpete_native_hdfold_intern(int tpx, int tpy, int clx, int cly, int bpp,
                                    const float us[3], const float vs[3]);
 
-/** @brief Return the fold entry table for the retained terrain globals fill.
+/** @brief Return the fold's live entry count and generation, and the continuous-fog ramp.
  *
- * The table holds OPENPETE_HDFOLD_MAX entries of 4 vec4 each: the
- * page-anchored texel rect, the atlas rect, fog affine A with the filter
- * class in w (0 nearest, 1 linear), and fog affine B. The first count
- * entries are live.
- * @param count Receives the live entry count; may be NULL.
+ * Entries are append-only within a generation; openpete_native_hdfold_reset
+ * starts the next one. A state built from these values reads its entries
+ * with openpete_native_hdfold_read.
+ * @param gen Receives the generation; may be NULL.
  * @param lad Receives the continuous-fog ramp, or zeros when the pack has
  *        none; may be NULL.
- * @return The table base; never NULL. */
-const void *openpete_native_hdfold_table(int *count, float lad[2]);
+ * @return The live entry count. */
+int openpete_native_hdfold_count(uint32_t *gen, float lad[2]);
+
+/** @brief Copy the payloads of entries 0 to n - 1 of a generation, 4 vec4 each.
+ *
+ * Each entry is the page-anchored texel rect, the atlas rect, fog affine A
+ * with the filter class in w (0 nearest, 1 linear), and fog affine B with
+ * the mod-texture mark in w. Any thread; an entry rewritten concurrently
+ * (a mod texture re-registered) is copied whole, old or new. The current
+ * generation and the one before it are readable; an older one copies
+ * nothing.
+ * @param gen The generation openpete_native_hdfold_count returned.
+ * @param n The entries wanted.
+ * @param dst Receives the payloads.
+ * @return The entries copied. */
+int openpete_native_hdfold_read(uint32_t gen, int n, float (*dst)[16]);
 
 /** @brief Return the fold atlas texture that retained terrain samples at set 4.
  *
  * Created by openpete_native_hdfold_prime at bring-up, or by the first
- * openpete_native_hdfold_flush with queued uploads.
+ * openpete_native_hdfold_flush with queued uploads, and replaced by a
+ * taller one when a growth completes (the old one is destroyed once its
+ * frames retire), so the caller reads it at each bind.
  * @return The atlas, or NULL before either creates it. */
 struct rhi_texture *openpete_native_hdfold_atlas(void);
 
@@ -749,7 +769,7 @@ int openpete_native_material_chain_ready(void);
 void openpete_native_material_chain_bind(struct rhi_device *dev, int entry,
                                          const struct openpete_mod_cdata *cd);
 
-/** @brief Return the number of fold atlas uploads still queued.
+/** @brief Return the number of fold atlas uploads still queued, a growth's re-uploads included.
  *
  * Each openpete_native_hdfold_flush drains at most 96. The screenshot
  * compose repeats, up to 8 retries, until this reaches 0, so a capture
@@ -759,19 +779,22 @@ int openpete_native_hdfold_pending(void);
 
 /** @brief Return the fold epoch.
  *
- * Bumped on every new entry and on a flush that drains the upload queue. A
+ * Bumped on every new entry, on a flush that drains the upload queue and
+ * when a grown atlas goes live. A
  * sector claimed back to the CPU walk for fold overflow rebakes when it
  * moves, since a new entry or a drained queue can clear the overflow.
  * @return The epoch. */
 uint32_t openpete_native_hdfold_epoch(void);
 
-/** @brief Upload queued fold atlas rects into the current rhi frame.
+/** @brief Upload queued fold atlas rects into the current rhi frame and advance a requested atlas growth.
  *
  * Called after begin_frame and before the first render pass. Uploads at
  * most 96 rects per call and keeps the rest queued; draining the queue bumps
  * the epoch. Creates the atlas when it does not exist; a failed creation
- * drops the queue. No-op when nothing is queued or native render is off.
- * Serialized with openpete_native_hdfold_intern by the fold mutex. */
+ * drops the queue. A growth uploads at most 96 placements per call into the
+ * taller atlas and makes it live when all are in. No-op when nothing is
+ * queued, no growth is requested, or native render is off. Serialized with
+ * openpete_native_hdfold_intern by the fold mutex. */
 void openpete_native_hdfold_flush(void);
 /** @brief Create the fold atlas and make it resident ahead of first use.
  *
@@ -781,11 +804,12 @@ void openpete_native_hdfold_flush(void);
  * @param dev Device that owns the atlas. */
 void openpete_native_hdfold_prime(struct rhi_device *dev);
 
-/** @brief Drop every fold entry and queued upload and rewind the atlas packer.
+/** @brief Start the next fold generation: no entries, no queued upload, the atlas packer rewound.
  *
- * Called on a level change. The atlas texture is kept and later entries
- * overwrite its content. Entry ids baked into sectors no longer name
- * entries, so the caller rebakes those sectors; the epoch is not bumped. */
+ * Called on a level change. The atlas texture is kept at its height and
+ * later entries overwrite its content. Entry ids baked into sectors no
+ * longer name entries of the new generation, so the caller rebakes those
+ * sectors; the epoch is not bumped. */
 void openpete_native_hdfold_reset(void);
 
 /* ---- chunk management (builder side) ------------------------------------ */

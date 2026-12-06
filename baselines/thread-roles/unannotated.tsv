@@ -1278,15 +1278,6 @@ core/renderer/native_render.c	-	s_hd_fb_n	static	-
 core/renderer/native_render.c	-	s_hd_fb_slot	static	-	
 core/renderer/native_render.c	-	s_hd_pending	static	-	
 core/renderer/native_render.c	-	s_hd_pending_n	static	-	
-core/renderer/native_render.c	-	s_hdf_atlas	static	-	
-core/renderer/native_render.c	-	s_hdf_ent	static	-	
-core/renderer/native_render.c	-	s_hdf_n	static	-	
-core/renderer/native_render.c	-	s_hdf_pending	static	-	
-core/renderer/native_render.c	-	s_hdf_pending_n	static	-	
-core/renderer/native_render.c	-	s_hdf_shelf_h	static	-	
-core/renderer/native_render.c	-	s_hdf_shelf_x	static	-	
-core/renderer/native_render.c	-	s_hdf_shelf_y	static	-	
-core/renderer/native_render.c	-	s_hdf_tab	static	-	
 core/renderer/native_render.c	-	s_held	static	-	
 core/renderer/native_render.c	-	s_held_2d_mark	static	-	
 core/renderer/native_render.c	-	s_held_2d_presents	static	-	

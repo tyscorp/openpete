@@ -581,7 +581,7 @@ typedef struct {
                                  * sunk-pickup depth snap (psx_moby_snap.glsl,
                                  * table at set 7); NULL when not built */
 } nr_cover_twin;
-#define NR_COVER_TWINS 17
+#define NR_COVER_TWINS 19
 /* An opaque ACTOR pipeline and its twins: actor = the same description with
  * the fragment stage's _actor variant (the tie-pull depth export,
  * psx_key_contest.glsl op_actor_tie_depth); twin = the _shell variant
@@ -6284,6 +6284,8 @@ static struct {
     rhi_pipeline *hd_cutout_punch_pipe;
     rhi_pipeline *hd_scene_blend_pipe;/* HD replacement, alpha scene group (ABR 0): ztest, no zwrite */
     rhi_pipeline *hd_scene_add_pipe;  /* HD replacement, additive scene group (ABR 1): ztest, no zwrite */
+    rhi_pipeline *hd_scene_sub_pipe;  /* mod textures, subtractive scene group (ABR 2): ztest, no zwrite */
+    rhi_pipeline *hd_scene_qadd_pipe; /* mod textures, quarter-additive scene group (ABR 3) */
     rhi_texture  *mat_pack_dummy;     /* 1x1 opaque white bound at set 1 for material
                                        * draws with no pack replacement (op_pack_tex
                                        * needs a valid RGBA descriptor either way) */
@@ -7256,6 +7258,8 @@ typedef struct {
     rhi_pipeline_desc hd_cutout_punch_desc;
     rhi_pipeline_desc hd_scene_blend_desc;
     rhi_pipeline_desc hd_scene_add_desc;
+    rhi_pipeline_desc hd_scene_sub_desc;
+    rhi_pipeline_desc hd_scene_qadd_desc;
     rhi_pipeline_desc freeze_overlay_desc;
     rhi_pipeline_desc freeze_plain_desc;
     rhi_pipeline_desc resolve_desc;
@@ -7665,6 +7669,13 @@ static void nr_eager_descs_init(nr_eager_descs *d)
         .blend = RHI_BLEND_ADD, .depth_test = true, .depth_write_off = true,
         .uses_vram = true, .push_const_size = sizeof(hd_pc),
     };
+    /* The subtractive and quarter-additive HD twins draw mod-textured runs
+     * alone (draw_modtex_run): a mod texture has no VRAM texels for the SD
+     * pipe to fall back on. Texture-pack runs of those groups keep SD. */
+    d->hd_scene_sub_desc = d->hd_scene_add_desc;
+    d->hd_scene_sub_desc.blend = RHI_BLEND_SUBTRACT;
+    d->hd_scene_qadd_desc = d->hd_scene_add_desc;
+    d->hd_scene_qadd_desc.blend = RHI_BLEND_ADD_QUARTER;
     d->freeze_overlay_desc = (rhi_pipeline_desc){
         .vert_spv = "psx_sample.vert.spv",
         .frag_spv = "freeze_overlay.frag.spv",
@@ -7783,6 +7794,8 @@ typedef struct {
     rhi_pipeline *hd_cutout_punch_pipe;
     rhi_pipeline *hd_scene_blend_pipe;
     rhi_pipeline *hd_scene_add_pipe;
+    rhi_pipeline *hd_scene_sub_pipe;
+    rhi_pipeline *hd_scene_qadd_pipe;
     rhi_pipeline *freeze_overlay_pipe;
     rhi_pipeline *freeze_plain_pipe;
     rhi_pipeline *resolve_pipe;
@@ -7821,7 +7834,8 @@ static const nr_eager_row k_eager_first[] = {
 static const nr_eager_row k_eager_rest[] = {
     NR_EAGER_ROW(hd_tex), NR_EAGER_ROW(hd_cutout), NR_EAGER_ROW(hd_cutout_mark),
     NR_EAGER_ROW(gouraud_punch), NR_EAGER_ROW(scene_tex_punch), NR_EAGER_ROW(hd_cutout_punch),
-    NR_EAGER_ROW(hd_scene_blend), NR_EAGER_ROW(hd_scene_add), NR_EAGER_ROW(freeze_overlay),
+    NR_EAGER_ROW(hd_scene_blend), NR_EAGER_ROW(hd_scene_add), NR_EAGER_ROW(hd_scene_sub),
+    NR_EAGER_ROW(hd_scene_qadd), NR_EAGER_ROW(freeze_overlay),
     NR_EAGER_ROW(freeze_plain), NR_EAGER_ROW(resolve), NR_EAGER_ROW(ovl_resolve),
     NR_EAGER_ROW(occl), NR_EAGER_ROW(gouraud_mark), NR_EAGER_ROW(scene_tex_mark),
     NR_EAGER_ROW(gouraud_fill), NR_EAGER_ROW(terrain_key), NR_EAGER_ROW(portal_far),
@@ -7949,6 +7963,7 @@ static int nr_eager_twins(rhi_device *dev, const nr_eager_descs *d, const nr_eag
         { &d->scene_tex_blend_desc, p->scene_tex_blend_pipe, 0 }, { &d->scene_tex_add_desc, p->scene_tex_add_pipe, 0 },
         { &d->scene_tex_sub_desc, p->scene_tex_sub_pipe, 0 }, { &d->scene_tex_qadd_desc, p->scene_tex_qadd_pipe, 0 },
         { &d->hd_scene_blend_desc, p->hd_scene_blend_pipe, 0 }, { &d->hd_scene_add_desc, p->hd_scene_add_pipe, 0 },
+        { &d->hd_scene_sub_desc, p->hd_scene_sub_pipe, 0 }, { &d->hd_scene_qadd_desc, p->hd_scene_qadd_pipe, 0 },
         { &d->gouraud_desc, p->gouraud_pipe, 1 }, { &d->gouraud_mark_desc, p->gouraud_mark_pipe, 1 },
         { &d->scene_tex_desc, p->scene_tex_pipe, 1 }, { &d->scene_tex_mark_desc, p->scene_tex_mark_pipe, 1 },
         { &d->hd_cutout_desc, p->hd_cutout_pipe, 1 }, { &d->hd_cutout_mark_desc, p->hd_cutout_mark_pipe, 1 },
@@ -9128,6 +9143,8 @@ int openpete_native_render_init(const openpete_options_t *opts, int win_w, int w
     s_nr.hd_cutout_punch_pipe = P.hd_cutout_punch_pipe;
     s_nr.hd_scene_blend_pipe = P.hd_scene_blend_pipe;
     s_nr.hd_scene_add_pipe = P.hd_scene_add_pipe;
+    s_nr.hd_scene_sub_pipe = P.hd_scene_sub_pipe;
+    s_nr.hd_scene_qadd_pipe = P.hd_scene_qadd_pipe;
     /* Material draws bind op_pack_tex (set 1) unconditionally - a shader that
      * references it statically needs a valid RGBA descriptor even on draws
      * with no pack replacement. Opaque white keeps it inert if sampled. */
@@ -9229,6 +9246,10 @@ void openpete_native_tercache_service_headless(void) OP_REQUIRES_SHARED(sim)
     if (!s_nr.headless) return;
     if (!openpete_native_tercache_usable()) return;
     openpete_tercache_present_service();
+    /* The fold atlas's uploads and growth advance once per VBL as a
+     * windowed present's flush advances them, outside a frame as one-shot
+     * submits; a no-op with nothing queued. */
+    openpete_native_hdfold_flush();
 }
 
 uint64_t openpete_native_render_acquire_sheds(void)
@@ -14408,7 +14429,7 @@ static void hd_flush_pending(void)
     }
 }
 
-static rhi_texture *s_hdf_atlas;   /* HD-fold atlas, defined with the fold below */
+static void hdfold_shutdown(void);
 
 /** @brief Destroy every HD replacement texture, the HD-fold atlas and every queued upload's owned copy.
  *
@@ -14423,8 +14444,7 @@ static void hd_cache_shutdown(void)
     s_hd_fb_n = 0;
     for (int i = 0; i < s_hd_pending_n; i++) free(s_hd_pending[i].own);
     s_hd_pending_n = 0;
-    rhi_destroy_texture(s_nr.dev, s_hdf_atlas);
-    s_hdf_atlas = NULL;
+    hdfold_shutdown();
 }
 
 /* Draw a bucket's textured vert range [first_vert, first_vert+vert_count),
@@ -15477,26 +15497,84 @@ static void tp_pack_fog(const psx_material* m, int cly, int fog_delta,
  * (file, material) at bake time - file pixels packed into one shared
  * atlas, the fog transform tp_pack_fog computes per sub-run baked per
  * entry - and the terrain fragment stage samples the atlas by the entry
- * id carried in the vertex stream. Entries ride the terrain globals UBO
- * (4 vec4 each: page rect / atlas rect / fogA / fogB). */
-#define HDFOLD_ATLAS_DIM 2048
-/* Replacement rects uploaded into the atlas per flush. */
+ * id carried in the vertex stream. Entries ride the terrain cache's fold
+ * table storage at set 4 beside the atlas (4 vec4 each: page rect / atlas
+ * rect / fogA / fogB).
+ *
+ * Capacity grows on demand: the table in chunks of HDFOLD_CHUNK entries up
+ * to OPENPETE_HDFOLD_MAX, the atlas in height (HDFOLD_ATLAS_W wide) up to
+ * the smaller of HDFOLD_ATLAS_H_CAP and the device's 2D image limit, and
+ * the upload queue without bound. A pack that does not fit the live atlas
+ * requests the next height and fails (the sector claims back to the CPU
+ * walk) until the grown atlas holds every placement and goes live, which
+ * steps the epoch so claimed sectors rebake. */
+#define HDFOLD_ATLAS_W 2048
+#define HDFOLD_ATLAS_H0 2048
+/* The atlas height bound: 2048 x 16384 RGBA8 is 128 MiB. */
+#define HDFOLD_ATLAS_H_CAP 16384
+/* Replacement rects uploaded into an atlas per flush. */
 #define HDFOLD_UPLOAD_PER_FRAME 96
+/* Entries per table chunk; chunks are allocated on first use and kept. */
+#define HDFOLD_CHUNK 256
+#define HDFOLD_CHUNKS ((OPENPETE_HDFOLD_MAX + HDFOLD_CHUNK - 1) / HDFOLD_CHUNK)
 
+/* One fold entry. The dedup identity and the placement index belong to the
+ * interning thread; the payload is read on the presenting thread
+ * (openpete_native_hdfold_read) through the seqlock `seq`, odd while a
+ * write is in progress. */
 typedef struct {
     const unsigned char *pixels;             /* dedup identity (file) */
     int tpx, tpy, clx, cly, bpp;             /* dedup identity (material) */
-    float payload[16];                       /* the 4 UBO vec4s */
+    int place;                               /* its s_hdf_place index, or -1 */
+    OP_ROLE_ATOMIC(uint32_t) seq;
+    OP_ROLE_ATOMIC(uint32_t) pay[16];        /* the 4 vec4, as float bits */
 } hdfold_entry;
-static hdfold_entry s_hdf_ent[OPENPETE_HDFOLD_MAX];
-static float        s_hdf_tab[OPENPETE_HDFOLD_MAX][16];
-static int          s_hdf_n = 0;
-static rhi_texture *s_hdf_atlas = NULL;
-static int   s_hdf_shelf_x, s_hdf_shelf_y, s_hdf_shelf_h;   /* shelf packer */
-static rhi_tex_rect_src s_hdf_pending[512];   /* a full pack's load burst */
-static int   s_hdf_pending_n = 0;
-/* Bumped on every intern and every flush that drains the queue: sectors
- * claimed for fold overflow re-bake when it moves (tgpu_ensure). */
+/* The fold's lock object: the dedup index, the peak, the atlas and the
+ * packer state below are touched only under s_hdf_mx (hdf_lock). */
+static const op_lock_cap_t s_hdf_lock;
+/* Two generations of chunk directories: openpete_native_hdfold_reset
+ * moves to the other, so a state built before a level change still reads
+ * its own entries while the new level's fill the other directory. */
+static OP_ROLE_ATOMIC(hdfold_entry *) s_hdf_dir[2][HDFOLD_CHUNKS];
+static OP_ROLE_ATOMIC(uint32_t) s_hdf_gen;
+static OP_ROLE_ATOMIC(int)      s_hdf_n;
+static int s_hdf_peak OP_GUARDED_BY_CAP(s_hdf_lock);        /* the most entries any level held */
+/* Open-addressing dedup index over the current generation: entry index + 1,
+ * 0 empty. */
+static int32_t *s_hdf_hash OP_GUARDED_BY_CAP(s_hdf_lock);
+static int      s_hdf_hash_cap OP_GUARDED_BY_CAP(s_hdf_lock);
+/* Atlas and packer state. */
+static rhi_texture *s_hdf_atlas OP_GUARDED_BY_CAP(s_hdf_lock) = NULL;
+static int   s_hdf_atlas_h OP_GUARDED_BY_CAP(s_hdf_lock) = HDFOLD_ATLAS_H0;  /* the height packs may use */
+static int   s_hdf_want_h OP_GUARDED_BY_CAP(s_hdf_lock);                     /* a requested height, 0 none */
+static int   s_hdf_max_h OP_GUARDED_BY_CAP(s_hdf_lock) = HDFOLD_ATLAS_H0;    /* the bound, once a device is known */
+static int   s_hdf_max_latched OP_GUARDED_BY_CAP(s_hdf_lock);                /* s_hdf_max_h read the device */
+static int   s_hdf_shelf_x OP_GUARDED_BY_CAP(s_hdf_lock);                    /* shelf packer: next X, */
+static int   s_hdf_shelf_y OP_GUARDED_BY_CAP(s_hdf_lock);                    /* the shelf's Y */
+static int   s_hdf_shelf_h OP_GUARDED_BY_CAP(s_hdf_lock);                    /* and its height */
+static rhi_tex_rect_src *s_hdf_place OP_GUARDED_BY_CAP(s_hdf_lock);          /* every placement of this generation */
+static int   s_hdf_place_n OP_GUARDED_BY_CAP(s_hdf_lock);
+static int   s_hdf_place_cap OP_GUARDED_BY_CAP(s_hdf_lock);
+static rhi_tex_rect_src *s_hdf_pending OP_GUARDED_BY_CAP(s_hdf_lock);        /* placements not yet uploaded */
+static int   s_hdf_pending_n OP_GUARDED_BY_CAP(s_hdf_lock);
+static int   s_hdf_pending_cap OP_GUARDED_BY_CAP(s_hdf_lock);
+/* A growth in progress: the taller atlas, its upload queue (a copy of the
+ * placements when it began) and how much of the queue is uploaded. */
+static rhi_texture      *s_hdf_grow OP_GUARDED_BY_CAP(s_hdf_lock);
+static rhi_tex_rect_src *s_hdf_grow_q OP_GUARDED_BY_CAP(s_hdf_lock);
+static int   s_hdf_grow_n OP_GUARDED_BY_CAP(s_hdf_lock);
+static int   s_hdf_grow_i OP_GUARDED_BY_CAP(s_hdf_lock);
+static int   s_hdf_grow_cap OP_GUARDED_BY_CAP(s_hdf_lock);
+static int   s_hdf_grow_stale OP_GUARDED_BY_CAP(s_hdf_lock);
+static int   s_hdf_grows OP_GUARDED_BY_CAP(s_hdf_lock);
+/* The fold census: -1 unread, then whether OPENPETE_MODTEX_CENSUS is set. */
+static int   s_hdf_census OP_GUARDED_BY_CAP(s_hdf_lock) = -1;
+/* Interns that failed: the table at OPENPETE_HDFOLD_MAX, the atlas (or a
+ * growth in progress). Census only. */
+static OP_ROLE_ATOMIC(unsigned long long) s_hdf_fail_table, s_hdf_fail_atlas;
+/* Bumped on every intern, every flush that drains the queue and every
+ * growth that goes live: sectors claimed for fold overflow re-bake when it
+ * moves (tgpu_ensure). */
 static SDL_AtomicInt s_hdf_epoch = { 1 };
 
 int openpete_native_hdfold_on(void)
@@ -15518,7 +15596,7 @@ int openpete_native_hdfold_on(void)
 }
 
 static SDL_Mutex *s_hdf_mx;
-/** @brief Return the mutex guarding the fold's upload queue and shelf packer, creating it on first use.
+/** @brief Return the mutex guarding the fold's upload queues and shelf packer, creating it on first use.
  *
  * The guest thread (intern, reset) and the presenting thread (flush) both
  * reach it first; a compare-and-swap publishes exactly one mutex and the
@@ -15533,49 +15611,235 @@ static SDL_Mutex *hdf_mx(void)
     return (SDL_Mutex *)SDL_GetAtomicPointer((void **)&s_hdf_mx);
 }
 
+/** @brief Acquire the fold lock (s_hdf_lock, held through s_hdf_mx). */
+static void hdf_lock(void) OP_ACQUIRE_CAP(s_hdf_lock) OP_NO_THREAD_SAFETY_ANALYSIS
+{
+    SDL_LockMutex(hdf_mx());
+}
+
+/** @brief Release the fold lock. */
+static void hdf_unlock(void) OP_RELEASE_CAP(s_hdf_lock) OP_NO_THREAD_SAFETY_ANALYSIS
+{
+    SDL_UnlockMutex(s_hdf_mx);
+}
+
+/** @brief Grow an array to hold at least `need` elements, doubling from 64.
+ * @param arr The array pointer, replaced on growth.
+ * @param cap The capacity, updated on growth.
+ * @param need The element count required.
+ * @param elem The element size.
+ * @return 0, or -1 when the allocation fails (the array is unchanged). */
+static int hdf_reserve(void **arr, int *cap, int need, size_t elem)
+{
+    if (need <= *cap) return 0;
+    int c = *cap > 0 ? *cap : 64;
+    while (c < need) c *= 2;
+    void *p = realloc(*arr, (size_t)c * elem);
+    if (!p) return -1;
+    *arr = p;
+    *cap = c;
+    return 0;
+}
+
+/** @brief Return entry i of generation gen; its chunk must exist.
+ * @param gen The generation.
+ * @param i The entry index.
+ * @return The entry. */
+static hdfold_entry *hdf_at(uint32_t gen, int i)
+{
+    hdfold_entry *c = atomic_load_explicit(&s_hdf_dir[gen & 1u][i / HDFOLD_CHUNK],
+                                           memory_order_acquire);
+    return &c[i % HDFOLD_CHUNK];
+}
+
+/** @brief Return the slot for the next entry of the current generation, allocating its chunk on first use.
+ * @param i The entry index, below OPENPETE_HDFOLD_MAX.
+ * @return The slot, or NULL when the chunk cannot be allocated. */
+static hdfold_entry *hdf_slot(int i)
+{
+    const uint32_t g = atomic_load_explicit(&s_hdf_gen, memory_order_relaxed) & 1u;
+    hdfold_entry *c = atomic_load_explicit(&s_hdf_dir[g][i / HDFOLD_CHUNK], memory_order_relaxed);
+    if (!c) {
+        c = (hdfold_entry *)calloc(HDFOLD_CHUNK, sizeof *c);
+        if (!c) return NULL;
+        atomic_store_explicit(&s_hdf_dir[g][i / HDFOLD_CHUNK], c, memory_order_release);
+    }
+    return &c[i % HDFOLD_CHUNK];
+}
+
+/** @brief Publish an entry's payload under its seqlock.
+ * @param e The entry.
+ * @param p The 16 payload floats. */
+static void hdf_pay_store(hdfold_entry *e, const float p[16])
+{
+    const uint32_t s = atomic_load_explicit(&e->seq, memory_order_relaxed);
+    atomic_store_explicit(&e->seq, s + 1u, memory_order_relaxed);
+    atomic_thread_fence(memory_order_release);
+    for (int k = 0; k < 16; k++) {
+        uint32_t w;
+        memcpy(&w, &p[k], sizeof w);
+        atomic_store_explicit(&e->pay[k], w, memory_order_relaxed);
+    }
+    atomic_store_explicit(&e->seq, s + 2u, memory_order_release);
+}
+
+/** @brief Read an entry's payload under its seqlock, retrying across a concurrent write.
+ * @param e The entry.
+ * @param p Receives the 16 payload floats. */
+static void hdf_pay_load(hdfold_entry *e, float p[16])
+{
+    for (;;) {
+        const uint32_t s = atomic_load_explicit(&e->seq, memory_order_acquire);
+        if (s & 1u) continue;
+        for (int k = 0; k < 16; k++) {
+            const uint32_t w = atomic_load_explicit(&e->pay[k], memory_order_relaxed);
+            memcpy(&p[k], &w, sizeof w);
+        }
+        atomic_thread_fence(memory_order_acquire);
+        if (atomic_load_explicit(&e->seq, memory_order_relaxed) == s) return;
+    }
+}
+
+/** @brief Hash a dedup identity: a mod texture by its id alone, a pack entry by file and material.
+ * @param px The file's pixels (ignored at bpp 32).
+ * @param tpx Texture page X, or the mod texture id at bpp 32.
+ * @param tpy Texture page Y.
+ * @param clx CLUT X.
+ * @param cly CLUT Y.
+ * @param bpp Texel depth, 32 for a mod texture.
+ * @return The hash. */
+static uint32_t hdf_key_hash(const unsigned char *px, int tpx, int tpy, int clx, int cly, int bpp)
+{
+    uint64_t h = 1469598103934665603ull;
+    const uint64_t w[6] = { bpp == 32 ? 0u : (uint64_t)(uintptr_t)px, (uint64_t)(uint32_t)tpx,
+                            (uint64_t)(uint32_t)tpy, (uint64_t)(uint32_t)clx,
+                            (uint64_t)(uint32_t)cly, (uint64_t)(uint32_t)bpp };
+    for (int k = 0; k < 6; k++) { h ^= w[k]; h *= 1099511628211ull; }
+    return (uint32_t)(h ^ (h >> 32));
+}
+
+/** @brief Return whether entry e has the given dedup identity.
+ * @param e The entry.
+ * @param px The file's pixels (ignored at bpp 32).
+ * @param tpx Texture page X, or the mod texture id at bpp 32.
+ * @param tpy Texture page Y.
+ * @param clx CLUT X.
+ * @param cly CLUT Y.
+ * @param bpp Texel depth.
+ * @return 1 on a match, else 0. */
+static int hdf_key_eq(const hdfold_entry *e, const unsigned char *px, int tpx, int tpy,
+                      int clx, int cly, int bpp)
+{
+    if (e->bpp != bpp || e->tpx != tpx) return 0;
+    if (bpp == 32) return 1;
+    return e->pixels == px && e->tpy == tpy && e->clx == clx && e->cly == cly;
+}
+
+/** @brief Return the 1-based id of the current generation's entry with this identity, or 0.
+ * @param px The file's pixels (ignored at bpp 32).
+ * @param tpx Texture page X, or the mod texture id at bpp 32.
+ * @param tpy Texture page Y.
+ * @param clx CLUT X.
+ * @param cly CLUT Y.
+ * @param bpp Texel depth.
+ * @return The entry id, or 0. */
+static int hdf_find(const unsigned char *px, int tpx, int tpy, int clx, int cly, int bpp)
+    OP_REQUIRES_CAP(s_hdf_lock)
+{
+    if (!s_hdf_hash_cap) return 0;
+    const uint32_t gen = atomic_load_explicit(&s_hdf_gen, memory_order_relaxed);
+    const uint32_t m = (uint32_t)s_hdf_hash_cap - 1u;
+    for (uint32_t h = hdf_key_hash(px, tpx, tpy, clx, cly, bpp) & m;; h = (h + 1u) & m) {
+        const int32_t v = s_hdf_hash[h];
+        if (!v) return 0;
+        if (hdf_key_eq(hdf_at(gen, v - 1), px, tpx, tpy, clx, cly, bpp)) return v;
+    }
+}
+
+/** @brief Insert entry index i into the dedup index, rebuilding it at twice the size when half full.
+ * @param i The entry index; its identity fields are set.
+ * @return 0, or -1 when the index cannot grow. */
+static int hdf_index_add(int i) OP_REQUIRES_CAP(s_hdf_lock)
+{
+    const uint32_t gen = atomic_load_explicit(&s_hdf_gen, memory_order_relaxed);
+    if (2 * (i + 1) > s_hdf_hash_cap) {
+        const int cap = s_hdf_hash_cap ? 2 * s_hdf_hash_cap : 1024;
+        int32_t *t = (int32_t *)calloc((size_t)cap, sizeof *t);
+        if (!t) return -1;
+        free(s_hdf_hash);
+        s_hdf_hash = t;
+        s_hdf_hash_cap = cap;
+        for (int k = 0; k < i; k++) hdf_index_add(k);
+    }
+    const hdfold_entry *e = hdf_at(gen, i);
+    const uint32_t m = (uint32_t)s_hdf_hash_cap - 1u;
+    uint32_t h = hdf_key_hash(e->pixels, e->tpx, e->tpy, e->clx, e->cly, e->bpp) & m;
+    while (s_hdf_hash[h]) h = (h + 1u) & m;
+    s_hdf_hash[h] = i + 1;
+    return 0;
+}
+
 void openpete_native_hdfold_reset(void)
 {
     /* The presenting thread's flush reads the pending count, uploads, then
      * subtracts what it uploaded; clearing the queue between those steps
      * without the lock drives the count negative. */
-    SDL_LockMutex(hdf_mx());
-    s_hdf_n = 0;
+    hdf_lock();
+    atomic_store_explicit(&s_hdf_n, 0, memory_order_release);
+    atomic_fetch_add_explicit(&s_hdf_gen, 1u, memory_order_release);
     s_hdf_pending_n = 0;
+    s_hdf_place_n = 0;
+    s_hdf_grow_stale = 1;                 /* a growth in progress re-reads the placements */
     s_hdf_shelf_x = s_hdf_shelf_y = s_hdf_shelf_h = 0;
-    SDL_UnlockMutex(s_hdf_mx);
+    if (s_hdf_hash) memset(s_hdf_hash, 0, (size_t)s_hdf_hash_cap * sizeof *s_hdf_hash);
+    hdf_unlock();
 }
 
 /** @brief Shelf-pack one image into the fold atlas and queue its upload.
  *
  * A 1-texel gutter separates images: entry sampling clamps half a texel
  * inside its own rect, so a spacer row and column keep the manual-bilinear
- * taps off a neighbour. Called on the thread that interns.
- * @param px The RGBA8 pixels; read at the next flush, so they must live
- *        that long.
+ * taps off a neighbour. An image that does not fit the live atlas height
+ * requests the next height (twice the live one, up to s_hdf_max_h) and
+ * fails until the grown atlas goes live. The caller holds the fold lock.
+ * @param px The RGBA8 pixels; read at the next flush and again by a
+ *        growth, so they must live while the placement does.
  * @param w The width.
  * @param h The height.
+ * @param kill A placement index this one replaces (marked dead), or -1.
  * @param ax Receives the atlas X.
  * @param ay Receives the atlas Y.
- * @return 0, or -1 when the image does not fit the atlas or the upload
- *         queue is full. */
-static int hdfold_pack(const unsigned char *px, int w, int h, int *ax, int *ay)
+ * @param place Receives the placement index.
+ * @return 0, or -1 when the image does not fit or a queue cannot grow. */
+static int hdfold_pack(const unsigned char *px, int w, int h, int kill,
+                       int *ax, int *ay, int *place) OP_REQUIRES_CAP(s_hdf_lock)
 {
-    if (w > HDFOLD_ATLAS_DIM || h > HDFOLD_ATLAS_DIM) return -1;
-    if (s_hdf_shelf_x + w > HDFOLD_ATLAS_DIM) {
-        s_hdf_shelf_y += s_hdf_shelf_h;
-        s_hdf_shelf_x = s_hdf_shelf_h = 0;
+    if (w > HDFOLD_ATLAS_W) return -1;
+    int x = s_hdf_shelf_x, y = s_hdf_shelf_y, sh = s_hdf_shelf_h;
+    if (x + w > HDFOLD_ATLAS_W) { y += sh; x = sh = 0; }
+    const int fits = !s_hdf_want_h && y + h <= s_hdf_atlas_h;
+    if (!fits) {
+        if (!s_hdf_want_h && s_hdf_atlas_h < s_hdf_max_h) {
+            int nh = s_hdf_atlas_h * 2;
+            while (nh < y + h && nh < s_hdf_max_h) nh *= 2;
+            s_hdf_want_h = nh < s_hdf_max_h ? nh : s_hdf_max_h;
+        }
+        return -1;
     }
-    if (s_hdf_shelf_y + h > HDFOLD_ATLAS_DIM) return -1;   /* atlas full */
-    SDL_LockMutex(hdf_mx());
-    if (s_hdf_pending_n >= (int)(sizeof(s_hdf_pending) / sizeof(s_hdf_pending[0]))) {
-        SDL_UnlockMutex(s_hdf_mx);
-        return -1;                            /* upload queue full: claim, retry next build */
-    }
-    *ax = s_hdf_shelf_x; *ay = s_hdf_shelf_y;
-    s_hdf_shelf_x += w + 1;
-    if (h + 1 > s_hdf_shelf_h) s_hdf_shelf_h = h + 1;
-    s_hdf_pending[s_hdf_pending_n++] = (rhi_tex_rect_src){ px, *ax, *ay, w, h };
-    SDL_UnlockMutex(s_hdf_mx);
+    if (hdf_reserve((void **)&s_hdf_place, &s_hdf_place_cap, s_hdf_place_n + 1,
+                    sizeof *s_hdf_place) != 0 ||
+        hdf_reserve((void **)&s_hdf_pending, &s_hdf_pending_cap, s_hdf_pending_n + 1,
+                    sizeof *s_hdf_pending) != 0)
+        return -1;
+    if (kill >= 0 && kill < s_hdf_place_n) s_hdf_place[kill].pixels = NULL;
+    *ax = x; *ay = y;
+    s_hdf_shelf_x = x + w + 1;
+    s_hdf_shelf_y = y;
+    s_hdf_shelf_h = h + 1 > sh ? h + 1 : sh;
+    const rhi_tex_rect_src r = { px, x, y, w, h };
+    *place = s_hdf_place_n;
+    s_hdf_place[s_hdf_place_n++] = r;
+    s_hdf_pending[s_hdf_pending_n++] = r;
     return 0;
 }
 
@@ -15592,17 +15856,18 @@ static int hdfold_pack(const unsigned char *px, int w, int h, int *ax, int *ay)
  * packed on this call, filtered linearly like the model path's mod
  * textures; the fog affine fades the texel to the modulation-neutral
  * 128/255 at the ramp's end. An id with no registration takes the absent
- * mark and no atlas space.
+ * mark and no atlas space. The caller holds the fold lock.
  * @param e The entry; its tpx holds the id.
- * @param slot The entry's index in s_hdf_tab.
- * @return 0, or -1 when the atlas or the upload queue is full. */
-static int hdfold_modtex_fill(hdfold_entry *e, int slot)
+ * @return 0, or -1 when the atlas cannot take the image yet. */
+static int hdfold_modtex_fill(hdfold_entry *e) OP_REQUIRES_CAP(s_hdf_lock)
 {
-    int w = 0, h = 0, ax = 0, ay = 0;
+    int w = 0, h = 0, ax = 0, ay = 0, place = -1;
     const unsigned char *px = openpete_mods_texture_get((uint16_t)e->tpx, &w, &h);
-    if (px && hdfold_pack(px, w, h, &ax, &ay) != 0) return -1;
-    float *p = e->payload;
-    memset(p, 0, sizeof e->payload);
+    if (px && hdfold_pack(px, w, h, e->place, &ax, &ay, &place) != 0) return -1;
+    if (!px && e->place >= 0 && e->place < s_hdf_place_n)
+        s_hdf_place[e->place].pixels = NULL;  /* unregistered: its old pixels leave the atlas */
+    float p[16];
+    memset(p, 0, sizeof p);
     p[2] = 64.0f; p[3] = 64.0f;
     p[4] = (float)ax; p[5] = (float)ay;
     p[6] = (float)(px ? w : 1); p[7] = (float)(px ? h : 1);
@@ -15610,7 +15875,8 @@ static int hdfold_modtex_fill(hdfold_entry *e, int slot)
     p[12] = p[13] = p[14] = 0.5f;
     p[15] = px ? HDFOLD_MODTEX : HDFOLD_MODTEX_ABSENT;
     e->pixels = px;
-    memcpy(s_hdf_tab[slot], p, sizeof e->payload);
+    e->place = place;
+    hdf_pay_store(e, p);
     return 0;
 }
 
@@ -15622,42 +15888,110 @@ void openpete_native_hdfold_modtex_refresh(void)
     const unsigned gen = openpete_mods_texture_generation();
     if (gen == atomic_load_explicit(&s_hdf_modgen, memory_order_relaxed)) return;
     atomic_store_explicit(&s_hdf_modgen, gen, memory_order_relaxed);
+    const uint32_t fg = atomic_load_explicit(&s_hdf_gen, memory_order_relaxed);
+    const int n = atomic_load_explicit(&s_hdf_n, memory_order_relaxed);
     int moved = 0;
-    for (int i = 0; i < s_hdf_n; i++) {
-        hdfold_entry *e = &s_hdf_ent[i];
+    hdf_lock();
+    for (int i = 0; i < n; i++) {
+        hdfold_entry *e = hdf_at(fg, i);
         if (e->bpp != 32) continue;
         if (openpete_mods_texture_get((uint16_t)e->tpx, NULL, NULL) == e->pixels) continue;
-        if (hdfold_modtex_fill(e, i) != 0) {   /* atlas or queue full: retry next walk */
+        if (hdfold_modtex_fill(e) != 0) {   /* atlas full or growing: retry next walk */
             atomic_store_explicit(&s_hdf_modgen, gen - 1u, memory_order_relaxed);
             break;
         }
         moved = 1;
     }
+    hdf_unlock();
     if (moved) SDL_AddAtomicInt(&s_hdf_epoch, 1);
+}
+
+/** @brief Open the next entry of the current generation with a dedup identity.
+ * @param px The file's pixels, or NULL for a mod texture.
+ * @param tpx Texture page X, or the mod texture id at bpp 32.
+ * @param tpy Texture page Y.
+ * @param clx CLUT X.
+ * @param cly CLUT Y.
+ * @param bpp Texel depth.
+ * @return The entry, or NULL when the table is full. */
+static hdfold_entry *hdf_open(const unsigned char *px, int tpx, int tpy, int clx, int cly, int bpp)
+{
+    const int n = atomic_load_explicit(&s_hdf_n, memory_order_relaxed);
+    hdfold_entry *e = n < OPENPETE_HDFOLD_MAX ? hdf_slot(n) : NULL;
+    if (!e) {
+        atomic_fetch_add_explicit(&s_hdf_fail_table, 1u, memory_order_relaxed);
+        return NULL;
+    }
+    e->pixels = px;
+    e->tpx = tpx; e->tpy = tpy; e->clx = clx; e->cly = cly; e->bpp = bpp;
+    e->place = -1;
+    return e;
+}
+
+/** @brief Publish the entry hdf_open returned and index it.
+ * @return Its 1-based id, or -1 when the dedup index cannot grow. */
+static int hdf_commit(void) OP_REQUIRES_CAP(s_hdf_lock)
+{
+    const int n = atomic_load_explicit(&s_hdf_n, memory_order_relaxed);
+    if (hdf_index_add(n) != 0) return -1;
+    atomic_store_explicit(&s_hdf_n, n + 1, memory_order_release);
+    if (n + 1 > s_hdf_peak) s_hdf_peak = n + 1;
+    SDL_AddAtomicInt(&s_hdf_epoch, 1);
+    return n + 1;
+}
+
+/** @brief Prints the fold census at exit (OPENPETE_MODTEX_CENSUS). */
+static void hdfold_census_print(void)
+{
+    hdf_lock();
+    const int peak = s_hdf_peak, h = s_hdf_atlas_h, grows = s_hdf_grows;
+    hdf_unlock();
+    fprintf(stderr, "[modtex] fold: entries_peak=%d atlas_h=%d grows=%d table_full=%llu atlas_full=%llu\n",
+            peak, h, grows, atomic_load(&s_hdf_fail_table), atomic_load(&s_hdf_fail_atlas));
+}
+
+/** @brief Arm the fold census once when OPENPETE_MODTEX_CENSUS is set; the caller holds the fold lock. */
+static void hdfold_census_arm(void) OP_REQUIRES_CAP(s_hdf_lock)
+{
+    if (s_hdf_census >= 0) return;
+    s_hdf_census = op_envrow_get("OPENPETE_MODTEX_CENSUS") ? 1 : 0;
+    if (s_hdf_census) atexit(hdfold_census_print);
 }
 
 /** @brief Intern the fold entry of a mod-textured face: one entry per texture id.
  * @param id The texture id.
- * @return The 1-based entry id, or -1 when the table, the atlas or the
- *         upload queue is full. */
-static int hdfold_intern_modtex(int id)
+ * @return The 1-based entry id, or -1 when the table is full or the atlas
+ *         cannot take the image yet. */
+static int hdfold_intern_modtex(int id) OP_REQUIRES_CAP(s_hdf_lock)
 {
-    for (int i = 0; i < s_hdf_n; i++)
-        if (s_hdf_ent[i].bpp == 32 && s_hdf_ent[i].tpx == id) return i + 1;
-    if (s_hdf_n >= OPENPETE_HDFOLD_MAX) return -1;
-    hdfold_entry *e = &s_hdf_ent[s_hdf_n];
-    memset(e, 0, sizeof *e);
-    e->tpx = id; e->bpp = 32;
-    if (hdfold_modtex_fill(e, s_hdf_n) != 0) return -1;
-    SDL_AddAtomicInt(&s_hdf_epoch, 1);
-    return ++s_hdf_n;
+    const int f = hdf_find(NULL, id, 0, 0, 0, 32);
+    if (f) return f;
+    hdfold_entry *e = hdf_open(NULL, id, 0, 0, 0, 32);
+    if (!e) return -1;
+    if (hdfold_modtex_fill(e) != 0) {
+        atomic_fetch_add_explicit(&s_hdf_fail_atlas, 1u, memory_order_relaxed);
+        return -1;
+    }
+    return hdf_commit();
 }
 
-int openpete_native_hdfold_intern(int tpx, int tpy, int clx, int cly, int bpp,
-                                  const float us[3], const float vs[3])
+/** @brief Intern the fold entry of a texture-pack face; the caller holds the fold lock.
+ *
+ * openpete_native_hdfold_intern's body for a page texture: resolves the
+ * face's replacement and returns the entry of its (file, material) pair,
+ * creating, packing and publishing it on first use.
+ * @param tpx Texture page X.
+ * @param tpy Texture page Y.
+ * @param clx CLUT X.
+ * @param cly CLUT Y.
+ * @param bpp Texel depth.
+ * @param us The face's three U coordinates.
+ * @param vs The face's three V coordinates.
+ * @return The 1-based entry id, 0 when no replacement applies, or -1 when
+ *         the table is full or the atlas cannot take the image yet. */
+static int hdfold_intern_pack(int tpx, int tpy, int clx, int cly, int bpp,
+                              const float us[3], const float vs[3]) OP_REQUIRES_CAP(s_hdf_lock)
 {
-    if (!openpete_native_hdfold_on()) return 0;
-    if (bpp == 32) return hdfold_intern_modtex(tpx);
     float u0 = us[0], u1 = us[0], v0 = vs[0], v1 = vs[0];
     for (int k = 1; k < 3; k++) {
         if (us[k] < u0) u0 = us[k];
@@ -15671,17 +16005,17 @@ int openpete_native_hdfold_intern(int tpx, int tpy, int clx, int cly, int bpp,
         return 0;                             /* draw resolve misses too */
     texture_pack_repl repl;
     if (!texture_pack_match(&id, &repl)) return 0;
-    for (int i = 0; i < s_hdf_n; i++) {       /* memoized per (file, material) */
-        hdfold_entry *e = &s_hdf_ent[i];
-        if (e->pixels == repl.pixels && e->tpx == tpx && e->tpy == tpy &&
-            e->clx == clx && e->cly == cly && e->bpp == bpp)
-            return i + 1;
-    }
-    if (s_hdf_n >= OPENPETE_HDFOLD_MAX) return -1;
+    const int f = hdf_find(repl.pixels, tpx, tpy, clx, cly, bpp);   /* per (file, material) */
+    if (f) return f;
 
     OP_PROF_ACCUM_SCOPE("tex.hdfold_new");   /* first use of this replacement */
+    hdfold_entry *e = hdf_open(repl.pixels, tpx, tpy, clx, cly, bpp);
+    if (!e) return -1;
     int ax = 0, ay = 0;
-    if (hdfold_pack(repl.pixels, repl.w, repl.h, &ax, &ay) != 0) return -1;
+    if (hdfold_pack(repl.pixels, repl.w, repl.h, -1, &ax, &ay, &e->place) != 0) {
+        atomic_fetch_add_explicit(&s_hdf_fail_atlas, 1u, memory_order_relaxed);
+        return -1;
+    }
 
     /* The file's texel box anchored in page coords (the sub-run rect rule -
      * invariant across tris resolving the same identity+file). */
@@ -15698,10 +16032,7 @@ int openpete_native_hdfold_intern(int tpx, int tpy, int clx, int cly, int bpp,
     float fs[3], fo[3];
     int shift = fit ? 0 : texture_pack_fog_shift_get(fs, fo);
 
-    hdfold_entry *e = &s_hdf_ent[s_hdf_n];
-    e->pixels = repl.pixels;
-    e->tpx = tpx; e->tpy = tpy; e->clx = clx; e->cly = cly; e->bpp = bpp;
-    float *p = e->payload;
+    float p[16];
     p[0] = pu0;  p[1] = pv0;
     p[2] = (float)repl.box_w; p[3] = (float)repl.box_h;
     p[4] = (float)ax; p[5] = (float)ay;
@@ -15723,32 +16054,68 @@ int openpete_native_hdfold_intern(int tpx, int tpy, int clx, int cly, int bpp,
         p[11] = exact ? 0.0f : 1.0f;
     }
     p[15] = 0.0f;
-    memcpy(s_hdf_tab[s_hdf_n], e->payload, sizeof(e->payload));
-    SDL_AddAtomicInt(&s_hdf_epoch, 1);
-    return ++s_hdf_n;
+    hdf_pay_store(e, p);
+    return hdf_commit();
 }
 
-const void *openpete_native_hdfold_table(int *count, float lad[2])
+int openpete_native_hdfold_intern(int tpx, int tpy, int clx, int cly, int bpp,
+                                  const float us[3], const float vs[3])
 {
-    if (count) *count = s_hdf_n;
+    if (!openpete_native_hdfold_on()) return 0;
+    hdf_lock();
+    hdfold_census_arm();
+    const int r = bpp == 32 ? hdfold_intern_modtex(tpx)
+                            : hdfold_intern_pack(tpx, tpy, clx, cly, bpp, us, vs);
+    hdf_unlock();
+    return r;
+}
+
+int openpete_native_hdfold_count(uint32_t *gen, float lad[2])
+{
     if (lad) {
         float ts, tb;
         if (texture_pack_fog_ladder_get(&ts, &tb)) { lad[0] = ts; lad[1] = tb; }
         else { lad[0] = 0.0f; lad[1] = 0.0f; }
     }
-    return s_hdf_tab;
+    /* The count first: a reset between the two loads pairs the new
+     * generation with a count of the old one, which openpete_native_hdfold_read
+     * clamps to what the generation holds. */
+    const int n = atomic_load_explicit(&s_hdf_n, memory_order_acquire);
+    if (gen) *gen = atomic_load_explicit(&s_hdf_gen, memory_order_acquire);
+    return n;
+}
+
+int openpete_native_hdfold_read(uint32_t gen, int n, float (*dst)[16])
+{
+    const uint32_t cur = atomic_load_explicit(&s_hdf_gen, memory_order_acquire);
+    if (gen != cur && gen + 1u != cur) return 0;   /* its directory was reused */
+    if (gen == cur) {
+        const int live = atomic_load_explicit(&s_hdf_n, memory_order_acquire);
+        if (n > live) n = live;
+    }
+    int i = 0;
+    for (; i < n; i++) {
+        hdfold_entry *c = atomic_load_explicit(&s_hdf_dir[gen & 1u][i / HDFOLD_CHUNK],
+                                               memory_order_acquire);
+        if (!c) break;
+        hdf_pay_load(&c[i % HDFOLD_CHUNK], dst[i]);
+    }
+    return i;
 }
 
 struct rhi_texture *openpete_native_hdfold_atlas(void)
 {
-    return s_hdf_atlas;
+    hdf_lock();
+    rhi_texture *a = s_hdf_atlas;
+    hdf_unlock();
+    return a;
 }
 
 int openpete_native_hdfold_pending(void)
 {
-    SDL_LockMutex(hdf_mx());
-    const int n = s_hdf_pending_n;
-    SDL_UnlockMutex(s_hdf_mx);
+    hdf_lock();
+    const int n = s_hdf_pending_n + (s_hdf_grow ? s_hdf_grow_n - s_hdf_grow_i : 0);
+    hdf_unlock();
     return n;
 }
 
@@ -15757,42 +16124,126 @@ uint32_t openpete_native_hdfold_epoch(void)
     return (uint32_t)SDL_GetAtomicInt(&s_hdf_epoch);
 }
 
+/** @brief Latch the atlas height bound from the device: its 2D image limit, at most HDFOLD_ATLAS_H_CAP; the caller holds the fold lock.
+ * @param dev The device. */
+static void hdfold_max_latch(rhi_device *dev) OP_REQUIRES_CAP(s_hdf_lock)
+{
+    if (s_hdf_max_latched || !dev) return;
+    s_hdf_max_latched = 1;
+    const uint32_t m = rhi_max_image_dimension(dev);
+    s_hdf_max_h = m >= (uint32_t)HDFOLD_ATLAS_H_CAP ? HDFOLD_ATLAS_H_CAP
+                : m >= (uint32_t)HDFOLD_ATLAS_H0    ? (int)m : HDFOLD_ATLAS_H0;
+}
+
 /* Safe before any replacement exists: the content is unread until an entry folds in. */
 void openpete_native_hdfold_prime(rhi_device *dev)
 {
-    if (s_hdf_atlas || !dev) return;
-    s_hdf_atlas = rhi_create_rgba8(dev, HDFOLD_ATLAS_DIM, HDFOLD_ATLAS_DIM);
-    if (!s_hdf_atlas) return;
-    /* One 1x1 write: the upload path is what makes the image resident and
-     * transitions it, and doing that here is the whole point of priming. */
-    static const unsigned char px[4] = { 0, 0, 0, 0 };
-    rhi_tex_rect_src seed = { px, 0, 0, 1, 1 };
-    rhi_update_rgba8_rects(dev, s_hdf_atlas, &seed, 1);
-    OPL_INFO_F("native", "hdfold atlas primed (%dx%d)",
-               HDFOLD_ATLAS_DIM, HDFOLD_ATLAS_DIM);
+    if (!dev) return;
+    hdf_lock();
+    if (!s_hdf_atlas) {
+        hdfold_max_latch(dev);
+        s_hdf_atlas = rhi_create_rgba8(dev, HDFOLD_ATLAS_W, (uint32_t)s_hdf_atlas_h);
+        if (s_hdf_atlas) {
+            /* One 1x1 write: the upload path is what makes the image
+             * resident and transitions it, and doing that here is the
+             * whole point of priming. */
+            static const unsigned char px[4] = { 0, 0, 0, 0 };
+            rhi_tex_rect_src seed = { px, 0, 0, 1, 1 };
+            rhi_update_rgba8_rects(dev, s_hdf_atlas, &seed, 1);
+            OPL_INFO_F("native", "hdfold atlas primed (%dx%d)", HDFOLD_ATLAS_W, s_hdf_atlas_h);
+        }
+    }
+    hdf_unlock();
 }
 
-static void hdfold_flush_locked(void);
+/** @brief Advance a requested atlas growth by one flush; the caller holds the fold lock.
+ *
+ * The first step creates the taller atlas and copies the placements into
+ * its queue (again after a reset changed them); each step uploads up to
+ * HDFOLD_UPLOAD_PER_FRAME of them. When the queue is done the taller atlas
+ * replaces the live one (destroyed once its frames retire), already holding
+ * every queued placement, and the epoch steps. A creation failure drops the
+ * request, so packs past the live height keep failing. */
+static void hdfold_grow_step(void) OP_REQUIRES_CAP(s_hdf_lock)
+{
+    if (!s_hdf_grow) {
+        s_hdf_grow = rhi_create_rgba8(s_nr.dev, HDFOLD_ATLAS_W, (uint32_t)s_hdf_want_h);
+        if (!s_hdf_grow) {
+            OPL_WARN_F("native", "hdfold atlas growth to %dx%d failed", HDFOLD_ATLAS_W, s_hdf_want_h);
+            s_hdf_max_h = s_hdf_atlas_h;
+            s_hdf_want_h = 0;
+            return;
+        }
+        s_hdf_grow_stale = 1;
+    }
+    if (s_hdf_grow_stale) {
+        s_hdf_grow_stale = 0;
+        s_hdf_grow_n = s_hdf_grow_i = 0;
+        if (hdf_reserve((void **)&s_hdf_grow_q, &s_hdf_grow_cap, s_hdf_place_n,
+                        sizeof *s_hdf_grow_q) != 0) {
+            s_hdf_grow_stale = 1;             /* retry next flush */
+            return;
+        }
+        for (int i = 0; i < s_hdf_place_n; i++)
+            if (s_hdf_place[i].pixels) s_hdf_grow_q[s_hdf_grow_n++] = s_hdf_place[i];
+    }
+    const int left = s_hdf_grow_n - s_hdf_grow_i;
+    const int n = left > HDFOLD_UPLOAD_PER_FRAME ? HDFOLD_UPLOAD_PER_FRAME : left;
+    if (n > 0) {
+        OP_PROF_ACCUM_SCOPE("tex.atlas_grow_upload");
+        rhi_update_rgba8_rects(s_nr.dev, s_hdf_grow, s_hdf_grow_q + s_hdf_grow_i, n);
+        s_hdf_grow_i += n;
+    }
+    if (s_hdf_grow_i < s_hdf_grow_n) return;
+    if (s_hdf_atlas) rhi_destroy_texture_deferred(s_nr.dev, s_hdf_atlas);
+    s_hdf_atlas = s_hdf_grow;
+    s_hdf_grow = NULL;
+    s_hdf_atlas_h = s_hdf_want_h;
+    s_hdf_want_h = 0;
+    s_hdf_pending_n = 0;                      /* every placement is in the new atlas */
+    s_hdf_grows++;
+    OPL_INFO_F("native", "hdfold atlas grown to %dx%d (%d placements)",
+               HDFOLD_ATLAS_W, s_hdf_atlas_h, s_hdf_grow_n);
+    SDL_AddAtomicInt(&s_hdf_epoch, 1);        /* claimed sectors retry */
+}
+
+/** @brief Destroy the fold atlas and a growth's taller atlas; the device is idle. */
+static void hdfold_shutdown(void)
+{
+    hdf_lock();
+    rhi_destroy_texture(s_nr.dev, s_hdf_atlas);
+    s_hdf_atlas = NULL;
+    if (s_hdf_grow) rhi_destroy_texture(s_nr.dev, s_hdf_grow);
+    s_hdf_grow = NULL;
+    s_hdf_want_h = 0;
+    hdf_unlock();
+}
+
+static void hdfold_flush_locked(void) OP_REQUIRES_CAP(s_hdf_lock);
 void openpete_native_hdfold_flush(void)
 {
     if (!s_nr.enabled) return;
-    SDL_LockMutex(hdf_mx());
+    hdf_lock();
     hdfold_flush_locked();
-    SDL_UnlockMutex(s_hdf_mx);
+    hdf_unlock();
 }
-/** @brief Upload up to HDFOLD_UPLOAD_PER_FRAME pending rects into the fold atlas; the caller holds s_hdf_mx.
+/** @brief Advance an atlas growth and upload up to HDFOLD_UPLOAD_PER_FRAME pending rects into the fold atlas; the caller holds the fold lock.
  *
- * Creates the atlas on first use. Returns at once with nothing pending, so
- * the epoch moves only when a flush drains a non-empty queue, which makes
- * fold-claimed sectors retry. */
-static void hdfold_flush_locked(void)
+ * Creates the atlas on first use. Returns at once with nothing pending and
+ * no growth requested, so the epoch moves only when a flush drains a
+ * non-empty queue or a growth goes live, which makes fold-claimed sectors
+ * retry. */
+static void hdfold_flush_locked(void) OP_REQUIRES_CAP(s_hdf_lock)
 {
-    if (!s_hdf_pending_n || !s_nr.enabled) return;
+    if (!s_nr.enabled) return;
+    hdfold_max_latch(s_nr.dev);
+    if (s_hdf_want_h > s_hdf_atlas_h) hdfold_grow_step();
+    if (!s_hdf_pending_n) return;
     if (!s_hdf_atlas) {
         /* NEAREST sampler (the default): exact-multiple files fetch stock-
          * identical texels; linear-class entries filter in-shader. */
         { OP_PROF_ACCUM_SCOPE("tex.atlas_create");
-          s_hdf_atlas = rhi_create_rgba8(s_nr.dev, HDFOLD_ATLAS_DIM, HDFOLD_ATLAS_DIM); }
+          s_hdf_atlas = rhi_create_rgba8(s_nr.dev, HDFOLD_ATLAS_W, (uint32_t)s_hdf_atlas_h); }
         if (!s_hdf_atlas) { s_hdf_pending_n = 0; return; }
     }
     /* One staging-slot batch per frame (96-rect upload cap); the rest waits
@@ -16215,8 +16666,10 @@ static void modtex_census_run(const scene_tri_t* s0, int run, int drawn)
                               (unsigned long long)run, memory_order_relaxed);
 }
 
-/** @brief Fills the HD push block of a mod-texture run: its image rect and its fade.
+/** @brief Fills the HD push block of a mod-texture run: its image rect, its fade and the texel class mark.
  *
+ * lad[2] = 1 marks the run for the PSX texel classes (hd_tex.frag), the
+ * rule the terrain cache applies (terrain_shade.glsl ter_modtex_shade).
  * A model face (tpage_y 0) maps texel UVs onto the w x h image; a terrain
  * face maps UVs over its unit extent (tpage_y) onto the whole image. A mod
  * texture has no palette, so its texel fades toward the modulation-neutral
@@ -16240,6 +16693,7 @@ static void modtex_run_pc(const scene_tri_t* s0, int mw, int mh, hd_pc* pc)
     pc->uw = ext > 0.f ? ext : (float)mw;
     pc->vh = ext > 0.f ? ext : (float)mh;
     pc->a[0] = pc->a[1] = pc->a[2] = 1.f;
+    pc->lad[2] = 1.f;
     const uint32_t wa = s0->hqfog_a, wb = s0->hqfog_b;
     const nr_pack_fog* pf = ps_pack_fog();
     const float bias = 8192.0f / 3840.0f;
@@ -16275,18 +16729,38 @@ static void modtex_run_pc(const scene_tri_t* s0, int mw, int mh, hd_pc* pc)
     pc->lad[1] = pf->lad[1] - (fb ? bias : 0.f);
 }
 
+/** @brief Return the pipeline a mod-texture run draws through.
+ *
+ * The caller's HD pipe when it has one: the cutout for an opaque group,
+ * the alpha or additive HD pipe for those blended groups. A subtractive or
+ * quarter-additive group has none (texture-pack runs there keep SD), so
+ * its mod-texture runs take the HD pipe of their class, through its portal
+ * cover twin as the group's SD runs take theirs.
+ * @param s0 The run head.
+ * @param hd_pipe The caller's HD pipe, or NULL.
+ * @return The pipeline, or NULL when none was built. */
+static rhi_pipeline* modtex_run_pipe(const scene_tri_t* s0, rhi_pipeline* hd_pipe)
+{
+    if (hd_pipe) return hd_pipe;
+    if (s0->blend == NR_BLEND_SUB) return nr_cover_twin_of(s_nr.hd_scene_sub_pipe);
+    if (s0->blend == NR_BLEND_QADD) return nr_cover_twin_of(s_nr.hd_scene_qadd_pipe);
+    return NULL;
+}
+
 /** @brief Draw a mod-texture run through its registered image, queueing the image's upload on first sight.
  *
  * The run head's tpage_x carries the id (openpete_mods_texture_register);
- * modtex_run_pc maps its UVs onto the image and sets its fade. A pending
- * upload, an id with no registration, or no HD pipe draws nothing this
- * present: the faces name no VRAM texels to fall back on.
+ * modtex_run_pc maps its UVs onto the image and sets its fade, and
+ * modtex_run_pipe picks the pipeline of its blend class. A pending upload,
+ * an id with no registration, or no HD pipe draws nothing this present: the
+ * faces name no VRAM texels to fall back on.
  * @param r The run.
- * @param hd_pipe HD pipe, or NULL.
+ * @param hd_pipe The caller's HD pipe, or NULL.
  * @param self Pipeline bound by the caller, restored after the draw. */
 static void draw_modtex_run(const tex_run* r, rhi_pipeline* hd_pipe, rhi_pipeline* self)
 {
     const scene_tri_t* s0 = tex_run_tri(r, 0);
+    hd_pipe = modtex_run_pipe(s0, hd_pipe);
     int mw = 0, mh = 0;
     const unsigned char* px = openpete_mods_texture_get((uint16_t)s0->tpage_x, &mw, &mh);
     if (!px || !hd_pipe) {
@@ -28262,6 +28736,8 @@ void openpete_native_render_shutdown(void)
     rhi_destroy_pipeline(s_nr.dev, s_nr.hd_cutout_punch_pipe);
     rhi_destroy_pipeline(s_nr.dev, s_nr.hd_scene_blend_pipe);
     rhi_destroy_pipeline(s_nr.dev, s_nr.hd_scene_add_pipe);
+    rhi_destroy_pipeline(s_nr.dev, s_nr.hd_scene_sub_pipe);
+    rhi_destroy_pipeline(s_nr.dev, s_nr.hd_scene_qadd_pipe);
     hd_cache_shutdown();
     if (s_nr.mat_pack_dummy) { rhi_destroy_texture(s_nr.dev, s_nr.mat_pack_dummy); s_nr.mat_pack_dummy = NULL; }
     texture_pack_shutdown();

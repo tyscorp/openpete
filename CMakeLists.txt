@@ -473,13 +473,33 @@ if(OPENPETE_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/CMake
     # Tiledefs at a registered texture; the renderer's census must count the
     # faces drawn on the walked path and folded into the terrain cache with
     # no claim-back, none without the mod, and a drop for an unregistered id.
-    # Four headless runs per game.
+    # Four headless runs per game; Spyro 1 adds two for the fold's capacity
+    # (a level-dumped texture pack upscaled 4x beside 1564 mod ids).
     foreach(_mtg spyro-1 spyro-2 spyro-3)
         string(REPLACE "-" "" _mttag "${_mtg}")
         add_test(NAME mod_terrain_texture_${_mttag}
                  COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/harness/check_mod_terrain_texture.sh
                          --game ${_mtg})
         set_tests_properties(mod_terrain_texture_${_mttag} PROPERTIES
+            LABELS "mods"
+            RESOURCE_LOCK openpete_game
+            TIMEOUT 900
+            SKIP_RETURN_CODE 64
+            ENVIRONMENT "OPENPETE_BIN=${_spyro1_bin}"
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    endforeach()
+
+    # Mod textures on animated model faces: mods/model-texture-probe points one
+    # moby class's textured faces at a registered texture; the renderer's
+    # census must count model triangles drawn with it, none without the mod,
+    # and a drop for an unregistered id. Three headless runs per game; Spyro
+    # 1's model faces are check_mods.sh's texture-thread-probe section.
+    foreach(_mmg spyro-2 spyro-3)
+        string(REPLACE "-" "" _mmtag "${_mmg}")
+        add_test(NAME mod_model_texture_${_mmtag}
+                 COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/harness/check_mod_model_texture.sh
+                         --game ${_mmg})
+        set_tests_properties(mod_model_texture_${_mmtag} PROPERTIES
             LABELS "mods"
             RESOURCE_LOCK openpete_game
             TIMEOUT 300

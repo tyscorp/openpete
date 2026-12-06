@@ -8286,7 +8286,7 @@ static const void *stage_bytes(const uint32_t *words, size_t nw, const char *nam
  * op_scene_clip). Declared by the stages that emit scene depth
  * (psx_scene.vert, quad.vert, shadow_decal_tex.vert; terrain.vert reads it
  * from its push constants, rhi_bound_depth_reversed) and by
- * every stage that decodes gl_FragCoord.z back to view-Z (hd_tex_cutout.frag,
+ * every stage that decodes gl_FragCoord.z back to view-Z (hd_tex.frag, hd_tex_cutout.frag,
  * quad_key.frag, psx_scene_key.frag, terrain_shade.glsl, shadow_decal.frag,
  * shadow_decal_tex.frag, openpete_psx_material.glsl, openpete_psx_decal.glsl)
  * - the decode must follow the encode, which is why the entry is attached to
@@ -8563,7 +8563,8 @@ static uint32_t rhi_max_u32(uint32_t a, uint32_t b) { return a > b ? a : b; }
  * key images, each depth with its owner colour). A material layout holds
  * the terrain key set at set 2 and the actor key set at set 5 (quad). A
  * terrain layout pairs the terrain key depth
- * with its owner attributes at set 1.
+ * with its owner attributes at set 1 and holds the HD atlas beside the fold
+ * entry table at set 4 (the image-plus-storage layout).
  * @param dev Device holding the set layouts.
  * @param desc Pipeline description.
  * @param out The pipeline's eight set layouts, rewritten in place. */
@@ -8577,6 +8578,7 @@ static void pair_set_layouts(const rhi_device *dev, const rhi_pipeline_desc *des
     }
     if (desc->terrain_pipeline) {
         out[1] = dev->pair_set_layout;
+        out[4] = dev->texssbo_set_layout;
         return;
     }
     if (!desc->uses_vram3 || desc->postfx || desc->mod_pipeline)

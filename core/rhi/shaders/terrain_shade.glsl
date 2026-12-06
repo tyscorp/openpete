@@ -20,6 +20,7 @@
 #include "psx_key_contest.glsl"
 #include "psx_texel.glsl"
 #include "psx_hq_fog.glsl"
+#include "hd_bilinear.glsl"
 
 layout(set = 0, binding = 0) uniform usampler2D u_vram; /* R16_UINT 1024x512 */
 layout(set = 1, binding = 0) uniform sampler2D u_hpkey;   /* terrain key image */
@@ -28,6 +29,11 @@ layout(set = 1, binding = 0) uniform sampler2D u_hpkey;   /* terrain key image *
 layout(set = 1, binding = 1) uniform sampler2D u_hpattr;
 layout(set = 2, binding = 0) uniform sampler2D u_mobykey; /* prop true-depth image */
 layout(set = 4, binding = 0) uniform sampler2D u_hdatlas; /* HD-fold atlas (NEAREST) */
+/* The HD-fold entry table beside the atlas: 4 vec4 per entry (page rect,
+ * atlas rect, fog affine A with the filter class in w, fog affine B with the
+ * mod-texture mark in w), entry id - 1 times 4. The live count is
+ * g.hd_lad.z; an id past it names no entry. */
+layout(std430, set = 4, binding = 1) readonly buffer TerrainHdFold { vec4 hd_ent[]; };
 
 /* terrain.vert's component-packed output layout. vQ divides vKfl and vKd
  * as it divides vUV. */
@@ -60,7 +66,6 @@ layout(std140, set = 5, binding = 0) uniform TerrainGlobals {
     ivec4 fog;
     vec4  pad_[264];     /* scroll_dv and the float rim frames (vertex-stage state) */
     vec4  hd_lad;        /* HD fold: continuous-fog ramp ts, tb; count; enable */
-    vec4  hd_ent[1664];  /* 416 entries x 4 vec4 (rect/atlas/fogA/fogB)    */
     ivec4 cov_cnt;       /* portal cover planes (portal_cover.glsl)       */
     vec4  cov_margin;
     vec4  cov_abc[6];
@@ -332,31 +337,23 @@ vec4 ter_stock_shade()
      * mapping, alpha cut-out, the continuous pack-fog ramp), then the same
      * PSX modulation. Pack entries exist only on opaque faces; a mod-
      * texture entry (payload w > 0) may sit on any face (ter_modtex_shade). */
-    if ((vHd & 0xFFFFu) != 0u) {
+    if ((vHd & 0xFFFFu) != 0u && float(vHd & 0xFFFFu) <= g.hd_lad.z) {
         uint ei = ((vHd & 0xFFFFu) - 1u) * 4u;
-        vec4 rect  = g.hd_ent[ei];
-        vec4 arect = g.hd_ent[ei + 1u];
-        vec4 fogA  = g.hd_ent[ei + 2u];
-        vec4 fogB  = g.hd_ent[ei + 3u];
+        vec4 rect  = hd_ent[ei];
+        vec4 arect = hd_ent[ei + 1u];
+        vec4 fogA  = hd_ent[ei + 2u];
+        vec4 fogB  = hd_ent[ei + 3u];
         vec2 uvh = vUV / vQ;
         vec2 t = clamp((uvh - rect.xy) / rect.zw, 0.0, 1.0);
-        /* Half a texel inside the file's atlas rect: clamp-to-edge without
-         * bleeding across the atlas gutter. */
-        vec2 ht = 0.5 / arect.zw;
-        t = clamp(t, ht, 1.0 - ht);
-        vec2 auv = arect.xy + t * arect.zw;
         vec4 hc;
         if (fogA.w > 0.5) {   /* linear-class file: manual bilinear (atlas is NEAREST) */
-            vec2 tx = auv - 0.5;
-            vec2 fw = fract(tx);
-            ivec2 b = ivec2(floor(tx));
-            vec4 s00 = texelFetch(u_hdatlas, b, 0);
-            vec4 s10 = texelFetch(u_hdatlas, b + ivec2(1, 0), 0);
-            vec4 s01 = texelFetch(u_hdatlas, b + ivec2(0, 1), 0);
-            vec4 s11 = texelFetch(u_hdatlas, b + ivec2(1, 1), 0);
-            hc = mix(mix(s00, s10, fw.x), mix(s01, s11, fw.x), fw.y);
+            hc = op_hd_bilinear(u_hdatlas, ivec2(arect.xy), arect.zw, t);
         } else {              /* exact-multiple file: stock-identical fetch */
-            hc = texelFetch(u_hdatlas, ivec2(auv), 0);
+            /* Half a texel inside the file's atlas rect: clamp-to-edge
+             * without bleeding across the atlas gutter. */
+            vec2 ht = 0.5 / arect.zw;
+            t = clamp(t, ht, 1.0 - ht);
+            hc = texelFetch(u_hdatlas, ivec2(arect.xy + t * arect.zw), 0);
         }
         if (fogB.w > 0.5) return ter_modtex_shade(hc, col, fogA, fogB);
         if (hc.a < 0.5) return vec4(0.0);

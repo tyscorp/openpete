@@ -147,10 +147,10 @@ bool op_pack_active() { return (vHd & 0xFFFFu) != 0u; }
  * or modulation. Transparent when no replacement covers the face. */
 vec4 op_pack_texel(vec2 page_uv)
 {
-    if ((vHd & 0xFFFFu) == 0u) return vec4(0.0);
+    if ((vHd & 0xFFFFu) == 0u || float(vHd & 0xFFFFu) > g.hd_lad.z) return vec4(0.0);
     uint ei = ((vHd & 0xFFFFu) - 1u) * 4u;
-    vec4 rect  = g.hd_ent[ei];
-    vec4 arect = g.hd_ent[ei + 1u];
+    vec4 rect  = hd_ent[ei];
+    vec4 arect = hd_ent[ei + 1u];
     vec2 t  = clamp((page_uv - rect.xy) / rect.zw, 0.0, 1.0);
     vec2 ht = 0.5 / arect.zw;      /* clamp-to-edge inside the atlas gutter */
     t = clamp(t, ht, 1.0 - ht);

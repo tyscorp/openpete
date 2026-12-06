@@ -46,10 +46,21 @@ faces. A face whose ID has no registration draws nothing, on models and
 terrain alike, so register before the faces that select the ID are on
 screen.
 
+Texel alpha, on models and terrain: below 128 the texel is transparent;
+128 to 191 is the PSX semi-transparent texel, which blends at the face's
+rate on a blended face and draws opaque on an opaque one; 192 and above is
+opaque. Texels modulate with the face's corner colours as stock texels do:
+texel * colour / 128. Filtering is linear.
+
 ## Model faces
 
-A model face's UVs are texel coordinates into the image, on all three
-games.
+A model face's UVs are texel coordinates into the image. The selection
+works on the textured faces of models on all three games: on Spyro 1 the
+faceblock records' texture words, on Spyro 2 and 3 the texture words of
+both model kinds, the animated models and the simple ones. On Spyro 2 and
+3 the first word after a textured record's two face words holds the CLUT
+halfword (`u0 | v0 << 8 | id << 16`) and the second the tpage halfword
+(`u1 | v1 << 8 | tpage << 16`, the blend flag in bit 31).
 
 ## Terrain faces
 
@@ -81,12 +92,6 @@ does, and the HQ record's quadrants and cells draw their sub-rects of it.
 A UV past the extent draws the image's edge texels. The orientation bits
 of `word1 >> 25` rotate and flip the corners as on a stock tile.
 
-Texel alpha on terrain: below 128 the texel is transparent; 128 to 191
-is the PSX semi-transparent texel, which blends on a blended face and
-draws opaque on an opaque one; 192 and above is
-opaque. Texels modulate with the face's corner colours as stock texels
-do: texel * colour / 128. Filtering is linear, as on model faces.
-
 The texture has no palette. Where the game would fade a stock texture on
 the same face through its fogged palette steps, an own texture fades
 toward the neutral texel instead, at which the face draws its corner
@@ -102,9 +107,12 @@ Re-registering an ID reaches the terrain faces that select it by the next
 [present](glossary.md#present). Rewriting a tile's LQ entry makes its faces
 read the LQ entry and the HQ record again by the next present; an HQ
 record rewritten alone is read again only where terrain draws through the
-CPU path. The terrain cache holds one entry per ID, sharing 416 entries
-per level with texture-pack replacements; past that a sector draws
-through the slower CPU path.
+CPU path. The terrain cache holds one entry per ID and one per
+texture-pack replacement, up to 65535 per level, and packs their images
+into an atlas 2048 texels wide that grows in height as the level needs,
+up to 16384 rows (128 MiB) or the GPU's image limit. While the atlas
+grows, the faces of an image that did not fit draw through the slower CPU
+path for a few presents.
 
 `--texpack-dir DIR` or `OPENPETE_TEXPACK_DIR` points the base pack at a
 directory outside any mod; mod roots always join it.
