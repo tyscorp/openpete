@@ -37,9 +37,12 @@ uint op_clut_index(usampler2D vram, ivec2 tpage, int bpp, int u, int v)
 /* The 15-bit VRAM word of the texel at page-relative texel coords (u, v) of
  * the texture page at tpage: the word itself at 16 bpp, else the word of the
  * CLUT row at clut that the texel's 4- or 8-bpp index selects (any bpp other
- * than 16 and 8 reads as 4). */
+ * than 16, 8 and 32 reads as 4). bpp 32 is a mod-registered texture, which
+ * has no VRAM texels: it reads as an opaque word, so a key or depth pass
+ * covers the face's whole footprint. */
 uint op_texel_word(usampler2D vram, ivec2 tpage, ivec2 clut, int bpp, int u, int v)
 {
+    if (bpp == 32) return 0x7FFFu;
     if (bpp == 16) return texelFetch(vram, ivec2(tpage.x + u, tpage.y + v), 0).r;
     uint idx = op_clut_index(vram, tpage, bpp, u, v);
     return texelFetch(vram, ivec2(clut.x + int(idx), clut.y), 0).r;

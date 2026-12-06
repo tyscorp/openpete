@@ -284,6 +284,37 @@ void ter_texel_grad_init()
     ter_texel_grad = op_texel_grad(vUV / vQ);
 }
 
+/* A mod-textured face's colour from its fold entry's sampled texel hc (entry
+ * payload w: 1 a registered image, 2 an id with no registration, which draws
+ * nothing). Texel alpha below 0.5 is transparent; below 0.75 it is the PSX
+ * STP texel (alpha 0.5: semi-transparent on a blended face, opaque on an
+ * opaque one); above, opaque. The texel fades toward the modulation-neutral
+ * 128/255: by the face's texel fade words where it carries them (the heavy-
+ * fog and clear forms as they stand, the per-pixel ladder as the continuous
+ * neutral fade on the same ramp), else by the entry's continuous affine on a
+ * face the ladder reaches (vHd bit 16). Then the PSX modulation. */
+vec4 ter_modtex_shade(vec4 hc, vec4 col, vec4 fogA, vec4 fogB)
+{
+    if (fogB.w > 1.5 || hc.a < 0.5) return vec4(0.0);
+    float a = hc.a < 0.75 ? 0.5 : 1.0;
+    if (NOTEX) return vec4(clamp(col.rgb, 0.0, 1.0), a);
+    uint wa = vMat.z, wb = vMat.w;
+    if (op_hq_ladder_on(wa, wb)) {
+        wa = 0x80000000u | (wa & 0x40000000u);
+        wb = 0x80u | (0x80u << 10) | (0x80u << 20);
+    }
+    float w = op_vz_from_depth(gl_FragCoord.z, DEPTH_REVERSED);
+    if ((wa & 0x80000000u) != 0u || (wb & 0x80000000u) != 0u) {
+        hc.rgb = op_hq_fog(hc.rgb, wa, wb, w, g.hd_lad.x, g.hd_lad.y);
+    } else if ((vHd & 0x10000u) != 0u && g.hd_lad.x != 0.0) {
+        float tt = clamp(w * g.hd_lad.x +
+                         (g.hd_lad.y - ((vHd & 0x20000u) != 0u ? 8192.0 / 3840.0 : 0.0)),
+                         0.0, 1.0);
+        hc.rgb = clamp(hc.rgb * mix(vec3(1.0), fogA.rgb, tt) + fogB.rgb * tt, 0.0, 1.0);
+    }
+    return vec4(clamp(hc.rgb * col.rgb * (255.0 / 128.0), 0.0, 1.0), a);
+}
+
 /* The stock colour for this fragment. a == 0 marks a texel the PSX treats
  * as transparent (the sentinel, or an HD replacement's cut-out); the
  * caller discards it. Untextured faces (LP, flat-gouraud HP) are the
@@ -299,7 +330,8 @@ vec4 ter_stock_shade()
         return vec4(col.rgb, ((mat0 >> 21) & 3u) == 1u ? 128.0 / 255.0 : 1.0);
     /* HD-fold replacement: a baked entry replaces the VRAM fetch (file-box
      * mapping, alpha cut-out, the continuous pack-fog ramp), then the same
-     * PSX modulation. Entries exist only on opaque faces. */
+     * PSX modulation. Pack entries exist only on opaque faces; a mod-
+     * texture entry (payload w > 0) may sit on any face (ter_modtex_shade). */
     if ((vHd & 0xFFFFu) != 0u) {
         uint ei = ((vHd & 0xFFFFu) - 1u) * 4u;
         vec4 rect  = g.hd_ent[ei];
@@ -326,6 +358,7 @@ vec4 ter_stock_shade()
         } else {              /* exact-multiple file: stock-identical fetch */
             hc = texelFetch(u_hdatlas, ivec2(auv), 0);
         }
+        if (fogB.w > 0.5) return ter_modtex_shade(hc, col, fogA, fogB);
         if (hc.a < 0.5) return vec4(0.0);
         if (NOTEX) return vec4(clamp(col.rgb, 0.0, 1.0), 1.0);
         if ((vHd & 0x10000u) != 0u && g.hd_lad.x != 0.0) {

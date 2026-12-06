@@ -1710,11 +1710,13 @@ typedef struct openpete_mod_api {
      * @brief Register or replace a mod-owned RGBA8 texture under a 16-bit id.
      *
      * The code form of `assets/textures/own/<hexid>.png`, for pixels the
-     * mod builds at run time. A model face selects the texture with the
-     * PSX-reserved Tiledef encoding: tpage mode bits (attr >> 7 & 3) = 3
-     * and the id in the CLUT halfword; its UVs are texel coordinates into
-     * the registered image. The native renderer draws the face through
-     * the replacement pipeline; the PSX path has no mode 3 and samples
+     * mod builds at run time. A face selects the texture with the
+     * PSX-reserved encoding: tpage mode bits (attr >> 7 & 3) = 3 and the
+     * id in the CLUT halfword. A model face's UVs are texel coordinates
+     * into the image. A terrain Tiledef entry's UVs count units of a fixed
+     * extent spanning the whole image (32 for an LQ table entry, 64 for
+     * the entries of an HQ record), whatever the image's size. The native
+     * renderer draws such faces; the PSX path has no mode 3 and samples
      * VRAM noise there. Nothing reaches guest RAM or VRAM.
      *
      * The pixels are copied, so @p rgba may be freed on return.
@@ -1722,7 +1724,7 @@ typedef struct openpete_mod_api {
      * it, whichever mod registered it before; the superseded image stays
      * allocated for the session, so register at entry or once per asset
      * rather than per tick. A face selecting an id with no registration
-     * draws nothing. The registration outlives the mod's disable, since
+     * draws nothing, model or terrain. The registration outlives the mod's disable, since
      * the faces selecting it are the mod's guest writes and revert with
      * them. Legal from any context, including a thread the mod starts:
      * the renderer sees either the previous image or the whole new one.

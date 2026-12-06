@@ -3,7 +3,7 @@
 # config: .clang-tidy 4f639ef1d031
 # key-columns: 3
 # written-by: hook
-# head: 751bdb286c2ed2eb58b4fd8985d2b12084c9eb16
+# head: 9115c48e462d8ac02dfea1e35cf555cf0ec8c537
 file	check	detail	count	accepted
 core/config/config.c	cert-err33-c	the value returned by this function should be used	1	
 core/config/options.c	clang-analyzer-security.insecureAPI.strcpy	Call to function 'strcpy' is insecure as it does not provide bounding of the memory buffer. Replace unbounded copy functions with analogous functions that support length arguments such as 'strlcpy'. CWE-N	1	
@@ -25,7 +25,6 @@ core/mods/mod_save.c	bugprone-sizeof-expression	suspicious usage of 'sizeof(A*)'
 core/mods/mod_save.c	clang-analyzer-core.DivideZero	Division by zero	2	
 core/mods/mod_shader.c	clang-analyzer-core.CallAndMessage	Nth function call argument is an uninitialized value	1	
 core/mods/mod_shader.c	clang-analyzer-core.uninitialized.Branch	Branch condition evaluates to a garbage value	1	
-core/mods/mod_texture.c	bugprone-misplaced-widening-cast	either cast from 'int' to 'size_t' (aka 'unsigned long') is ineffective, or there is loss of precision before the conversion	2	
 core/psx/disc_cache.c	cert-err33-c	the value returned by this function should be used	1	
 core/record/bugreport_write.c	cert-err33-c	the value returned by this function should be used	1	
 core/record/savestate.c	clang-analyzer-core.NonNullParamChecker	Null pointer passed to Nst parameter expecting 'nonnull'	1	

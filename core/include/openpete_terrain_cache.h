@@ -645,10 +645,21 @@ void openpete_native_tercache_service_headless(void) OP_REQUIRES_SHARED(sim);
  * Default on; OPENPETE_TERRAIN_HDFOLD=0 disables it, and so does
  * OPENPETE_TEXPACK_FOG_CONT=0 or OPENPETE_TEXPACK_FOG_FIT=0, since the fold
  * bakes the default pack-fog models. The environment is read once per run;
- * the result also requires a texture pack with active replacements, which is
- * tested on every call.
+ * the result also requires a texture pack with active replacements or a
+ * registered mod texture, which is tested on every call.
  * @return 1 when the fold is on, else 0. */
 int  openpete_native_hdfold_on(void);
+
+/** @brief Re-pack the fold entries of mod textures whose registration changed since the last call.
+ *
+ * Returns at once while the mod-texture registry generation is the one the
+ * last call saw. Otherwise every mod-texture entry whose id now resolves to
+ * other pixels (a re-registration, or a first registration of an id that
+ * was absent) packs the new image into the atlas and rewrites its payload,
+ * so faces already baked with the entry draw the new image without a
+ * re-bake; the fold epoch steps when any entry changed. Runs on the thread
+ * that interns (the terrain walk), before the walk's bakes. */
+void openpete_native_hdfold_modtex_refresh(void);
 
 /** @brief Intern the pack replacement for one emitted tri and return its fold entry id.
  *
@@ -658,11 +669,16 @@ int  openpete_native_hdfold_on(void);
  * shelf-packs the file image into the fold atlas with a 1-texel gutter,
  * queues its upload, fills its 4-vec4 payload (page-anchored rect, atlas
  * rect, fog affine, filter class) and bumps the fold epoch.
+ *
+ * bpp 32 is a mod-textured face, tpx its texture id: one entry per id,
+ * whatever the tri's UVs, mapping the 64-unit extent onto the registered
+ * image (payload w 1), or drawing nothing while the id has no registration
+ * (payload w 2); openpete_native_hdfold_modtex_refresh keeps it current.
  * @param tpx Texture page X.
  * @param tpy Texture page Y.
  * @param clx CLUT X.
  * @param cly CLUT Y.
- * @param bpp Texel depth (4, 8 or 16).
+ * @param bpp Texel depth (4, 8 or 16), or 32 for a mod texture.
  * @param us The tri's three U texel coordinates in page space.
  * @param vs The tri's three V texel coordinates in page space.
  * @return 0 when the fold is off or the tri has no replacement, a 1-based

@@ -1062,6 +1062,41 @@ typedef struct { uint32_t rgb; float u, v; } lcorner;
  * fog distance instead of the ladder fanning it into 15 near-duplicates. */
 /* bank 1 samples the auxiliary VRAM bank (openpete_native_vram_aux_set):
  * the emitted page and CLUT rows carry +512. */
+/* The unit extent a mod-textured Tiledef's UVs span across the registered
+ * image (decode_tiledef_span's modext): an LQ entry's UVs run over a 32-unit
+ * tile, the HQ record's quadrant and cell entries over the record's 64-unit
+ * tile, so UV x maps to image column x * w / extent whatever the image's
+ * size, and the record's 2x2 and 4x4 entries address sub-rects of it. 0
+ * decodes no mod texture. */
+#define TN_MODTEX_LQ 32
+#define TN_MODTEX_HQ 64
+
+/* Mod-texture census (OPENPETE_MODTEX_CENSUS=1, a harness variable): the
+ * triangles the retained cache baked onto a mod-texture fold entry, and the
+ * sector bakes a mod-textured face sent back to the CPU walk. One line at
+ * exit (tn_modtex_census_print). */
+static OP_ROLE_ATOMIC(unsigned long long) s_modtex_bake_tris, s_modtex_bake_claims;
+
+/** @brief Prints the retained-cache mod-texture census at exit. */
+static void tn_modtex_census_print(void) {
+    fprintf(stderr, "[modtex] cache bake: tris=%llu claims=%llu\n",
+            atomic_load(&s_modtex_bake_tris), atomic_load(&s_modtex_bake_claims));
+}
+
+/** @brief Brings the fold's mod-texture entries up to the registry once per walk and arms the census.
+ *
+ * openpete_native_hdfold_modtex_refresh re-packs the entries of re-registered
+ * ids before the walk's bakes intern; the first call under
+ * OPENPETE_MODTEX_CENSUS registers tn_modtex_census_print. */
+static void tn_modtex_walk_begin(void) {
+    static OP_ROLE_ATOMIC(int) s_census = -1;
+    if (atomic_load_explicit(&s_census, memory_order_relaxed) < 0) {
+        const int on = op_envrow_get("OPENPETE_MODTEX_CENSUS") ? 1 : 0;
+        if (on) atexit(tn_modtex_census_print);
+        atomic_store_explicit(&s_census, on, memory_order_relaxed);
+    }
+    openpete_native_hdfold_modtex_refresh();
+}
 typedef struct { int textured, tpx, tpy, clx, cly, bpp, blend, clut_raw, fog_delta;
                  int texid; /* Tiledef/record id (word2 & 0x7F), -1 = untextured */
                  int bank; } tmat;
@@ -1079,6 +1114,12 @@ typedef struct { int textured, tpx, tpy, clx, cly, bpp, blend, clut_raw, fog_del
  * ABE face takes the tpage's ABR mode. Serves the per-quad LQ path
  * (terrain_texmat) and the near/HQ subdivide paths (entries inside the HQ
  * cell record).
+ *
+ * With @p modext nonzero a tpage colour depth of 3, which the hardware
+ * reserves, selects a mod-registered texture (api->texture_register) whose
+ * id the CLUT halfword carries: the material takes bpp 32, tpx the id, tpy
+ * TN_MODTEX_HQ (the unit extent the image spans), no CLUT and bank 0; an LQ
+ * entry's corner UVs are doubled onto that extent (clamped to 255).
  * @param cpu The guest CPU state.
  * @param e The entry's byte address.
  * @param abe 1 when the face is semi-transparent.
@@ -1087,9 +1128,11 @@ typedef struct { int textured, tpx, tpy, clx, cly, bpp, blend, clut_raw, fog_del
  * @param v Receives the four corner V texels.
  * @param span The tile's texel extent minus one: 0x1F for the 32x32 LQ and
  *        2x2 quadrant tiles, 0x0F for the 16x16 4x4-cell tiles
- *        (r_environment.s 0x8002928C: BL = word0 + 0xF00, BR = word0 + 0xF0F). */
+ *        (r_environment.s 0x8002928C: BL = word0 + 0xF00, BR = word0 + 0xF0F).
+ * @param modext The mod-texture unit extent, TN_MODTEX_LQ or TN_MODTEX_HQ; 0
+ *        decodes depth 3 as a 16 bpp page (the instruments that sample VRAM). */
 static void decode_tiledef_span(CPUState* cpu, uint32_t e, int abe, tmat* m,
-                                float u[4], float v[4], int span) {
+                                float u[4], float v[4], int span, int modext) {
     uint32_t w0 = rd(cpu, e + 0), w1 = rd(cpu, e + 4);
     int u0 = (int)(w0 & 0xFF), v0 = (int)((w0 >> 8) & 0xFF), clut = (int)((w0 >> 16) & 0xFFFF);
     int u1 = (int)(w1 & 0xFF), v1 = (int)((w1 >> 8) & 0xFF), tpage = (int)((w1 >> 16) & 0xFFFF);
@@ -1099,17 +1142,47 @@ static void decode_tiledef_span(CPUState* cpu, uint32_t e, int abe, tmat* m,
     u[2]=(float)u0;                v[2]=(float)((v0 + span) & 0xFF); /* BL */
     u[3]=(float)((u0+span)&0xFF);  v[3]=(float)((v0 + span) & 0xFF); /* BR */
     ngte_tpage tp;
-    ngte_decode_tpage((unsigned)tpage, (unsigned)clut, 0u, &tp);
+    ngte_decode_tpage((unsigned)tpage, (unsigned)clut, modext ? NGTE_TP_REPLACED_ID : 0u, &tp);
     m->textured = 1;
     m->tpx = tp.tpx; m->tpy = tp.tpy;
     m->bpp = tp.bpp;
     m->clx = tp.clx; m->cly = tp.cly;
+    if (tp.bpp == 32) {                /* mod texture: id in tpx, unit extent in tpy */
+        m->tpx = (int)(uint16_t)clut;
+        m->tpy = TN_MODTEX_HQ;
+        m->bank = 0;
+        /* An LQ entry's 32-unit UVs double onto the one 64-unit extent every
+         * mod-textured face carries, so one fold entry serves an id on every
+         * path; a UV past the extent clamps to the image edge either way. */
+        if (modext == TN_MODTEX_LQ)
+            for (int k = 0; k < 4; k++) {
+                u[k] = u[k] * 2.0f > 255.0f ? 255.0f : u[k] * 2.0f;
+                v[k] = v[k] * 2.0f > 255.0f ? 255.0f : v[k] * 2.0f;
+            }
+    }
     m->clut_raw = clut;
     m->fog_delta = 0;              /* base row; the HP walk ladders it per face */
     /* blend: opaque unless ABE; then the tpage ABR mode. */
     if (game_layout.terrain.abe_in_tpage && (tpage & 0x8000)) abe = 1;
     m->blend = abe ? ngte_abr_blend(tp.abr, NGTE_ABR_EXACT) : 0;
 }
+/** @brief Moves a material to one row of its CLUT fog ladder.
+ *
+ * The .s HP walk adds the row to the undecoded CLUT halfword (delta << 6,
+ * one CLUT line per row) before it decodes; fog_delta records the row. A
+ * mod texture's CLUT halfword is its id, so it keeps its CLUT and takes the
+ * row in fog_delta alone.
+ * @param m The material, decoded at its base row.
+ * @param delta The ladder row, 1 to 15. */
+static void tmat_ladder_row(tmat* m, int delta) {
+    if (m->bpp != 32) {
+        const uint16_t hw = (uint16_t)((uint32_t)m->clut_raw + ((uint32_t)delta << 6));
+        m->clx = (int)(hw & 0x3F) * 16;
+        m->cly = (int)(hw >> 6) & 0x1FF;
+    }
+    m->fog_delta = delta;
+}
+
 /** @brief Decodes a 32x32 tile's Tiledef entry with the full 0x1F texel span.
  *
  * decode_tiledef_span with span 0x1F: the LQ tiles and the 2x2 quadrant tiles
@@ -1120,9 +1193,11 @@ static void decode_tiledef_span(CPUState* cpu, uint32_t e, int abe, tmat* m,
  * @param m Receives the material.
  * @param u Receives the four corner U texels, [TL, TR, BL, BR].
  * @param v Receives the four corner V texels, [TL, TR, BL, BR].
+ * @param modext The mod-texture unit extent (decode_tiledef_span).
  */
-static void decode_tiledef(CPUState* cpu, uint32_t e, int abe, tmat* m, float u[4], float v[4]) {
-    decode_tiledef_span(cpu, e, abe, m, u, v, 0x1F);
+static void decode_tiledef(CPUState* cpu, uint32_t e, int abe, tmat* m, float u[4], float v[4],
+                           int modext) {
+    decode_tiledef_span(cpu, e, abe, m, u, v, 0x1F, modext);
 }
 
 /** @brief Decodes a terrain face's texture material and its four corner UVs from the m_LQTexturePointer Tiledef table.
@@ -1150,7 +1225,7 @@ static void terrain_texmat(CPUState* cpu, uint32_t table, int texByte, int hiDet
     memset(m, 0, sizeof(*m)); m->bpp = 16; m->texid = -1;
     if (texByte == -1) { m->textured = 0; return; }      /* 0xFF: untextured */
     uint32_t e = table + (uint32_t)(texByte & 0x7F) * game_layout.terrain.tex_stride + (hiDetail ? 8u : 0u);  /* LOD half */
-    decode_tiledef(cpu, e, (texByte < 0), m, u, v);      /* high bit = semi-transparent */
+    decode_tiledef(cpu, e, (texByte < 0), m, u, v, TN_MODTEX_LQ);   /* high bit = semi-transparent */
     m->texid = texByte & 0x7F;                           /* texture-selector key */
 }
 
@@ -1398,6 +1473,27 @@ static int tn_room(tn_wctx* W, int need) {
     return 1;
 }
 
+/** @brief Stamps a triangle with its face's material: page, CLUT, depth, blend, fog row and selector id.
+ *
+ * The auxiliary bank sits 512 rows below the PSX VRAM; its Tiledef ids name
+ * the source level's table, so a banked triangle keys no selector. A mod
+ * texture samples no VRAM, so it takes no bank, and its CLUT slot carries
+ * the fog-ladder state (row and continuous-ramp flags) in place of a CLUT,
+ * so a draw run, which coalesces on the CLUT, never spans two fog forms.
+ * @param t The triangle.
+ * @param m The material.
+ * @param emit_bank 1 when the walk emits the auxiliary bank's faces. */
+static void ttri_set_material(ttri* t, const tmat* m, int emit_bank) {
+    const int modtex = m->textured && m->bpp == 32;
+    const int bank = (m->bank || emit_bank) && m->textured && !modtex;
+    t->textured = m->textured; t->bpp = m->bpp; t->blend = m->blend;
+    t->tpx = m->tpx; t->tpy = m->tpy + (bank ? 512 : 0);
+    t->clx = modtex ? 0 : m->clx;
+    t->cly = modtex ? (m->fog_delta & 0x3FF) : m->cly + (bank ? 512 : 0);
+    t->fog_delta = m->fog_delta;
+    t->texid = (int16_t)(m->textured && !bank ? m->texid : -1);
+}
+
 /** @brief Pushes one near-clipped camera-space triangle into the walk's output run.
  *
  * Each corner is projected to the screen unless it carries a precomputed
@@ -1436,13 +1532,7 @@ static void push_tri(tn_wctx* W, ngte_cvert a, ngte_cvert b, ngte_cvert c, const
             s_cvx[s_cv_n]=t->sx[k]; s_cvy[s_cv_n]=t->sy[k]; s_cvz[s_cv_n]=cc[k].m3; s_cvrgb[s_cv_n]=cc[k].rgb; s_cv_n++;
         }
     }
-    /* The auxiliary bank sits 512 rows below the PSX VRAM; its Tiledef ids
-     * name the source level's table, so they key no selector. */
-    const int bank = (m->bank || W->emit_bank) && m->textured;
-    t->textured=m->textured; t->tpx=m->tpx; t->tpy=m->tpy + (bank ? 512 : 0);
-    t->clx=m->clx; t->cly=m->cly + (bank ? 512 : 0); t->bpp=m->bpp; t->blend=m->blend;
-    t->fog_delta=m->fog_delta;
-    t->texid=(int16_t)(m->textured && !bank ? m->texid : -1);
+    ttri_set_material(t, m, W->emit_bank);
     t->tier = W->emit_noHP;
     t->guard = (uint8_t)W->emit_guard;
     t->fill = (uint8_t)W->emit_fill;
@@ -2063,7 +2153,7 @@ static void tn_near_quad_tile(CPUState* cpu, uint32_t hqBase, int texid, int abe
      * Spyro 3's inline block at +0x10. Reading from offset 0 shifts every
      * sub-tile by one quadrant. */
     uint32_t e = hqBase + game_layout.terrain.hq_sub0 + (uint32_t)i * 8u;
-    decode_tiledef(cpu, e, abe, &mat, u, v);
+    decode_tiledef(cpu, e, abe, &mat, u, v, TN_MODTEX_HQ);
     mat.texid = texid;                /* HQ quadrants share the record's id */
     tiledef_apply_ori(cpu, e, u, v);  /* rotated/flipped HQ tiles (word1>>25) */
     /* UV scroll (env texture anim). Applied after the orientation: the
@@ -2549,7 +2639,7 @@ typedef struct { int u[4], v[4], tpx, tpy, bpp, clut; } thq_rect;
 static void thq_rect_of(CPUState* cpu, uint32_t e, int span, thq_rect* r) {
     tmat m; float u[4], v[4];
     memset(&m, 0, sizeof(m)); m.bpp = 16;
-    decode_tiledef_span(cpu, e, 0, &m, u, v, span);
+    decode_tiledef_span(cpu, e, 0, &m, u, v, span, TN_MODTEX_HQ);
     tiledef_apply_ori(cpu, e, u, v);
     for (int k = 0; k < 4; k++) { r->u[k] = (int)u[k]; r->v[k] = (int)v[k]; }
     r->tpx = m.tpx; r->tpy = m.tpy; r->bpp = m.bpp; r->clut = m.clut_raw;
@@ -3023,7 +3113,7 @@ static void nc4_emit_cells(tn_wctx* W, CPUState* cpu, const tn_nearface* nf,
         tmat mat; float u[4], v[4];
         memset(&mat, 0, sizeof(mat)); mat.bpp = 16;
         uint32_t e = nf->hqBase + game_layout.terrain.hq_cells4 + (uint32_t)i * 8u;
-        decode_tiledef_span(cpu, e, nf->abe, &mat, u, v, 0x0F);
+        decode_tiledef_span(cpu, e, nf->abe, &mat, u, v, 0x0F, TN_MODTEX_HQ);
         mat.texid = nf->texid;
         tiledef_apply_ori(cpu, e, u, v);   /* word1 >> 25: the 16-texel half of D_8006D058 */
         for (int k = 0; scroll && k < 4; k++) v[k] += s_tanim_dvcell[nf->texid][r];
@@ -3575,7 +3665,7 @@ static void nt_emit(tn_wctx* W, CPUState* cpu, const tn_nearface* nf, const ngte
         }
         tmat mat; float u4[4], v4[4], u[3], v[3]; int matdiff;
         memset(&mat, 0, sizeof(mat)); mat.bpp = 16;
-        decode_tiledef_span(cpu, s.e, nf->abe, &mat, u4, v4, 0x0F);
+        decode_tiledef_span(cpu, s.e, nf->abe, &mat, u4, v4, 0x0F, TN_MODTEX_HQ);
         mat.texid = nf->texid;
         tiledef_tri_uv(cpu, &s, nf->rot, u, v, &matdiff);
         W->trisplit_matdiff[tier2] += matdiff;
@@ -10885,7 +10975,7 @@ static void texrec_blit32(const uint16_t* vr, const tmat* m, int u0, int v0,
 static int texrec_entry(CPUState* cpu, uint32_t e, tmat* m, int* bu, int* bv) {
     float u[4], v[4];
     memset(m, 0, sizeof(*m)); m->bpp = 16;
-    decode_tiledef(cpu, e, 0, m, u, v);
+    decode_tiledef(cpu, e, 0, m, u, v, 0);
     int ori = tiledef_apply_ori(cpu, e, u, v);
     float mu = u[0], mv = v[0];
     for (int k = 1; k < 4; k++) {
@@ -11684,7 +11774,7 @@ static void tgpu_content_face_cells(CPUState* cpu, const tsface_t* F, uint32_t h
         for (int j = 0; j < 8; j++) {
             tmat m; float u[4], v[4];
             memset(&m, 0, sizeof m); m.bpp = 16;
-            decode_tiledef(cpu, cells + (uint32_t)(h * 8 + j) * 8u, F->abe, &m, u, v);
+            decode_tiledef(cpu, cells + (uint32_t)(h * 8 + j) * 8u, F->abe, &m, u, v, TN_MODTEX_HQ);
             seen |= 1u << tgpu_arena_of(&m);
         }
         for (int k = 0; k < OPTC_CLASS_COUNT - 1; k++) ca[k] += (seen >> k) & 1u;
@@ -12593,7 +12683,10 @@ static uint32_t tgpu_col_hash(CPUState* cpu, const tscache_t* SC) {
  * Evaluates the draw-time per-triangle resolve and match at bake time. An
  * unbakeable half makes the sector claim back to the CPU walk: a blended
  * target (sub-runs draw those inline, in order), triangles resolving to
- * different files, or a table or atlas overflow.
+ * different files, or a table or atlas overflow. A mod-textured half (bpp
+ * 32) always folds, onto its id's one entry, blended or not, and whether or
+ * not @p fold is set: the fold is the only way the retained cache draws it.
+ * @param fold 1 when the bake folds pack replacements.
  * @param m The half's material.
  * @param ua The first triangle's corner U texels, in emit order.
  * @param va The first triangle's corner V texels.
@@ -12601,11 +12694,19 @@ static uint32_t tgpu_col_hash(CPUState* cpu, const tscache_t* SC) {
  * @param vb The second triangle's corner V texels, or NULL for a GT3.
  * @return 0 for no replacement (or an untextured material), the entry id
  *         when both triangles agree, or -1 when unbakeable. */
-static int tgpu_hdfold_face(const tmat* m,
+static int tgpu_hdfold_face(int fold, const tmat* m,
                             const float* ua, const float* va,
                             const float* ub, const float* vb)
 {
     if (!m->textured) return 0;
+    if (m->bpp == 32) {
+        if (s_tpv_sink) return 0;   /* a preview build's thread interns nothing */
+        const int e = openpete_native_hdfold_intern(m->tpx, m->tpy, 0, 0, 32, ua, va);
+        if (e > 0) atomic_fetch_add_explicit(&s_modtex_bake_tris, ub ? 2u : 1u, memory_order_relaxed);
+        else atomic_fetch_add_explicit(&s_modtex_bake_claims, 1u, memory_order_relaxed);
+        return e > 0 ? e : -1;
+    }
+    if (!fold) return 0;
     int a = openpete_native_hdfold_intern(m->tpx, m->tpy, m->clx, m->cly,
                                           m->bpp, ua, va);
     if (a < 0) return -1;
@@ -12635,7 +12736,7 @@ static void tgpu_hq_quadrant(CPUState* cpu, uint32_t hqBase, int abe, int q,
                              tmat* m, float u[4], float v[4]) {
     memset(m, 0, sizeof(*m)); m->bpp = 16;
     uint32_t e = hqBase + game_layout.terrain.hq_sub0 + (uint32_t)q * 8u;
-    decode_tiledef(cpu, e, abe, m, u, v);
+    decode_tiledef(cpu, e, abe, m, u, v, TN_MODTEX_HQ);
     tiledef_apply_ori(cpu, e, u, v);
 }
 
@@ -12733,10 +12834,10 @@ static int tgpu_bake_hq2(CPUState* cpu, tgpu_buf* buf, int ab, int with_var,
         c1.uf = (uint8_t)u[1]; c1.vf = (uint8_t)v[1]; c1.role = 1;
         c2.uf = (uint8_t)u[2]; c2.vf = (uint8_t)v[2]; c2.role = 2;
         c3.uf = (uint8_t)u[3]; c3.vf = (uint8_t)v[3]; c3.role = 3;
-        if (hdfold) {   /* HQ tiles replace like any textured half */
+        {   /* HQ tiles replace like any textured half */
             float uA[3] = { u[0], u[1], u[2] }, vA[3] = { v[0], v[1], v[2] };
             float uB[3] = { u[1], u[2], u[3] }, vB[3] = { v[1], v[2], v[3] };
-            int hd = tgpu_hdfold_face(&m, uA, vA, uB, vB);
+            int hd = tgpu_hdfold_face(hdfold, &m, uA, vA, uB, vB);
             if (hd < 0) { *fail = 5; return -1; }
             H.matf1 |= (uint32_t)hd << 16;
         }
@@ -12773,7 +12874,7 @@ static int tgpu_cell_tile(CPUState* cpu, uint32_t e, int abe, int hp_bucket,
                           uint8_t* blended) {
     tmat m; float u[4], v[4];
     memset(&m, 0, sizeof(m)); m.bpp = 16;
-    decode_tiledef_span(cpu, e, abe, &m, u, v, 0x0F);
+    decode_tiledef_span(cpu, e, abe, &m, u, v, 0x0F, TN_MODTEX_HQ);
     tiledef_apply_ori(cpu, e, u, v);
     t->mat0 = tgpu_pack_mat0(&m) | ((uint32_t)hp_bucket << 24);
     t->mat1 = (uint32_t)(m.clut_raw & 0xFFFF);
@@ -12781,10 +12882,10 @@ static int tgpu_cell_tile(CPUState* cpu, uint32_t e, int abe, int hp_bucket,
         t->uv[q * 2 + 0] = (uint8_t)u[q];
         t->uv[q * 2 + 1] = (uint8_t)v[q];
     }
-    if (hdfold) {
+    {
         float uA[3] = { u[0], u[1], u[2] }, vA[3] = { v[0], v[1], v[2] };
         float uB[3] = { u[1], u[2], u[3] }, vB[3] = { v[1], v[2], v[3] };
-        int hd = tgpu_hdfold_face(&m, uA, vA, uB, vB);
+        int hd = tgpu_hdfold_face(hdfold, &m, uA, vA, uB, vB);
         if (hd < 0) return -1;
         t->mat1 |= (uint32_t)hd << 16;
     }
@@ -12978,7 +13079,7 @@ static int tgpu_tri_tile(CPUState* cpu, const nt_sub* sub, int rot, int abe,
                          uint8_t* cls, uint8_t* blended) {
     tmat m; float u4[4], v4[4], u[3], v[3]; int matdiff;
     memset(&m, 0, sizeof(m)); m.bpp = 16;
-    decode_tiledef_span(cpu, sub->e, abe, &m, u4, v4, 0x0F);
+    decode_tiledef_span(cpu, sub->e, abe, &m, u4, v4, 0x0F, TN_MODTEX_HQ);
     tiledef_tri_uv(cpu, sub, rot, u, v, &matdiff);
     memset(t, 0, sizeof(*t));
     t->mat0 = tgpu_pack_mat0(&m) | ((uint32_t)hp_bucket << 24);
@@ -12988,8 +13089,8 @@ static int tgpu_tri_tile(CPUState* cpu, const nt_sub* sub, int rot, int abe,
         t->uv[q * 2 + 1] = (uint8_t)v[q];
     }
     t->uv[6] = (uint8_t)sub->cell;
-    if (hdfold) {
-        int hd = tgpu_hdfold_face(&m, u, v, NULL, NULL);
+    {
+        int hd = tgpu_hdfold_face(hdfold, &m, u, v, NULL, NULL);
         if (hd < 0) return -1;
         t->mat1 |= (uint32_t)hd << 16;
     }
@@ -14507,13 +14608,13 @@ static int tgpu_bake_hp_flat(const tgpu_hpctx* X, tgpu_face_t* T, tgpu_corner_t 
             k[uvc[q]].uf = (uint8_t)F->tu[q];  k[uvc[q]].vf = (uint8_t)F->tv[q];
             k[uvc[q]].un = (uint8_t)F->tuN[q]; k[uvc[q]].vn = (uint8_t)F->tvN[q];
         }
-        if (X->hdfold) {   /* replacement entries per emitted tri, both halves */
+        {   /* replacement entries per emitted tri, both halves */
             float uA[3] = { k[0].uf, k[1].uf, k[3].uf }, vA[3] = { k[0].vf, k[1].vf, k[3].vf };
             float uB[3] = { k[1].uf, k[3].uf, k[2].uf }, vB[3] = { k[1].vf, k[3].vf, k[2].vf };
             float nA[3] = { k[0].un, k[1].un, k[3].un }, wA[3] = { k[0].vn, k[1].vn, k[3].vn };
             float nB[3] = { k[1].un, k[3].un, k[2].un }, wB[3] = { k[1].vn, k[3].vn, k[2].vn };
-            int hdF = tgpu_hdfold_face(&F->mat,  uA, vA, uB, vB);
-            int hdN = tgpu_hdfold_face(&F->matN, nA, wA, nB, wB);
+            int hdF = tgpu_hdfold_face(X->hdfold, &F->mat,  uA, vA, uB, vB);
+            int hdN = tgpu_hdfold_face(X->hdfold, &F->matN, nA, wA, nB, wB);
             if (hdF < 0 || hdN < 0) { *fail = 5; return -1; }
             T->matf1 |= (uint32_t)hdF << 16;
             T->matn1 |= (uint32_t)hdN << 16;
@@ -14534,11 +14635,11 @@ static int tgpu_bake_hp_flat(const tgpu_hpctx* X, tgpu_face_t* T, tgpu_corner_t 
         k[q].uf = (uint8_t)F->tu[tc[q]]; k[q].vf = (uint8_t)F->tv[tc[q]];
         k[q].un = (uint8_t)F->tuN[tc[q]]; k[q].vn = (uint8_t)F->tvN[tc[q]];
     }
-    if (X->hdfold) {
+    {
         float uA[3] = { k[0].uf, k[1].uf, k[2].uf }, vA[3] = { k[0].vf, k[1].vf, k[2].vf };
         float nA[3] = { k[0].un, k[1].un, k[2].un }, wA[3] = { k[0].vn, k[1].vn, k[2].vn };
-        int hdF = tgpu_hdfold_face(&F->mat,  uA, vA, NULL, NULL);
-        int hdN = tgpu_hdfold_face(&F->matN, nA, wA, NULL, NULL);
+        int hdF = tgpu_hdfold_face(X->hdfold, &F->mat,  uA, vA, NULL, NULL);
+        int hdN = tgpu_hdfold_face(X->hdfold, &F->matN, nA, wA, NULL, NULL);
         if (hdF < 0 || hdN < 0) { *fail = 5; return -1; }
         T->matf1 |= (uint32_t)hdF << 16;
         T->matn1 |= (uint32_t)hdN << 16;
@@ -19309,10 +19410,7 @@ static void walk_sector(tn_wctx* W, tn_wcfg* G, int vi) {
                     dbg_delta = delta;
                     if (delta > 0) {
                         matSel = F->mat;
-                        uint16_t hw = (uint16_t)((uint32_t)matSel.clut_raw + ((uint32_t)delta << 6));
-                        matSel.clx = (int)(hw & 0x3F) * 16;
-                        matSel.cly = (int)(hw >> 6) & 0x1FF;
-                        matSel.fog_delta = delta;
+                        tmat_ladder_row(&matSel, delta);
                         mat = &matSel;
                     }
                 }
@@ -21412,6 +21510,7 @@ static void terrain_build(CPUState* cpu, int32_t occGroup) OP_REQUIRES(sim) {
     uint32_t lqTable = tenv_rd(cpu, game_layout.env.lq_tex);  /* HP-walk per-quad Tiledef */
     uint32_t hqTable = tenv_rd(cpu, game_layout.env.hq_tex);  /* near/detail Tiledef (bpp8 tiles) */
     tsc_tile_gens(cpu, lqTable, tenv_rd(cpu, game_layout.env.tex_count));  /* env-anim liveness */
+    tn_modtex_walk_begin();                                            /* re-registered mod textures */
     tsc_envm_refresh(cpu, tenv_rd(cpu, game_layout.env.sector_count));   /* env-anim membership */
     tsc_scroll_refresh(cpu);                                           /* env-anim UV scroll (sub-tick) */
     tface_differ_refresh(cpu, hqTable, tenv_rd(cpu, game_layout.env.tex_count));

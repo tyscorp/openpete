@@ -261,6 +261,13 @@ refused in present context, which covers present hooks and UI section
 bodies. Refine callbacks read guest RAM during extraction and are neither:
 bus calls and gameplay-class host-control writes are refused there.
 
+### Tiledef
+
+One 8-byte terrain texture entry of a level: two words naming a texture
+tile's corner UVs, its [CLUT](#clut) and its [tpage](#tpage). A terrain
+face's tile index selects its low-detail and high-detail entries in the
+level's Tiledef tables.
+
 ### tpage
 
 Texture page: the 256 by 256 region of PSX VRAM a textured face samples,

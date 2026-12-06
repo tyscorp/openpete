@@ -1,0 +1,43 @@
+# terrain-texture-probe - CI fixture for a mod texture on terrain faces.
+#
+# Entry registers a 64x64 red and white checker (8-texel squares) as mod
+# texture 0x7E02. Once the level has run `delay` live ticks, the tick hook
+# rewrites terrain tile `slot` of the level's Tiledef tables to select that
+# id (tpage 0x180: colour depth 3, the id in the CLUT halfword): the LQ
+# entry's far and near halves span the whole image (the 32-unit square at
+# u0 = v0 = 0), and the HQ quadrant entries (and on Spyro 1 the cell
+# entries) address their sub-rects of it on the 64-unit extent. The
+# harness sets `slot` per game to a tile its pose shows. With `register = false`
+# the faces select the id but nothing registers it: the control leg, which
+# draws nothing for them. Tiledef words are gameplay-readable level data,
+# so the mod is mutative.
+
+[mod]
+id      = "terrain-texture-probe"
+name    = "Terrain Texture Probe"
+version = "0.1.0"
+game    = ["spyro-1", "spyro-2", "spyro-3"]
+api     = 13
+state   = "none"
+sim_mutative = true
+
+[[config]]
+key = "slot"
+type = "int"
+default = 39
+label = "Tiledef slot"
+help = "The terrain tile index whose Tiledefs select the probe texture."
+
+[[config]]
+key = "delay"
+type = "int"
+default = 30
+label = "Live ticks before the patch"
+help = "Ticks the level runs with stock Tiledefs before the rewrite."
+
+[[config]]
+key = "register"
+type = "bool"
+default = true
+label = "Register the texture"
+help = "false = faces select the id but nothing registers it (control)."

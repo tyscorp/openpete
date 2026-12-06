@@ -3026,6 +3026,13 @@ int openpete_mods_texture_register(openpete_mod_t* self, uint16_t id,
  * @return The pixels, which stay allocated for the session, or NULL when
  *         the id is not registered. */
 const unsigned char* openpete_mods_texture_get(uint16_t id, int* w, int* h);
+/** @brief Return the mod-texture registry generation, which steps on every registration.
+ *
+ * A consumer that copies registered pixels (the terrain cache's fold atlas)
+ * compares it with the value it last saw to find replaced images without
+ * scanning the registry each present.
+ * @return The generation; 0 while nothing has been registered. */
+unsigned openpete_mods_texture_generation(void);
 /** @brief Register every <hexid>.png under an asset root's textures/own/ as a mod-owned texture.
  *
  * Mod-owned texture content without C code: each PNG registers under the

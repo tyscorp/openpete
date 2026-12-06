@@ -7,11 +7,13 @@
  * rect; the spyro3-chests first cut proved it by corrupting terrain).
  *
  * Mechanism: the mod registers RGBA8 pixels under a mod-chosen 16-bit
- * id. Model faces select the texture with a PSX-RESERVED Tiledef
- * encoding - tpage MODE bits (attr>>7 & 3) == 3 - carrying the id in
- * the CLUT u16. The native renderer resolves the id here and binds the
- * texture through the HD-replacement pipe (draw_tex_runs); UVs are raw
- * texel coords into the registered image. Native-renderer-only by
+ * id. Model faces and terrain Tiledef entries select the texture with a
+ * PSX-RESERVED encoding - tpage MODE bits (attr>>7 & 3) == 3 - carrying
+ * the id in the CLUT u16. The native renderer resolves the id here and
+ * binds the texture through the HD-replacement pipe (draw_tex_runs), or
+ * folds it into the terrain cache's atlas; model UVs are raw texel
+ * coords into the registered image, terrain UVs span a fixed extent
+ * mapped onto the whole image. Native-renderer-only by
  * design: the PSX path samples VRAM noise for such faces (mode 3 does
  * not exist on hardware), which the og/debug panes show as garbage.
  * Host-side only - guest RAM, VRAM and the oracle are untouched.
@@ -41,6 +43,7 @@
 #include "openpete_mods.h"
 #include "openpete_log.h"
 #include "mod_vec.h"
+#include "openpete_thread_roles.h"   /* OP_ROLE_ATOMIC */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -83,6 +86,9 @@ typedef struct {
 /* Chunked: openpete_mods_texture_get walks this from the display thread
  * while a registration appends from any thread; a block never moves. */
 static mod_cvec s_tex;   /* mod_texture_t */
+
+/* Steps on every published registration; 0 until the first. */
+static OP_ROLE_ATOMIC(unsigned) s_tex_gen;
 
 /* Registrations come from entry, tick hooks and threads a mod starts, so
  * writers serialize on this spin lock (the vec has one writer at a time).
@@ -219,6 +225,7 @@ static int tex_register_owned(const char* owner, uint16_t id,
     mod_tex_image* old = __atomic_load_n(&t->img, __ATOMIC_RELAXED);
     __atomic_store_n(&t->img, img, __ATOMIC_RELEASE);
     if (old) tex_retire(old);
+    atomic_fetch_add_explicit(&s_tex_gen, 1u, memory_order_release);
     tex_unlock();
     OPL_INFO_F("mods", "texture: id %#06x %dx%d registered by %s",
                id, w, h, owner ? owner : "?");
@@ -295,4 +302,8 @@ const unsigned char* openpete_mods_texture_get(uint16_t id, int* w, int* h) {
         return img->rgba;
     }
     return NULL;
+}
+
+unsigned openpete_mods_texture_generation(void) {
+    return atomic_load_explicit(&s_tex_gen, memory_order_acquire);
 }

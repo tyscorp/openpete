@@ -469,6 +469,25 @@ if(OPENPETE_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/CMake
         ENVIRONMENT "OPENPETE_BIN=${_spyro1_bin}"
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+    # Mod textures on terrain: mods/terrain-texture-probe points one tile's
+    # Tiledefs at a registered texture; the renderer's census must count the
+    # faces drawn on the walked path and folded into the terrain cache with
+    # no claim-back, none without the mod, and a drop for an unregistered id.
+    # Four headless runs per game.
+    foreach(_mtg spyro-1 spyro-2 spyro-3)
+        string(REPLACE "-" "" _mttag "${_mtg}")
+        add_test(NAME mod_terrain_texture_${_mttag}
+                 COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/harness/check_mod_terrain_texture.sh
+                         --game ${_mtg})
+        set_tests_properties(mod_terrain_texture_${_mttag} PROPERTIES
+            LABELS "mods"
+            RESOURCE_LOCK openpete_game
+            TIMEOUT 300
+            SKIP_RETURN_CODE 64
+            ENVIRONMENT "OPENPETE_BIN=${_spyro1_bin}"
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    endforeach()
+
     # Per-channel material gate: turns every mods/channel-gallery row into
     # an assertion (a row that should paint must, a KNOWN GAP row must
     # not), plus refine-vs-declarative equivalence - including the

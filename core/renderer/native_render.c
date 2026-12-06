@@ -15514,7 +15514,7 @@ int openpete_native_hdfold_on(void)
         }
         env = on;
     }
-    return env && texture_pack_replacements_active();
+    return env && (texture_pack_replacements_active() || openpete_mods_texture_generation() != 0u);
 }
 
 static SDL_Mutex *s_hdf_mx;
@@ -15545,10 +15545,119 @@ void openpete_native_hdfold_reset(void)
     SDL_UnlockMutex(s_hdf_mx);
 }
 
+/** @brief Shelf-pack one image into the fold atlas and queue its upload.
+ *
+ * A 1-texel gutter separates images: entry sampling clamps half a texel
+ * inside its own rect, so a spacer row and column keep the manual-bilinear
+ * taps off a neighbour. Called on the thread that interns.
+ * @param px The RGBA8 pixels; read at the next flush, so they must live
+ *        that long.
+ * @param w The width.
+ * @param h The height.
+ * @param ax Receives the atlas X.
+ * @param ay Receives the atlas Y.
+ * @return 0, or -1 when the image does not fit the atlas or the upload
+ *         queue is full. */
+static int hdfold_pack(const unsigned char *px, int w, int h, int *ax, int *ay)
+{
+    if (w > HDFOLD_ATLAS_DIM || h > HDFOLD_ATLAS_DIM) return -1;
+    if (s_hdf_shelf_x + w > HDFOLD_ATLAS_DIM) {
+        s_hdf_shelf_y += s_hdf_shelf_h;
+        s_hdf_shelf_x = s_hdf_shelf_h = 0;
+    }
+    if (s_hdf_shelf_y + h > HDFOLD_ATLAS_DIM) return -1;   /* atlas full */
+    SDL_LockMutex(hdf_mx());
+    if (s_hdf_pending_n >= (int)(sizeof(s_hdf_pending) / sizeof(s_hdf_pending[0]))) {
+        SDL_UnlockMutex(s_hdf_mx);
+        return -1;                            /* upload queue full: claim, retry next build */
+    }
+    *ax = s_hdf_shelf_x; *ay = s_hdf_shelf_y;
+    s_hdf_shelf_x += w + 1;
+    if (h + 1 > s_hdf_shelf_h) s_hdf_shelf_h = h + 1;
+    s_hdf_pending[s_hdf_pending_n++] = (rhi_tex_rect_src){ px, *ax, *ay, w, h };
+    SDL_UnlockMutex(s_hdf_mx);
+    return 0;
+}
+
+/* A mod-texture fold entry's payload w (p[15]): the entry samples a
+ * registered image with the texel alpha rule of terrain_shade.glsl's
+ * mod-texture branch, or draws nothing while its id has no registration. */
+#define HDFOLD_MODTEX        1.0f
+#define HDFOLD_MODTEX_ABSENT 2.0f
+
+/** @brief Fill a mod-texture fold entry from the id's current registration.
+ *
+ * The page rect is the 64-unit extent every mod-textured terrain face's
+ * UVs span (terrain.c TN_MODTEX_HQ); the atlas rect holds the image,
+ * packed on this call, filtered linearly like the model path's mod
+ * textures; the fog affine fades the texel to the modulation-neutral
+ * 128/255 at the ramp's end. An id with no registration takes the absent
+ * mark and no atlas space.
+ * @param e The entry; its tpx holds the id.
+ * @param slot The entry's index in s_hdf_tab.
+ * @return 0, or -1 when the atlas or the upload queue is full. */
+static int hdfold_modtex_fill(hdfold_entry *e, int slot)
+{
+    int w = 0, h = 0, ax = 0, ay = 0;
+    const unsigned char *px = openpete_mods_texture_get((uint16_t)e->tpx, &w, &h);
+    if (px && hdfold_pack(px, w, h, &ax, &ay) != 0) return -1;
+    float *p = e->payload;
+    memset(p, 0, sizeof e->payload);
+    p[2] = 64.0f; p[3] = 64.0f;
+    p[4] = (float)ax; p[5] = (float)ay;
+    p[6] = (float)(px ? w : 1); p[7] = (float)(px ? h : 1);
+    p[11] = 1.0f;                             /* linear */
+    p[12] = p[13] = p[14] = 0.5f;
+    p[15] = px ? HDFOLD_MODTEX : HDFOLD_MODTEX_ABSENT;
+    e->pixels = px;
+    memcpy(s_hdf_tab[slot], p, sizeof e->payload);
+    return 0;
+}
+
+/* openpete_mods_texture_generation as of the last mod-entry refresh. */
+static OP_ROLE_ATOMIC(unsigned) s_hdf_modgen;
+
+void openpete_native_hdfold_modtex_refresh(void)
+{
+    const unsigned gen = openpete_mods_texture_generation();
+    if (gen == atomic_load_explicit(&s_hdf_modgen, memory_order_relaxed)) return;
+    atomic_store_explicit(&s_hdf_modgen, gen, memory_order_relaxed);
+    int moved = 0;
+    for (int i = 0; i < s_hdf_n; i++) {
+        hdfold_entry *e = &s_hdf_ent[i];
+        if (e->bpp != 32) continue;
+        if (openpete_mods_texture_get((uint16_t)e->tpx, NULL, NULL) == e->pixels) continue;
+        if (hdfold_modtex_fill(e, i) != 0) {   /* atlas or queue full: retry next walk */
+            atomic_store_explicit(&s_hdf_modgen, gen - 1u, memory_order_relaxed);
+            break;
+        }
+        moved = 1;
+    }
+    if (moved) SDL_AddAtomicInt(&s_hdf_epoch, 1);
+}
+
+/** @brief Intern the fold entry of a mod-textured face: one entry per texture id.
+ * @param id The texture id.
+ * @return The 1-based entry id, or -1 when the table, the atlas or the
+ *         upload queue is full. */
+static int hdfold_intern_modtex(int id)
+{
+    for (int i = 0; i < s_hdf_n; i++)
+        if (s_hdf_ent[i].bpp == 32 && s_hdf_ent[i].tpx == id) return i + 1;
+    if (s_hdf_n >= OPENPETE_HDFOLD_MAX) return -1;
+    hdfold_entry *e = &s_hdf_ent[s_hdf_n];
+    memset(e, 0, sizeof *e);
+    e->tpx = id; e->bpp = 32;
+    if (hdfold_modtex_fill(e, s_hdf_n) != 0) return -1;
+    SDL_AddAtomicInt(&s_hdf_epoch, 1);
+    return ++s_hdf_n;
+}
+
 int openpete_native_hdfold_intern(int tpx, int tpy, int clx, int cly, int bpp,
                                   const float us[3], const float vs[3])
 {
     if (!openpete_native_hdfold_on()) return 0;
+    if (bpp == 32) return hdfold_intern_modtex(tpx);
     float u0 = us[0], u1 = us[0], v0 = vs[0], v1 = vs[0];
     for (int k = 1; k < 3; k++) {
         if (us[k] < u0) u0 = us[k];
@@ -15571,27 +15680,8 @@ int openpete_native_hdfold_intern(int tpx, int tpy, int clx, int cly, int bpp,
     if (s_hdf_n >= OPENPETE_HDFOLD_MAX) return -1;
 
     OP_PROF_ACCUM_SCOPE("tex.hdfold_new");   /* first use of this replacement */
-    /* Shelf-pack the file image into the atlas. */
-    if (repl.w > HDFOLD_ATLAS_DIM || repl.h > HDFOLD_ATLAS_DIM) return -1;
-    /* 1-texel gutter between files: entry sampling clamps half a texel
-     * inside its own rect, so a spacer row/column is enough to keep the
-     * manual-bilinear taps from reading a neighbour. */
-    if (s_hdf_shelf_x + repl.w > HDFOLD_ATLAS_DIM) {
-        s_hdf_shelf_y += s_hdf_shelf_h;
-        s_hdf_shelf_x = s_hdf_shelf_h = 0;
-    }
-    if (s_hdf_shelf_y + repl.h > HDFOLD_ATLAS_DIM) return -1;   /* atlas full */
-    SDL_LockMutex(hdf_mx());
-    if (s_hdf_pending_n >= (int)(sizeof(s_hdf_pending) / sizeof(s_hdf_pending[0]))) {
-        SDL_UnlockMutex(s_hdf_mx);
-        return -1;                            /* upload queue full: claim, retry next build */
-    }
-    int ax = s_hdf_shelf_x, ay = s_hdf_shelf_y;
-    s_hdf_shelf_x += repl.w + 1;
-    if (repl.h + 1 > s_hdf_shelf_h) s_hdf_shelf_h = repl.h + 1;
-    s_hdf_pending[s_hdf_pending_n++] =
-        (rhi_tex_rect_src){ repl.pixels, ax, ay, repl.w, repl.h };
-    SDL_UnlockMutex(s_hdf_mx);
+    int ax = 0, ay = 0;
+    if (hdfold_pack(repl.pixels, repl.w, repl.h, &ax, &ay) != 0) return -1;
 
     /* The file's texel box anchored in page coords (the sub-run rect rule -
      * invariant across tris resolving the same identity+file). */
@@ -16091,6 +16181,135 @@ static void draw_fb_snapshot_run(const tex_run* r, int idx, int texel_space,
     rhi_bind_vram(s_nr.dev, s_nr.vram_tex);
 }
 
+/* Mod-texture census (OPENPETE_MODTEX_CENSUS=1, a harness variable): the
+ * triangles of bpp-32 runs the walked scene drew with a registered image,
+ * split by model and terrain face (terrain faces carry the unit extent in
+ * tpage_y), the ones that drew nothing (no registration, or no HD pipe), and
+ * the ones whose image upload was still pending. One line at exit. */
+static OP_ROLE_ATOMIC(int) s_modtex_census = -1;
+static OP_ROLE_ATOMIC(unsigned long long) s_modtex_n[4];   /* model drawn, terrain drawn, dropped, pending */
+
+/** @brief Prints the mod-texture census totals at exit. */
+static void modtex_census_print(void)
+{
+    fprintf(stderr, "[modtex] walked tris: model=%llu terrain=%llu dropped=%llu pending=%llu\n",
+            atomic_load(&s_modtex_n[0]), atomic_load(&s_modtex_n[1]), atomic_load(&s_modtex_n[2]),
+            atomic_load(&s_modtex_n[3]));
+}
+
+/** @brief Counts one mod-texture run into the census when OPENPETE_MODTEX_CENSUS is set.
+ * @param s0 The run head.
+ * @param run The run's triangle count.
+ * @param drawn 1 when the run drew its image, 2 when the image's upload is
+ *        still pending, 0 when it has no registration or no HD pipe. */
+static void modtex_census_run(const scene_tri_t* s0, int run, int drawn)
+{
+    int on = atomic_load_explicit(&s_modtex_census, memory_order_relaxed);
+    if (on < 0) {
+        on = op_envrow_get("OPENPETE_MODTEX_CENSUS") ? 1 : 0;
+        if (on) atexit(modtex_census_print);
+        atomic_store_explicit(&s_modtex_census, on, memory_order_relaxed);
+    }
+    if (!on) return;
+    atomic_fetch_add_explicit(&s_modtex_n[drawn == 1 ? (s0->tpage_y > 0 ? 1 : 0) : drawn == 2 ? 3 : 2],
+                              (unsigned long long)run, memory_order_relaxed);
+}
+
+/** @brief Fills the HD push block of a mod-texture run: its image rect and its fade.
+ *
+ * A model face (tpage_y 0) maps texel UVs onto the w x h image; a terrain
+ * face maps UVs over its unit extent (tpage_y) onto the whole image. A mod
+ * texture has no palette, so its texel fades toward the modulation-neutral
+ * 128/255, at which the stage's texel * colour / 128 is the vertex colour:
+ * the target the untextured far LOD and the heavy-fog model fade share.
+ * The head's texel fade words (psx_hq_fog.glsl) are applied as they stand:
+ * word b's neutral bit draws the neutral texel; word a's enable bit with
+ * word b bit 30 is the per-face affine, without it the continuous ramp on
+ * the published ladder (word a bit 30 the fog-reference bias). A face the
+ * CLUT ladder reaches (the per-pixel ladder words, or fog_delta's
+ * continuous flag) fades continuously to neutral on the same ramp, as a
+ * texture-pack replacement fades on it. Otherwise the texel is unfaded.
+ * @param s0 The run head.
+ * @param mw The image width.
+ * @param mh The image height.
+ * @param pc Receives the push block. */
+static void modtex_run_pc(const scene_tri_t* s0, int mw, int mh, hd_pc* pc)
+{
+    memset(pc, 0, sizeof *pc);
+    const float ext = (float)s0->tpage_y;
+    pc->uw = ext > 0.f ? ext : (float)mw;
+    pc->vh = ext > 0.f ? ext : (float)mh;
+    pc->a[0] = pc->a[1] = pc->a[2] = 1.f;
+    const uint32_t wa = s0->hqfog_a, wb = s0->hqfog_b;
+    const nr_pack_fog* pf = ps_pack_fog();
+    const float bias = 8192.0f / 3840.0f;
+    if (wb & OPENPETE_HQFOG_NEUTRAL) {
+        pc->a[0] = pc->a[1] = pc->a[2] = 0.f;
+        pc->b[0] = pc->b[1] = pc->b[2] = 128.0f / 255.0f;
+        return;
+    }
+    if (wa & OPENPETE_HQFOG_ENABLE) {
+        float aN[3], bN[3];
+        for (int c = 0; c < 3; c++) {
+            aN[c] = (float)((int32_t)(wa << (22 - 10 * c)) >> 22) / 256.0f;
+            bN[c] = (float)((int32_t)(wb << (22 - 10 * c)) >> 22) / 256.0f;
+        }
+        if (wb & OPENPETE_HQFOG_B30) {      /* pre-weighted per-face step */
+            for (int c = 0; c < 3; c++) { pc->a[c] = aN[c]; pc->b[c] = bN[c]; }
+            return;
+        }
+        if (!pf->lad_on) return;
+        for (int c = 0; c < 3; c++) { pc->aN[c] = aN[c]; pc->bN[c] = bN[c]; }
+        pc->aN[3] = 1.f;
+        pc->lad[0] = pf->lad[0];
+        pc->lad[1] = pf->lad[1] - ((wa & 0x40000000u) ? bias : 0.f);
+        return;
+    }
+    const int ladpp = (wb & 0xC0000000u) == OPENPETE_HQFOG_B30;
+    const int cont = (s0->fog_delta & TP_FOG_DELTA_CONT) != 0;
+    if (!(ladpp || cont) || !pf->lad_on) return;
+    const int fb = ladpp ? (wa & 0x40000000u) != 0 : (s0->fog_delta & TP_FOG_DELTA_FOGBIAS) != 0;
+    pc->bN[0] = pc->bN[1] = pc->bN[2] = 0.5f;
+    pc->aN[3] = 1.f;
+    pc->lad[0] = pf->lad[0];
+    pc->lad[1] = pf->lad[1] - (fb ? bias : 0.f);
+}
+
+/** @brief Draw a mod-texture run through its registered image, queueing the image's upload on first sight.
+ *
+ * The run head's tpage_x carries the id (openpete_mods_texture_register);
+ * modtex_run_pc maps its UVs onto the image and sets its fade. A pending
+ * upload, an id with no registration, or no HD pipe draws nothing this
+ * present: the faces name no VRAM texels to fall back on.
+ * @param r The run.
+ * @param hd_pipe HD pipe, or NULL.
+ * @param self Pipeline bound by the caller, restored after the draw. */
+static void draw_modtex_run(const tex_run* r, rhi_pipeline* hd_pipe, rhi_pipeline* self)
+{
+    const scene_tri_t* s0 = tex_run_tri(r, 0);
+    int mw = 0, mh = 0;
+    const unsigned char* px = openpete_mods_texture_get((uint16_t)s0->tpage_x, &mw, &mh);
+    if (!px || !hd_pipe) {
+        modtex_census_run(s0, r->ntri, 0);
+        return;
+    }
+    const uint64_t key = (uint64_t)(uintptr_t)px;   /* stable per registration */
+    rhi_texture* tex = hd_cache_lookup(key);
+    modtex_census_run(s0, r->ntri, tex ? 1 : 2);
+    if (!tex) {
+        hd_pending_add(key, px, NULL, mw, mh, 0, 0);
+        return;
+    }
+    hd_pc pc;
+    modtex_run_pc(s0, mw, mh, &pc);
+    bind_scene_pipe(hd_pipe);
+    rhi_bind_vram(s_nr.dev, tex);
+    rhi_push_constants(s_nr.dev, &pc, sizeof pc);
+    rhi_draw(s_nr.dev, (uint32_t)(r->ntri * 3), r->vert0);
+    bind_scene_pipe(self);
+    rhi_bind_vram(s_nr.dev, s_nr.vram_tex);
+}
+
 /** @brief Draw one textured bucket, coalescing adjacent same-material triangles into runs.
  *
  * `pipes` is the bucket's pipe table indexed by blend class (see
@@ -16166,33 +16385,7 @@ static void draw_tex_runs(int first_vert, int vert_count, int tx_start,
             continue;
         }
         if (s0->bpp == 32) {
-            /* mod-texture run (openpete_mods_texture_register): tpage_x
-             * carries the registered id; bind the RGBA texture through
-             * the HD pipe, UVs raw texel coords -> rect (0,0,w,h). A
-             * pending upload (first sighting) or a missing registration
-             * draws NOTHING this frame - SD would sample VRAM noise. */
-            int mw = 0, mh = 0;
-            const unsigned char* px =
-                openpete_mods_texture_get((uint16_t)s0->tpage_x, &mw, &mh);
-            if (px && hd_pipe) {
-                uint64_t key = (uint64_t)(uintptr_t)px;   /* stable per registration */
-                rhi_texture* tex = hd_cache_lookup(key);
-                if (!tex) {
-                    hd_pending_add(key, px, NULL, mw, mh, 0, 0);
-                } else {
-                    /* Mod-registered textures are not palette-laddered, so
-                     * they push the identity fog transform. */
-                    const hd_pc pc = { 0.f, 0.f, (float)mw, (float)mh,
-                                       { 1.f, 1.f, 1.f, 0.f }, { 0.f, 0.f, 0.f, 0.f },
-                                       { 0 }, { 0 }, { 0 } };
-                    bind_scene_pipe(hd_pipe);
-                    rhi_bind_vram(s_nr.dev, tex);
-                    rhi_push_constants(s_nr.dev, &pc, sizeof pc);
-                    rhi_draw(s_nr.dev, (uint32_t)(run * 3), r.vert0);
-                    bind_scene_pipe(self);
-                    rhi_bind_vram(s_nr.dev, s_nr.vram_tex);
-                }
-            }
+            draw_modtex_run(&r, hd_pipe, self);
             i += run;
             continue;
         }
