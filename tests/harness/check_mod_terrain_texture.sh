@@ -20,11 +20,13 @@
 #           > 0, fold failures 0, and the cache's own claims_sum 0.
 #   control register = false: the faces select an id with no registration;
 #           the walked draw drops them (dropped > 0, drawn 0).
-#   blend   (Spyro 2) the probe with abr = 0 and the three texel alpha
-#           classes, walked (--terrain-cache 0) and cache-forced, both at
-#           --vertex-precision subpixel: the two captures must match pixel
-#           for pixel, the cache-against-walk tolerance of
-#           check_cache_walk_ab.sh's rows (0 differing pixels). Spyro 3's
+#   blend   (Spyro 2) the probe with the three texel alpha classes at
+#           abr = 0 ((B+F)/2) and at abr = 3 (B+F/4), each walked
+#           (--terrain-cache 0) and cache-forced, both at
+#           --vertex-precision subpixel: each pair must match pixel for
+#           pixel, the cache-against-walk tolerance of
+#           check_cache_walk_ab.sh's rows (0 differing pixels); the two
+#           walked captures must differ (the rate reaches the image). Spyro 3's
 #           tile 16 is the start's whole ground, whose blended faces
 #           overlap; there the walked and cached composites of overlapping
 #           blended terrain differ with stock textures as well, so the leg
@@ -146,18 +148,20 @@ PY
 }
 [ "$GAME" = spyro-1 ] && capacity_legs
 
-# blend_legs: the walked and cache-forced captures of blended alpha-class
-# faces (Spyro 2); logs at $WORK/bwalk.log and $WORK/bcache.log.
+# blend_legs <abr>: the walked and cache-forced captures of alpha-class
+# faces blended at rate <abr> (Spyro 2); logs at $WORK/bwalk<abr>.log and
+# $WORK/bcache<abr>.log.
 blend_legs() {
-    mkdir -p "$WORK/mods-blend"
-    cp -r mods/terrain-texture-probe "$WORK/mods-blend/terrain-texture-probe"
-    rm -rf "${WORK:?}/mods-blend/terrain-texture-probe/.build"
-    echo terrain-texture-probe > "$WORK/mods-blend/enabled.txt"
-    printf 'slot = %s\nabr = 0\nalpha = true\n' "$SLOT" > "$WORK/mods-blend/terrain-texture-probe/config.toml"
+    local abr="$1" md="$WORK/mods-blend$1"
+    mkdir -p "$md"
+    cp -r mods/terrain-texture-probe "$md/terrain-texture-probe"
+    rm -rf "${md:?}/terrain-texture-probe/.build"
+    echo terrain-texture-probe > "$md/enabled.txt"
+    printf 'slot = %s\nabr = %s\nalpha = true\n' "$SLOT" "$abr" > "$md/terrain-texture-probe/config.toml"
     LEG_ARGS=(--vertex-precision subpixel --terrain-cache 0)
-    leg bwalk "$WORK/mods-blend"
+    leg "bwalk$abr" "$md"
     LEG_ARGS=(--vertex-precision subpixel)
-    leg bcache "$WORK/mods-blend" OPENPETE_TERRAIN_CACHE_FORCE=1
+    leg "bcache$abr" "$md" OPENPETE_TERRAIN_CACHE_FORCE=1
     LEG_ARGS=()
 }
 
@@ -199,22 +203,38 @@ else
 fi
 
 if [ "$GAME" = spyro-2 ]; then
-    blend_legs
-    nd="$(python3 - "$WORK/bwalk.png" "$WORK/bcache.png" <<'PY'
+    for abr in 0 3; do
+        blend_legs "$abr"
+        nd="$(python3 - "$WORK/bwalk$abr-vk.png" "$WORK/bcache$abr-vk.png" <<'PY'
 import sys
 from PIL import Image, ImageChops
-a = Image.open(sys.argv[1].replace(".png", "-vk.png")).convert("RGB")
-b = Image.open(sys.argv[2].replace(".png", "-vk.png")).convert("RGB")
+a = Image.open(sys.argv[1]).convert("RGB")
+b = Image.open(sys.argv[2]).convert("RGB")
 d = ImageChops.difference(a, b)
 print(sum(1 for p in d.getdata() if max(p) > 0))
 PY
 )"
-    bw="$(field bwalk walked terrain)" bt="$(field bcache 'cache bake' tris)"
-    echo "[modterr]   blend walked=$bw cache=$bt differing_pixels=${nd:-?}"
-    if [ "$bw" -gt 0 ] && [ "$bt" -gt 0 ] && [ "${nd:--1}" = 0 ]; then
-        ok "blend: walked and cached blended faces match pixel for pixel"
+        bw="$(field "bwalk$abr" walked terrain)" bt="$(field "bcache$abr" 'cache bake' tris)"
+        echo "[modterr]   blend abr=$abr walked=$bw cache=$bt differing_pixels=${nd:-?}"
+        if [ "$bw" -gt 0 ] && [ "$bt" -gt 0 ] && [ "${nd:--1}" = 0 ]; then
+            ok "blend abr=$abr: walked and cached blended faces match pixel for pixel"
+        else
+            bad "blend abr=$abr: walked $bw, cached $bt triangles, ${nd:-?} differing pixels"
+        fi
+    done
+    # Engaged control: the rate reaches the image, so the two walked
+    # captures differ.
+    nr="$(python3 - "$WORK/bwalk0-vk.png" "$WORK/bwalk3-vk.png" <<'PY'
+import sys
+from PIL import Image, ImageChops
+d = ImageChops.difference(Image.open(sys.argv[1]).convert("RGB"), Image.open(sys.argv[2]).convert("RGB"))
+print(sum(1 for p in d.getdata() if max(p) > 0))
+PY
+)"
+    if [ "${nr:-0}" -gt 0 ]; then
+        ok "blend control: abr 0 and abr 3 walked captures differ in $nr pixels"
     else
-        bad "blend: walked $bw, cached $bt triangles, ${nd:-?} differing pixels"
+        bad "blend control: abr 0 and abr 3 walked captures match (${nr:-?} differing pixels)"
     fi
 fi
 

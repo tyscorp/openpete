@@ -11784,8 +11784,11 @@ static void tgpu_content_face_cells(CPUState* cpu, const tsface_t* F, uint32_t h
 /** @brief Adds one HP face's flat, HQ 2x2 and anim-cell figures to a sector's, in the draw classes the bake gives them.
  *
  * The face's 6 flat vertices take the class of its material (tgpu_arena_of,
- * as tgpu_bake_hp_flat), each HQ 2x2 quadrant's 6 the class of that
- * quadrant's tile (tgpu_hq_quadrant, as tgpu_bake_hq2). The face adds its
+ * as tgpu_bake_hp_flat), and on a face with near variants (tgpu_hq_elig,
+ * the bake's gate) each HQ 2x2 quadrant's 6 the class of that quadrant's
+ * tile (tgpu_hq_quadrant, as tgpu_bake_hq2). A face without them reads no
+ * HQ record: an untextured Spyro 1 face (word2 byte 0xFF) names record 127,
+ * whose words are not a Tiledef. The face adds its
  * anim-cell records (tgpu_content_face_cells), except in a colour-only
  * sector, whose HQ variants go to its near chunks alone, and sets texanim
  * when an animated tile re-bakes it (tgpu_face_texanim). The cell verdicts
@@ -11803,7 +11806,7 @@ static void tgpu_content_hp_face(CPUState* cpu, const tsface_t* F, uint32_t hqTa
     out->full[fc] += 6u;
     out->flat[fc] += 6u;
     const uint32_t hqBase = hqTable + (uint32_t)F->hq_idx * game_layout.terrain.hq_stride;
-    for (int h = 0; h < 4; h++) {
+    for (int h = 0; tgpu_hq_elig(F, hqTable) && h < 4; h++) {
         tmat m; float u[4], v[4];
         tgpu_hq_quadrant(cpu, hqBase, F->abe, h, &m, u, v);
         out->full[tgpu_arena_of(&m)] += 6u;
@@ -12317,12 +12320,15 @@ static int tgpu_env_block(void) {
 /** @brief Packs a material's texture page, depth, blend and textured flag into vertex material word 0.
  *
  * Bits 0-9 tpx, 10-18 tpy, 19-20 depth code (4 bpp 0, 8 bpp 1, else 2),
- * 21-22 blend (a blend above 3 packs as 0), 23 textured. Bits 24-31 are left
- * clear for the caller's bucket.
+ * 21-22 blend, 23 textured. Bits 24-31 are left clear for the caller's
+ * bucket. The B+F/4 blend (4) packs as the additive 2: the vertex and
+ * fragment stages read the field only to tell opaque, the alpha class and
+ * the classes that read no alpha apart, where the two agree; its arena
+ * (tgpu_arena_of) picks its equation.
  * @param m The material.
  * @return The packed word. */
 static uint32_t tgpu_pack_mat0(const tmat* m) {
-    int blend = (m->blend > 3) ? 0 : m->blend;   /* ABR-3 "B+F/4" clamps opaque (scene rule) */
+    const int blend = m->blend == 4 ? 2 : m->blend;
     return (uint32_t)(m->tpx & 0x3FF)
          | ((uint32_t)(m->tpy & 0x1FF) << 10)
          | ((uint32_t)(m->bpp == 4 ? 0 : m->bpp == 8 ? 1 : 2) << 19)
@@ -12331,21 +12337,15 @@ static uint32_t tgpu_pack_mat0(const tmat* m) {
 }
 /** @brief Returns a material's draw-class arena, chosen by its blend alone.
  *
- * Blend 1 takes the alpha arena, 2 the additive, 3 the subtractive; blend 0
- * and the B+F/4 mode (above 3), which clamps opaque, take the opaque arena.
- * Untextured blended faces route to the blend arenas like the feed's
- * untextured gouraud-blend groups; the LP arena for blend-0 untextured LP
- * faces is the caller's decision.
+ * Blend 1 to 4 (PSX ABR 0 to 3) take the alpha, additive, subtractive and
+ * quarter-additive arenas, the walk's blend classes; blend 0 takes the
+ * opaque arena. Untextured blended faces route to the blend arenas like the
+ * feed's untextured gouraud-blend groups; the LP arena for blend-0
+ * untextured LP faces is the caller's decision.
  * @param m The material.
  * @return An OPTC_ARENA_* index. */
 static int tgpu_arena_of(const tmat* m) {
-    int blend = (m->blend > 3) ? 0 : m->blend;
-    switch (blend) {
-        case 1:  return OPTC_ARENA_ALPHA;
-        case 2:  return OPTC_ARENA_ADD;
-        case 3:  return OPTC_ARENA_SUB;
-        default: return OPTC_ARENA_OPAQUE;
-    }
+    return m->blend >= 1 && m->blend <= 4 ? OPTC_ARENA_ALPHA + m->blend - 1 : OPTC_ARENA_OPAQUE;
 }
 
 typedef struct { rhi_terrain_vertex* v; rhi_terrain_prev* pv;
@@ -12955,7 +12955,7 @@ static int tgpu_push_cell_halves(tgpu_buf* buf, int base, rhi_terrain_cell_anim*
         uint32_t bl = 0;
         for (int j = 0; j < 8; j++) bl |= (uint32_t)blended[h * 8 + j] << j;
         memcpy(R->cur.tile, &tiles[h * 8], sizeof(R->cur.tile));
-        for (int c = OPTC_ARENA_OPAQUE; c <= OPTC_ARENA_SUB; c++) {
+        for (int c = OPTC_ARENA_OPAQUE; c <= OPTC_ARENA_QADD; c++) {
             uint32_t mask = 0;
             for (int j = 0; j < 8; j++) mask |= (uint32_t)(cls[h * 8 + j] == c) << j;
             if (!mask) continue;
@@ -14339,7 +14339,7 @@ static int tn_game_far(const double cz[4], int quad, uint32_t w3) {
 
 /** @brief Returns 1 when an extended-LOD heavy-fog HP face draws on the game's HP far model instead of the always-HQ pin.
  *
- * Under s_hp_fog, a textured semi-transparent face (blend 1-3, the classes
+ * Under s_hp_fog, a textured semi-transparent face (blend 1-4, the classes
  * the scene draws blended) outside a second-walk sector, which the game
  * draws in its HP far draw (tn_game_far): the far tile at the CLUT ladder
  * row 15 - (IR0 >> 8), corners DPCS-faded toward each corner's far colour
@@ -14360,7 +14360,7 @@ static int tn_game_far(const double cz[4], int quad, uint32_t w3) {
  * @return 1 when the face takes the far model, else 0. */
 static int tn_face_blend_far(int pass, const tscache_t* SC, const tsface_t* F, const double cz[4]) {
     if (!s_hp_fog || (pass != 1 && pass != 3)) return 0;
-    if (!F->mat.textured || F->mat.blend < 1 || F->mat.blend > 3) return 0;
+    if (!F->mat.textured || F->mat.blend < 1 || F->mat.blend > 4) return 0;
     if (pass == 1 && SC && tn_sector_water(SC)) return 0;
     return tn_game_far(cz, F->quad, F->w3);
 }
@@ -14979,9 +14979,11 @@ static const taud_field k_taud_cell[] = {
     { "prev_corners", (uint16_t)sizeof(rhi_terrain_cell), 24, 0 }, { NULL, 0, 0, 0 } };
 #undef TAUD_F
 static const char* const k_taud_arena[OPTC_ARENA_COUNT] = {
-    "OPAQUE", "ALPHA", "ADD", "SUB", "LP", "A_OPAQUE", "A_ALPHA", "A_ADD", "A_SUB", "A_LP",
-    "N_OPAQUE", "N_ALPHA", "N_ADD", "N_SUB", "N_LP", "CN_OPAQUE", "CN_ALPHA", "CN_ADD", "CN_SUB",
-    "CA_OPAQUE", "CA_ALPHA", "CA_ADD", "CA_SUB" };
+    "OPAQUE", "ALPHA", "ADD", "SUB", "QADD", "LP",
+    "A_OPAQUE", "A_ALPHA", "A_ADD", "A_SUB", "A_QADD", "A_LP",
+    "N_OPAQUE", "N_ALPHA", "N_ADD", "N_SUB", "N_QADD", "N_LP",
+    "CN_OPAQUE", "CN_ALPHA", "CN_ADD", "CN_SUB", "CN_QADD",
+    "CA_OPAQUE", "CA_ALPHA", "CA_ADD", "CA_SUB", "CA_QADD" };
 static const char* const k_taud_pass[4] = { "lp", "lp-borrowed", "hp", "hp-borrowed" };
 
 /* One sector's retained bytes: per arena the elements of each array, the
@@ -24596,6 +24598,9 @@ int terrain_visibility_capture(const uint8_t** out) {
  * once through the terrain cache's pipelines (openpete_tercache_preview_*).
  * The bytes are addressed through the HP source level's host window, so the
  * decoders run unchanged; no guest RAM is read or written. */
+
+_Static_assert(sizeof(((terrain_preview_stats*)0)->verts) == OPTC_PREVIEW_ARENAS * sizeof(uint64_t),
+               "terrain_preview_stats.verts holds one count per preview arena");
 
 /* A preview bake's receiver: the batch the sector lands in, its slot, and
  * the vertices of arenas the preview does not draw. */

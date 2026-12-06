@@ -32,16 +32,18 @@ struct rhi_terrain_prev;
 struct rhi_terrain_nearctx;
 struct openpete_mod_cdata;
 
-/* Vertex arenas, one per draw class. OPAQUE carries every HP face (textured
- * or flat, incl. HQ-subdivide variants and blend-4 "B+F/4" faces - the scene
- * clamps blend 4 to opaque); ALPHA/ADD/SUB the ABE blend classes 1..3; LP
- * the untextured low-poly tier (drawn in WORLD and re-drawn stencil-gated in
- * FILL). */
+/* Vertex arenas, one per draw class. OPAQUE carries every opaque HP face
+ * (textured or flat, incl. HQ-subdivide variants); ALPHA/ADD/SUB/QADD the
+ * ABE blend classes 1..4 (PSX ABR 0..3: (B+F)/2, B+F, B-F, B+F/4); LP the
+ * untextured low-poly tier (drawn in WORLD and re-drawn stencil-gated in
+ * FILL). Every family orders its classes OPAQUE, ALPHA, ADD, SUB, QADD, so
+ * family base + class names a twin. */
 enum {
     OPTC_ARENA_OPAQUE = 0,
     OPTC_ARENA_ALPHA,
     OPTC_ARENA_ADD,
     OPTC_ARENA_SUB,
+    OPTC_ARENA_QADD,
     OPTC_ARENA_LP,
     /* Poly-anim twins: same draw classes, small arenas whose vertices carry
      * a PARALLEL rhi_terrain_prev buffer (previous-tick position + corners);
@@ -53,6 +55,7 @@ enum {
     OPTC_ARENA_A_ALPHA,
     OPTC_ARENA_A_ADD,
     OPTC_ARENA_A_SUB,
+    OPTC_ARENA_A_QADD,
     OPTC_ARENA_A_LP,
     /* Near-variant twins: same draw classes, for sectors whose geometry can
      * reach or cross the near plane. Every emitted triangle is baked TWICE
@@ -66,6 +69,7 @@ enum {
     OPTC_ARENA_N_ALPHA,
     OPTC_ARENA_N_ADD,
     OPTC_ARENA_N_SUB,
+    OPTC_ARENA_N_QADD,
     OPTC_ARENA_N_LP,
     /* 4x4 near-cell records (rhi_terrain_cell, one per half of a tier-4-
      * eligible HQ quad or triangle, drawn instanced by the terrain_cells
@@ -81,10 +85,12 @@ enum {
     OPTC_ARENA_CN_ALPHA,
     OPTC_ARENA_CN_ADD,
     OPTC_ARENA_CN_SUB,
+    OPTC_ARENA_CN_QADD,
     OPTC_ARENA_CA_OPAQUE,
     OPTC_ARENA_CA_ALPHA,
     OPTC_ARENA_CA_ADD,
     OPTC_ARENA_CA_SUB,
+    OPTC_ARENA_CA_QADD,
     OPTC_ARENA_COUNT
 };
 #define OPTC_ARENA_ANIM_BASE OPTC_ARENA_A_OPAQUE   /* base + class = twin */
@@ -98,7 +104,7 @@ enum {
 
 /* Draw slots - native_render.c calls these at the matching point of its
  * draw order. WORLD = opaque arena + LP arena (pass WORLD); FILL = LP arena
- * (pass FILL, stencil TEST_ZERO); ALPHA/ADD/SUB = the blend arenas;
+ * (pass FILL, stencil TEST_ZERO); ALPHA/ADD/SUB/QADD = the blend arenas;
  * PREPASS = the WORLD faces (opaque + LP world pass) into the depth
  * pre-pass target, depth over each face's whole footprint and packed-depth
  * colour where terrain.frag paints; PREPASS_DEPTH = the hole-fill faces (LP
@@ -108,6 +114,7 @@ enum {
     OPTC_DRAW_ALPHA,
     OPTC_DRAW_ADD,
     OPTC_DRAW_SUB,
+    OPTC_DRAW_QADD,
     OPTC_DRAW_FILL,
     OPTC_DRAW_PREPASS,       /* depth pre-pass, WORLD faces: footprint depth + packed depth in colour */
     OPTC_DRAW_PREPASS_DEPTH, /* depth pre-pass hole-fill faces: depth only */
@@ -1161,7 +1168,7 @@ typedef struct openpete_tercache_keys {
 /** @brief Draw one pass of the selected retained terrain state.
  *
  * Called from native_render.c. @p which picks the pass (OPTC_DRAW_WORLD,
- * ALPHA, ADD, SUB, FILL, PREPASS or KEY); each draws the plain, anim, near
+ * ALPHA, ADD, SUB, QADD, FILL, PREPASS, PREPASS_DEPTH or KEY); each draws the plain, anim, near
  * and cell arenas that pass covers. The first draw of each rhi frame writes
  * the selected state into that frame's UBO slot and latches the
  * vertex-snap mode. The colour passes draw the stock pass and then one pass
@@ -1412,7 +1419,7 @@ typedef struct {
     /* Near-cell bound: HP faces x the records one face can take, over every
      * sector. */
     uint64_t cell_r;
-    /* Anim-cell records per HP draw class (OPTC_ARENA_OPAQUE .. SUB): the
+    /* Anim-cell records per HP draw class (OPTC_ARENA_OPAQUE .. QADD): the
      * records the bake writes to the CA family under the texture mapping in
      * force (tgpu_content_face_cells), and the share of them whose sectors
      * re-bake on every roll or tile step. */
@@ -1513,15 +1520,16 @@ void openpete_tercache_print_exit_row(void);
 #define OPTC_PREVIEW_SLOTS 511
 /* The arenas a preview bakes per family: OPTC_ARENA_OPAQUE through
  * OPTC_ARENA_LP, and their near-variant twins from OPTC_ARENA_N_OPAQUE. */
-#define OPTC_PREVIEW_ARENAS 5
+#define OPTC_PREVIEW_ARENAS 6
+/* The cell-record draw classes: opaque, then the alpha, additive,
+ * subtractive and quarter-additive blend classes. */
+#define OPTC_PREVIEW_CELL_CLASSES 5
 /* The pipelines a preview draws with, in openpete_tercache_preview_jobs order:
- * opaque, then the alpha, additive and subtractive blend classes, for the
- * plain stage, the near-variant stage, the anim-layout cell stage (the HQ
- * pin's 4x4 cells of a plain sector) and the near cell stage (the cells of a
- * near-variant sector). */
-#define OPTC_PREVIEW_PIPES 16
-/* The cell-record draw classes: opaque, alpha, additive, subtractive. */
-#define OPTC_PREVIEW_CELL_CLASSES 4
+ * the OPTC_PREVIEW_CELL_CLASSES draw classes for the plain stage, the
+ * near-variant stage, the anim-layout cell stage (the HQ pin's 4x4 cells of
+ * a plain sector) and the near cell stage (the cells of a near-variant
+ * sector). */
+#define OPTC_PREVIEW_PIPES (4 * OPTC_PREVIEW_CELL_CLASSES)
 
 /* Up to OPTC_PREVIEW_SLOTS sectors with their baked chunks: the sectors'
  * origins and flags fill the sector block, the chunks name their sector by
@@ -1561,7 +1569,7 @@ typedef struct openpete_tercache_preview {
  * @param p The preview, zeroed after. */
 void openpete_tercache_preview_free(openpete_tercache_preview *p);
 
-/** @brief Make the compile jobs of the preview's pipelines: the world pipeline and its three blend classes for the plain, near-variant and two cell-record stages, at a given SLOT_CONTEST value.
+/** @brief Make the compile jobs of the preview's pipelines: the world pipeline and its four blend classes for the plain, near-variant and two cell-record stages, at a given SLOT_CONTEST value.
  *
  * Display owner only (rhi_compile_job_new). Each description is the cache's
  * own (the world and cell-record sets) at the device's precision row, so a pipeline the

@@ -16,9 +16,9 @@ not parse), 2 VACUOUS (no line, or every exact column 0).
 import re
 import sys
 
-CLASSES = ["OPAQUE", "ALPHA", "ADD", "SUB", "LP"]
+CLASSES = ["OPAQUE", "ALPHA", "ADD", "SUB", "QADD", "LP"]
 ARENAS = (CLASSES + ["A_" + c for c in CLASSES] + ["N_" + c for c in CLASSES]
-          + ["CN_" + c for c in CLASSES[:4]] + ["CA_" + c for c in CLASSES[:4]])
+          + ["CN_" + c for c in CLASSES[:-1]] + ["CA_" + c for c in CLASSES[:-1]])
 CN = [i for i, n in enumerate(ARENAS) if n.startswith("CN_")]
 LINE = re.compile(r"\[tc-bound\] f=(\d+) level=(-?\d+) .*?fails=(\d+) .*?"
                   r"exact=([\d,]+) est=([\d,]+)")

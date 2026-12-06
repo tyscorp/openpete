@@ -2500,9 +2500,9 @@ unsigned openpete_mods_material_terrain_epoch(void);
 #define OPENPETE_MATERIAL_TER_VARIANTS 5  /* arena vertex stage: plain/anim/near,
                                           * then the anim/near cell records */
 /* Colour slot: world, world-MARK (hole-fill coverage), fill (LP backing),
- * then the three PSX blend classes. Depth and key passes shade nothing and
- * need no material pipeline. */
-#define OPENPETE_MATERIAL_TER_SLOTS    6
+ * then the four PSX blend classes (ABR 0 to 3). Depth and key passes shade
+ * nothing and need no material pipeline. */
+#define OPENPETE_MATERIAL_TER_SLOTS    7
 #define OPENPETE_MATERIAL_TER_PIPES \
     (OPENPETE_MATERIAL_TER_VARIANTS * OPENPETE_MATERIAL_TER_SLOTS)
 /* Class ids are stamped into 8 spare bits of the baked face material; a

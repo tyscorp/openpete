@@ -11,8 +11,8 @@ the category; the two facts below say why.
 Scene categories are the `OPENPETE_SCENE_*` defines in
 `core/include/openpete_native_render.h:387-530`. Blend values are PSX ABR
 plus one: 0 = opaque, 1 = ABR mode 0 (B+F)/2 alpha, 2 = ABR mode 1
-additive, 3 = ABR mode 2 subtractive. ABR mode 3 (B+F/4) has no consumer
-and no blend value (`openpete_native_render.h:368-374`).
+additive, 3 = ABR mode 2 subtractive, 4 = ABR mode 3 (B+F/4)
+quarter-additive.
 
 ## Two facts that shape everything downstream
 

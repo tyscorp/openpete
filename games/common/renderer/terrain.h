@@ -344,7 +344,7 @@ typedef struct terrain_preview_stats {
     int      baked;            /* sectors baked into the batches */
     int      near;             /* sectors baked with near-variant chunks */
     int      bake_fail;        /* sectors whose bake failed */
-    uint64_t verts[5];         /* vertices per baked arena (OPAQUE, ALPHA, ADD, SUB, LP) */
+    uint64_t verts[6];         /* vertices per baked arena (OPAQUE, ALPHA, ADD, SUB, QADD, LP) */
     uint64_t dropped;          /* vertices of arenas the preview does not draw */
     uint64_t exe_reads;        /* guest-form reads answered from the boot executable's text */
     uint64_t guest_reads;      /* other guest-form reads, answered 0 */

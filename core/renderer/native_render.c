@@ -17913,21 +17913,25 @@ static const openpete_tercache_keys *nr_tercache_keys(void)
     return &s_keys;
 }
 
+/* The terrain cache's blended classes, in the walk's blend-class order:
+ * class c draws OPTC_DRAW_ALPHA + c and holds the faces of scene blend
+ * class c + 1 (NR_BLEND_AVG through NR_BLEND_QADD). */
+enum { BW_TC_CLASSES = NR_BLEND_QADD };
+
 /** @brief Draw one blended class of the retained terrain cache.
  *
  * The draw carries the portal cover flag: terrain.frag discards a fragment
  * a portal preview covers, reading the cover planes from the cache's
  * globals block and the fragment affine from tercache_clip_params.
- * @param c Class: 0 alpha, 1 additive, 2 subtractive.
+ * @param c Class: 0 alpha, 1 additive, 2 subtractive, 3 quarter-additive.
  * @param tercache_on Nonzero when the cache is live this present; zero
  *        draws nothing. */
 static void bw_draw_tercache(int c, int tercache_on) {
-    static const int k_pass[3] = { OPTC_DRAW_ALPHA, OPTC_DRAW_ADD, OPTC_DRAW_SUB };
     if (!tercache_on) return;
     openpete_tercache_clip aff;
     tercache_clip_params(&aff);
     aff.cover = 1;
-    openpete_tercache_draw(k_pass[c], &aff, s_nr.vram_tex, 0, nr_tercache_keys());
+    openpete_tercache_draw(OPTC_DRAW_ALPHA + c, &aff, s_nr.vram_tex, 0, nr_tercache_keys());
 }
 
 /** @brief Whether a scene triangle came from the terrain feed (its provenance tag's top nibble is 2).
@@ -17963,16 +17967,17 @@ static int bw_ter_phase(const scene_tri_t* scene, int t, int replay) {
  * @param scene Scene triangles.
  * @param base Offset of the block in s_txscene.
  * @param ntri Triangle count of the block.
- * @param pos Receives, per class (alpha, additive, subtractive), the block
- *        index it draws before; @p ntri means after the block. */
-static void bw_tercache_slots(const scene_tri_t* scene, int base, int ntri, int pos[3]) {
-    pos[0] = pos[1] = pos[2] = ntri;
+ * @param pos Receives, per class (alpha, additive, subtractive,
+ *        quarter-additive), the block index it draws before; @p ntri means
+ *        after the block. */
+static void bw_tercache_slots(const scene_tri_t* scene, int base, int ntri, int pos[BW_TC_CLASSES]) {
+    for (int c = 0; c < BW_TC_CLASSES; c++) pos[c] = ntri;
     const int replay = scene_present_replay();
-    for (int i = 0; i < ntri && pos[2] == ntri; i++) {
+    for (int i = 0; i < ntri && pos[BW_TC_CLASSES - 1] == ntri; i++) {
         const int t = s_txscene[base + i];
         const int ph = bw_ter_phase(scene, t, replay);
         if (ph == 0) continue;
-        for (int c = 0; c < 3; c++)
+        for (int c = 0; c < BW_TC_CLASSES; c++)
             if (pos[c] == ntri && (ph == 2 || scene[t].blend > c + 1)) pos[c] = i;
     }
 }
@@ -18043,12 +18048,13 @@ static void draw_blended_world(const scene_tri_t* scene, int tx_start,
     const int base = (first_vert - tx_start) / 3, ntri = vert_count / 3;
     const int snap_on = bw_snap_live();
     bw_snapb_census(scene, base, ntri, snap_on);
-    int pos[3] = { ntri, ntri, ntri };
+    int pos[BW_TC_CLASSES];
+    for (int k = 0; k < BW_TC_CLASSES; k++) pos[k] = ntri;
     if (tercache_on) bw_tercache_slots(scene, base, ntri, pos);
     int c = 0, i = 0;
     while (i < ntri) {
-        for (; c < 3 && pos[c] == i; c++) bw_draw_tercache(c, tercache_on);
-        const int stop = c < 3 ? pos[c] : ntri;
+        for (; c < BW_TC_CLASSES && pos[c] == i; c++) bw_draw_tercache(c, tercache_on);
+        const int stop = c < BW_TC_CLASSES ? pos[c] : ntri;
         const scene_tri_t* s0 = &scene[s_txscene[base + i]];
         const int bl = s0->blend, textured = s0->textured, snap = bw_snap_tri(s0, snap_on);
         int run = 1;
@@ -18061,7 +18067,7 @@ static void draw_blended_world(const scene_tri_t* scene, int tx_start,
         bw_draw_run(scene, tx_start, first_vert + i * 3, run * 3, bl, textured, snap);
         i += run;
     }
-    for (; c < 3; c++) bw_draw_tercache(c, tercache_on);
+    for (; c < BW_TC_CLASSES; c++) bw_draw_tercache(c, tercache_on);
 }
 
 /** @brief Count the draw ranges one order costs over a scene's blended-world triangles.

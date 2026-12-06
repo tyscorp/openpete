@@ -41,9 +41,19 @@
 enum { TC_SITE_EDGE, TC_SITE_GROW, TC_SITE_CONS, TC_SITE_STORE, TC_SITE_RING, TC_SITE_HELD, TC_SITE_N };
 
 /* Colour/depth slots of a cell-record pipeline set. No FILL: cells are HP
- * faces, and the hole-fill backing is LP only. */
-enum { TC_CP_WORLD, TC_CP_MARK, TC_CP_ALPHA, TC_CP_ADD, TC_CP_SUB,
+ * faces, and the hole-fill backing is LP only. TC_CP_ALPHA + c is blend
+ * class c (k_tc_bl_mode). */
+enum { TC_CP_WORLD, TC_CP_MARK, TC_CP_ALPHA, TC_CP_ADD, TC_CP_SUB, TC_CP_QADD,
        TC_CP_PREPASS, TC_CP_KEY, TC_CP_N };
+
+/* The blend draw classes, the arenas OPTC_ARENA_ALPHA through
+ * OPTC_ARENA_QADD of every family in order (blend class c is arena class
+ * OPTC_ARENA_ALPHA + c and draw slot OPTC_DRAW_ALPHA + c), and the PSX
+ * semi-transparency equation each draws with: ABR 0 (B+F)/2, 1 B+F,
+ * 2 B-F, 3 B+F/4. Depth writes are off on every one. */
+enum { TC_BL_N = OPTC_ARENA_QADD - OPTC_ARENA_ALPHA + 1 };
+static const rhi_blend_mode k_tc_bl_mode[TC_BL_N] = {
+    RHI_BLEND_ALPHA, RHI_BLEND_ADD, RHI_BLEND_SUBTRACT, RHI_BLEND_ADD_QUARTER };
 
 typedef struct { uint32_t first, count; } tc_span;
 
@@ -266,16 +276,14 @@ typedef struct {
 typedef struct {
     rhi_pipeline *pipe_world;         /* opaque, plain                        */
     rhi_pipeline *pipe_world_mark;    /* opaque + stencil MARK (hole-fill on) */
-    rhi_pipeline *pipe_alpha;
-    rhi_pipeline *pipe_add;
-    rhi_pipeline *pipe_sub;
+    rhi_pipeline *pipe_bl[TC_BL_N];   /* the blend classes (k_tc_bl_mode)  */
     rhi_pipeline *pipe_fill;          /* stencil TEST_ZERO                    */
     rhi_pipeline *pipe_prepass;       /* pre-pass WORLD: footprint depth, packed depth blended into colour where it paints */
     rhi_pipeline *pipe_prepass_depth; /* pre-pass hole fill: depth only (colour off) */
     rhi_pipeline *pipe_key;           /* og OT-key emit (pass_sel 2)          */
     /* terrain_anim variants (binding-1 prev twin + vertex-stage lerp). */
     rhi_pipeline *pipe_a_world, *pipe_a_world_mark;
-    rhi_pipeline *pipe_a_alpha, *pipe_a_add, *pipe_a_sub;
+    rhi_pipeline *pipe_a_bl[TC_BL_N];
     rhi_pipeline *pipe_a_prepass, *pipe_a_prepass_depth, *pipe_a_key;
     rhi_pipeline *pipe_a_fill;        /* anim LP hole-fill: env-anim colour
                                        * sectors fill, poly-anim sectors do
@@ -283,7 +291,7 @@ typedef struct {
     /* terrain_near variants (binding-1 member-context twin + the vertex-stage
      * near-plane clip fan). Full set: near sectors carry every draw class. */
     rhi_pipeline *pipe_n_world, *pipe_n_world_mark;
-    rhi_pipeline *pipe_n_alpha, *pipe_n_add, *pipe_n_sub;
+    rhi_pipeline *pipe_n_bl[TC_BL_N];
     rhi_pipeline *pipe_n_fill, *pipe_n_prepass, *pipe_n_prepass_depth, *pipe_n_key;
     /* terrain_cells variants (instanced cell records): the near-variant
      * sectors' set (clip-fan stage) and the poly-anim sectors' set (lerp
@@ -1220,7 +1228,7 @@ static const char *tc_vert_whole(int v)
 /** @brief Build one cell-record pipeline set, one pipeline per TC_CP_* slot.
  *
  * The slots share terrain.frag and depth test and differ as the world
- * pipelines do: stencil MARK, the three blend equations with depth writes
+ * pipelines do: stencil MARK, the four blend equations with depth writes
  * off, the depth prepass, and the OT-key emit. Cell records draw no hole
  * fill, so the set holds no colour-off prepass slot. Each create is
  * made now, or at the end of the open pipeline batch (tc_cell_pipes_ok
@@ -1241,9 +1249,10 @@ static void tc_make_cell_pipes(rhi_device *dev, int anim, rhi_pipeline *out[TC_C
     rhi_pipeline_desc d[TC_CP_N];
     for (int i = 0; i < TC_CP_N; i++) d[i] = base;
     d[TC_CP_MARK].stencil = RHI_STENCIL_MARK;
-    d[TC_CP_ALPHA].blend = RHI_BLEND_ALPHA;    d[TC_CP_ALPHA].depth_write_off = true;
-    d[TC_CP_ADD].blend   = RHI_BLEND_ADD;      d[TC_CP_ADD].depth_write_off = true;
-    d[TC_CP_SUB].blend   = RHI_BLEND_SUBTRACT; d[TC_CP_SUB].depth_write_off = true;
+    for (int c = 0; c < TC_BL_N; c++) {
+        d[TC_CP_ALPHA + c].blend = k_tc_bl_mode[c];
+        d[TC_CP_ALPHA + c].depth_write_off = true;
+    }
     d[TC_CP_PREPASS].frag_spv = "terrain_prepass_cutout.frag.spv";   /* colour = packed depth */
     d[TC_CP_PREPASS].blend = RHI_BLEND_ALPHA;
     d[TC_CP_PREPASS].depth_class = RHI_DEPTH_FORWARD;
@@ -1261,6 +1270,24 @@ static int tc_cell_pipes_ok(rhi_pipeline *const set[TC_CP_N])
     int ok = 1;
     for (int i = 0; i < TC_CP_N; i++) ok &= set[i] != NULL;
     return ok;
+}
+
+/** @brief Create one vertex family's blend-class pipelines from its world description.
+ *
+ * Each class takes the world state with its k_tc_bl_mode equation and
+ * depth writes off.
+ * @param dev Device.
+ * @param base The family's world pipeline description.
+ * @param out Receives the TC_BL_N pipelines; a failed slot is NULL. */
+static void tc_make_blend_pipes(rhi_device *dev, const rhi_pipeline_desc *base,
+                                rhi_pipeline *out[TC_BL_N])
+{
+    for (int c = 0; c < TC_BL_N; c++) {
+        rhi_pipeline_desc d = *base;
+        d.blend = k_tc_bl_mode[c];
+        d.depth_write_off = true;
+        tc_pipe(dev, &d, &out[c]);
+    }
 }
 
 /** @brief Create every terrain cache pipeline into a set: now, or at the end of the caller's open pipeline batch.
@@ -1284,12 +1311,7 @@ static void tc_make_pipes(rhi_device *dev, tc_pipe_set *ps)
     tc_pipe(dev, &d, &ps->pipe_world);
     d = world_desc; d.stencil = RHI_STENCIL_MARK;
     tc_pipe(dev, &d, &ps->pipe_world_mark);
-    d = world_desc; d.blend = RHI_BLEND_ALPHA; d.depth_write_off = true;
-    tc_pipe(dev, &d, &ps->pipe_alpha);
-    d = world_desc; d.blend = RHI_BLEND_ADD; d.depth_write_off = true;
-    tc_pipe(dev, &d, &ps->pipe_add);
-    d = world_desc; d.blend = RHI_BLEND_SUBTRACT; d.depth_write_off = true;
-    tc_pipe(dev, &d, &ps->pipe_sub);
+    tc_make_blend_pipes(dev, &world_desc, ps->pipe_bl);
     d = world_desc; d.stencil = RHI_STENCIL_TEST_ZERO;
     tc_pipe(dev, &d, &ps->pipe_fill);
     /* Pre-pass pair: the WORLD faces write their footprint depth and blend
@@ -1321,12 +1343,7 @@ static void tc_make_pipes(rhi_device *dev, tc_pipe_set *ps)
     tc_pipe(dev, &d, &ps->pipe_a_world);
     d = anim_desc; d.stencil = RHI_STENCIL_MARK;
     tc_pipe(dev, &d, &ps->pipe_a_world_mark);
-    d = anim_desc; d.blend = RHI_BLEND_ALPHA; d.depth_write_off = true;
-    tc_pipe(dev, &d, &ps->pipe_a_alpha);
-    d = anim_desc; d.blend = RHI_BLEND_ADD; d.depth_write_off = true;
-    tc_pipe(dev, &d, &ps->pipe_a_add);
-    d = anim_desc; d.blend = RHI_BLEND_SUBTRACT; d.depth_write_off = true;
-    tc_pipe(dev, &d, &ps->pipe_a_sub);
+    tc_make_blend_pipes(dev, &anim_desc, ps->pipe_a_bl);
     d = anim_desc; d.frag_spv = "terrain_prepass_cutout.frag.spv";
     d.blend = RHI_BLEND_ALPHA; d.depth_class = RHI_DEPTH_FORWARD;
     tc_pipe(dev, &d, &ps->pipe_a_prepass);
@@ -1353,12 +1370,7 @@ static void tc_make_pipes(rhi_device *dev, tc_pipe_set *ps)
     tc_pipe(dev, &d, &ps->pipe_n_world);
     d = near_desc; d.stencil = RHI_STENCIL_MARK;
     tc_pipe(dev, &d, &ps->pipe_n_world_mark);
-    d = near_desc; d.blend = RHI_BLEND_ALPHA; d.depth_write_off = true;
-    tc_pipe(dev, &d, &ps->pipe_n_alpha);
-    d = near_desc; d.blend = RHI_BLEND_ADD; d.depth_write_off = true;
-    tc_pipe(dev, &d, &ps->pipe_n_add);
-    d = near_desc; d.blend = RHI_BLEND_SUBTRACT; d.depth_write_off = true;
-    tc_pipe(dev, &d, &ps->pipe_n_sub);
+    tc_make_blend_pipes(dev, &near_desc, ps->pipe_n_bl);
     d = near_desc; d.stencil = RHI_STENCIL_TEST_ZERO;
     tc_pipe(dev, &d, &ps->pipe_n_fill);
     d = near_desc; d.frag_spv = "terrain_prepass_cutout.frag.spv";
@@ -1374,6 +1386,51 @@ static void tc_make_pipes(rhi_device *dev, tc_pipe_set *ps)
     /* Cell-record variants: the same states over the instanced cell stages. */
     tc_make_cell_pipes(dev, 0, ps->pipe_cn);
     tc_make_cell_pipes(dev, 1, ps->pipe_ca);
+}
+
+/** @brief Report whether every blend-class pipeline of the plain, anim and near families built.
+ *
+ * @param ps The set tc_make_pipes filled.
+ * @return 1 when every one holds a pipeline, else 0. */
+static int tc_blend_pipes_ok(const tc_pipe_set *ps)
+{
+    int ok = 1;
+    for (int c = 0; c < TC_BL_N; c++)
+        ok &= ps->pipe_bl[c] != NULL && ps->pipe_a_bl[c] != NULL && ps->pipe_n_bl[c] != NULL;
+    return ok;
+}
+
+/** @brief Destroy the pipelines of a run; a NULL member is skipped.
+ *
+ * @param dev Device.
+ * @param p The pipelines.
+ * @param n Their count. */
+static void tc_destroy_pipe_run(rhi_device *dev, rhi_pipeline *const *p, int n)
+{
+    for (int i = 0; i < n; i++)
+        if (p[i]) rhi_destroy_pipeline(dev, p[i]);
+}
+
+/** @brief Destroy every pipeline of a set tc_make_pipes filled; a NULL member is skipped.
+ *
+ * @param dev Device.
+ * @param ps The set. */
+static void tc_destroy_pipes(rhi_device *dev, const tc_pipe_set *ps)
+{
+    rhi_pipeline *const named[] = {
+        ps->pipe_world, ps->pipe_world_mark, ps->pipe_fill, ps->pipe_prepass,
+        ps->pipe_prepass_depth, ps->pipe_key,
+        ps->pipe_a_world, ps->pipe_a_world_mark, ps->pipe_a_prepass,
+        ps->pipe_a_prepass_depth, ps->pipe_a_key, ps->pipe_a_fill,
+        ps->pipe_n_world, ps->pipe_n_world_mark, ps->pipe_n_fill, ps->pipe_n_prepass,
+        ps->pipe_n_prepass_depth, ps->pipe_n_key,
+    };
+    tc_destroy_pipe_run(dev, named, (int)(sizeof(named) / sizeof(named[0])));
+    tc_destroy_pipe_run(dev, ps->pipe_bl, TC_BL_N);
+    tc_destroy_pipe_run(dev, ps->pipe_a_bl, TC_BL_N);
+    tc_destroy_pipe_run(dev, ps->pipe_n_bl, TC_BL_N);
+    tc_destroy_pipe_run(dev, ps->pipe_cn, TC_CP_N);
+    tc_destroy_pipe_run(dev, ps->pipe_ca, TC_CP_N);
 }
 
 void openpete_tercache_describe(rhi_device *dev)
@@ -1393,14 +1450,12 @@ int openpete_tercache_init(rhi_device *dev, void (*batch)(int open))
     if (batch) batch(0);
     const int cells_ok = tc_cell_pipes_ok(s_tc.ps.pipe_cn) & tc_cell_pipes_ok(s_tc.ps.pipe_ca);
 
-    int ok = cells_ok && s_tc.ps.pipe_world && s_tc.ps.pipe_world_mark && s_tc.ps.pipe_alpha &&
-             s_tc.ps.pipe_add && s_tc.ps.pipe_sub && s_tc.ps.pipe_fill && s_tc.ps.pipe_prepass &&
+    int ok = cells_ok && tc_blend_pipes_ok(&s_tc.ps) &&
+             s_tc.ps.pipe_world && s_tc.ps.pipe_world_mark && s_tc.ps.pipe_fill && s_tc.ps.pipe_prepass &&
              s_tc.ps.pipe_prepass_depth && s_tc.ps.pipe_key &&
-             s_tc.ps.pipe_a_world && s_tc.ps.pipe_a_world_mark && s_tc.ps.pipe_a_alpha &&
-             s_tc.ps.pipe_a_add && s_tc.ps.pipe_a_sub && s_tc.ps.pipe_a_prepass &&
+             s_tc.ps.pipe_a_world && s_tc.ps.pipe_a_world_mark && s_tc.ps.pipe_a_prepass &&
              s_tc.ps.pipe_a_prepass_depth && s_tc.ps.pipe_a_key && s_tc.ps.pipe_a_fill &&
-             s_tc.ps.pipe_n_world && s_tc.ps.pipe_n_world_mark && s_tc.ps.pipe_n_alpha &&
-             s_tc.ps.pipe_n_add && s_tc.ps.pipe_n_sub && s_tc.ps.pipe_n_fill &&
+             s_tc.ps.pipe_n_world && s_tc.ps.pipe_n_world_mark && s_tc.ps.pipe_n_fill &&
              s_tc.ps.pipe_n_prepass && s_tc.ps.pipe_n_prepass_depth && s_tc.ps.pipe_n_key;
     /* No level has loaded yet, so every arena starts at the floor; the
      * first latch posts the replacement sized from the level's content. */
@@ -1516,23 +1571,7 @@ void openpete_tercache_shutdown(rhi_device *dev)
     if (s_tc.hd_dummy) { rhi_destroy_texture(dev, s_tc.hd_dummy); s_tc.hd_dummy = NULL; }
     tc_rb_free(dev);
     for (int a = 0; a < OPTC_ARENA_COUNT; a++) tc_arena_free_all(dev, a);
-    rhi_pipeline **const named[] = {
-        &s_tc.ps.pipe_world, &s_tc.ps.pipe_world_mark, &s_tc.ps.pipe_alpha, &s_tc.ps.pipe_add,
-        &s_tc.ps.pipe_sub, &s_tc.ps.pipe_fill, &s_tc.ps.pipe_prepass, &s_tc.ps.pipe_key,
-        &s_tc.ps.pipe_a_world, &s_tc.ps.pipe_a_world_mark, &s_tc.ps.pipe_a_alpha,
-        &s_tc.ps.pipe_a_add, &s_tc.ps.pipe_a_sub, &s_tc.ps.pipe_a_prepass, &s_tc.ps.pipe_a_key,
-        &s_tc.ps.pipe_a_fill,
-        &s_tc.ps.pipe_n_world, &s_tc.ps.pipe_n_world_mark, &s_tc.ps.pipe_n_alpha,
-        &s_tc.ps.pipe_n_add, &s_tc.ps.pipe_n_sub, &s_tc.ps.pipe_n_fill, &s_tc.ps.pipe_n_prepass,
-        &s_tc.ps.pipe_n_key,
-        &s_tc.ps.pipe_prepass_depth, &s_tc.ps.pipe_a_prepass_depth, &s_tc.ps.pipe_n_prepass_depth,
-    };
-    for (size_t i = 0; i < sizeof(named) / sizeof(named[0]); i++)
-        if (*named[i]) rhi_destroy_pipeline(dev, *named[i]);
-    for (int i = 0; i < TC_CP_N; i++) {
-        if (s_tc.ps.pipe_cn[i]) rhi_destroy_pipeline(dev, s_tc.ps.pipe_cn[i]);
-        if (s_tc.ps.pipe_ca[i]) rhi_destroy_pipeline(dev, s_tc.ps.pipe_ca[i]);
-    }
+    tc_destroy_pipes(dev, &s_tc.ps);
     if (s_tc.ubo)             rhi_destroy_ubo(dev, s_tc.ubo);
     tc_hd_free_all(dev);
     tc_store_free(dev, atomic_load_explicit(&s_tc.prev_live, memory_order_relaxed));
@@ -4073,7 +4112,7 @@ static void tc_draw_anim(rhi_pipeline *p, int arena, int pass_sel,
  * mat_pass 0, keeping the faces of class 0 and of every class that resolved
  * to stock.
  *
- * The world, fill, alpha, add and subtract colour slots take part, the blend
+ * The world, fill, alpha, add, subtract and quarter-add colour slots take part, the blend
  * arenas included: each runs its stock pass, then one pass per resolved
  * member. The depth prepass and key slots draw every face. */
 
@@ -4104,9 +4143,8 @@ void *openpete_tercache_material_pipe(void **pslot, int variant, int slot,
         /* A material inherits its group's compositing, so a blend slot's
          * pipeline differs from the stock one only in the fragment
          * stage - same equation, same depth-write rule. */
-        case 3: d.blend = RHI_BLEND_ALPHA;    d.depth_write_off = true; break;
-        case 4: d.blend = RHI_BLEND_ADD;      d.depth_write_off = true; break;
-        case 5: d.blend = RHI_BLEND_SUBTRACT; d.depth_write_off = true; break;
+        case 3: case 4: case 5: case 6:
+            d.blend = k_tc_bl_mode[slot - 3]; d.depth_write_off = true; break;
         default: break;
     }
     const openpete_lazy_ref ref = {
@@ -4141,7 +4179,7 @@ void *openpete_tercache_material_pipe(void **pslot, int variant, int slot,
  * @param variant Vertex variant: 0 plain, 1 anim, 2 near, 3 anim cells,
  *        4 near cells.
  * @param slot Colour slot: 0 world, 1 world with stencil mark, 2 fill,
- *        3 alpha, 4 add, 5 subtract.
+ *        3 + blend class (3 alpha, 4 add, 5 subtract, 6 quarter-add).
  * @param stock Stock pipeline for the fallback, or NULL when no arena of
  *        this flavour draws in this slot.
  * @return 1 when a pipeline is bound, 0 when nothing is to be drawn. */
@@ -4212,9 +4250,8 @@ static void tc_draw_material_world(int bucket, int slot, int use_mark,
 /** @brief Draw one blend class's arenas of all five vertex variants for one material pass.
  *
  * @param bucket Terrain material pass id.
- * @param slot Colour slot (3 alpha, 4 add, 5 subtract).
- * @param cls Blend arena class: OPTC_ARENA_ALPHA, OPTC_ARENA_ADD or
- *        OPTC_ARENA_SUB.
+ * @param slot Colour slot (3 alpha, 4 add, 5 subtract, 6 quarter-add).
+ * @param cls Blend arena class: OPTC_ARENA_ALPHA through OPTC_ARENA_QADD.
  * @param s_plain Stock pipeline of the plain arena.
  * @param s_anim Stock pipeline of the anim arena.
  * @param s_near Stock pipeline of the near arena.
@@ -4263,21 +4300,13 @@ static void tc_draw_material_passes(int which, const int *buckets, int bn,
         case OPTC_DRAW_WORLD:
             tc_draw_material_world(b, use_mark ? 1 : 0, use_mark, clip);
             break;
-        case OPTC_DRAW_ALPHA:
-            tc_draw_material_blend(b, 3, OPTC_ARENA_ALPHA,
-                                   s_tc.ps.pipe_alpha, s_tc.ps.pipe_a_alpha,
-                                   s_tc.ps.pipe_n_alpha, clip);
+        case OPTC_DRAW_ALPHA: case OPTC_DRAW_ADD: case OPTC_DRAW_SUB: case OPTC_DRAW_QADD: {
+            const int c = which - OPTC_DRAW_ALPHA;
+            tc_draw_material_blend(b, 3 + c, OPTC_ARENA_ALPHA + c,
+                                   s_tc.ps.pipe_bl[c], s_tc.ps.pipe_a_bl[c],
+                                   s_tc.ps.pipe_n_bl[c], clip);
             break;
-        case OPTC_DRAW_ADD:
-            tc_draw_material_blend(b, 4, OPTC_ARENA_ADD,
-                                   s_tc.ps.pipe_add, s_tc.ps.pipe_a_add,
-                                   s_tc.ps.pipe_n_add, clip);
-            break;
-        case OPTC_DRAW_SUB:
-            tc_draw_material_blend(b, 5, OPTC_ARENA_SUB,
-                                   s_tc.ps.pipe_sub, s_tc.ps.pipe_a_sub,
-                                   s_tc.ps.pipe_n_sub, clip);
-            break;
+        }
         case OPTC_DRAW_FILL:
             if (tc_bind_material(b, 0, 2, s_tc.ps.pipe_fill))
                 tc_draw_arena(OPTC_ARENA_LP,   1, clip);
@@ -4315,9 +4344,25 @@ static void tc_ubo_flush_frame(void)
 static const char *tc_zone_name(int which)
 {
     static const char *k_zone[] = { "ter.world", "ter.alpha", "ter.add",
-                                    "ter.sub", "ter.fill", "ter.prepass",
+                                    "ter.sub", "ter.qadd", "ter.fill", "ter.prepass",
                                     "ter.prepass_depth", "ter.key" };
     return (which >= 0 && which <= OPTC_DRAW_KEY) ? k_zone[which] : "ter.gpu";
+}
+
+/** @brief Draw one blend class's stock arenas of all five vertex variants, the plain pipeline bound by the caller.
+ *
+ * The plain arena, then the anim, anim-cell, near and near-cell twins,
+ * each through its family's pipeline of the class.
+ * @param c Blend class, 0 to TC_BL_N - 1 (k_tc_bl_mode).
+ * @param clip Clip mapping for the draw target. */
+static void tc_draw_blend_class(int c, const openpete_tercache_clip *clip)
+{
+    const int cls = OPTC_ARENA_ALPHA + c;
+    tc_draw_arena(cls, 0, clip);
+    tc_draw_anim(s_tc.ps.pipe_a_bl[c], OPTC_ARENA_ANIM_BASE + cls, 0, clip);
+    tc_draw_anim(s_tc.ps.pipe_ca[TC_CP_ALPHA + c], OPTC_ARENA_CELL_ANIM_BASE + cls, 0, clip);
+    tc_draw_anim(s_tc.ps.pipe_n_bl[c], OPTC_ARENA_NEAR_BASE + cls, 0, clip);
+    tc_draw_anim(s_tc.ps.pipe_cn[TC_CP_ALPHA + c], OPTC_ARENA_CELL_NEAR_BASE + cls, 0, clip);
 }
 
 /** @brief Bind the scene's key-contest images at the sets terrain.frag declares.
@@ -4379,9 +4424,8 @@ void openpete_tercache_draw(int which, const openpete_tercache_clip *clip,
     rhi_pipeline *p = NULL;
     switch (which) {
         case OPTC_DRAW_WORLD:   p = use_mark ? s_tc.ps.pipe_world_mark : s_tc.ps.pipe_world; break;
-        case OPTC_DRAW_ALPHA:   p = s_tc.ps.pipe_alpha;   break;
-        case OPTC_DRAW_ADD:     p = s_tc.ps.pipe_add;     break;
-        case OPTC_DRAW_SUB:     p = s_tc.ps.pipe_sub;     break;
+        case OPTC_DRAW_ALPHA: case OPTC_DRAW_ADD: case OPTC_DRAW_SUB: case OPTC_DRAW_QADD:
+            p = s_tc.ps.pipe_bl[which - OPTC_DRAW_ALPHA]; break;
         case OPTC_DRAW_FILL:    p = s_tc.ps.pipe_fill;    break;
         case OPTC_DRAW_PREPASS: p = s_tc.ps.pipe_prepass; break;
         case OPTC_DRAW_PREPASS_DEPTH: p = s_tc.ps.pipe_prepass_depth; break;
@@ -4425,26 +4469,8 @@ void openpete_tercache_draw(int which, const openpete_tercache_clip *clip,
             tc_draw_anim(use_mark ? s_tc.ps.pipe_n_world_mark : s_tc.ps.pipe_n_world,
                          OPTC_ARENA_N_LP,     0, clip);
             break;
-        case OPTC_DRAW_ALPHA:
-            tc_draw_arena(OPTC_ARENA_ALPHA, 0, clip);
-            tc_draw_anim(s_tc.ps.pipe_a_alpha, OPTC_ARENA_A_ALPHA, 0, clip);
-            tc_draw_anim(s_tc.ps.pipe_ca[TC_CP_ALPHA], OPTC_ARENA_CA_ALPHA, 0, clip);
-            tc_draw_anim(s_tc.ps.pipe_n_alpha, OPTC_ARENA_N_ALPHA, 0, clip);
-            tc_draw_anim(s_tc.ps.pipe_cn[TC_CP_ALPHA], OPTC_ARENA_CN_ALPHA, 0, clip);
-            break;
-        case OPTC_DRAW_ADD:
-            tc_draw_arena(OPTC_ARENA_ADD,   0, clip);
-            tc_draw_anim(s_tc.ps.pipe_a_add, OPTC_ARENA_A_ADD, 0, clip);
-            tc_draw_anim(s_tc.ps.pipe_ca[TC_CP_ADD], OPTC_ARENA_CA_ADD, 0, clip);
-            tc_draw_anim(s_tc.ps.pipe_n_add, OPTC_ARENA_N_ADD, 0, clip);
-            tc_draw_anim(s_tc.ps.pipe_cn[TC_CP_ADD], OPTC_ARENA_CN_ADD, 0, clip);
-            break;
-        case OPTC_DRAW_SUB:
-            tc_draw_arena(OPTC_ARENA_SUB,   0, clip);
-            tc_draw_anim(s_tc.ps.pipe_a_sub, OPTC_ARENA_A_SUB, 0, clip);
-            tc_draw_anim(s_tc.ps.pipe_ca[TC_CP_SUB], OPTC_ARENA_CA_SUB, 0, clip);
-            tc_draw_anim(s_tc.ps.pipe_n_sub, OPTC_ARENA_N_SUB, 0, clip);
-            tc_draw_anim(s_tc.ps.pipe_cn[TC_CP_SUB], OPTC_ARENA_CN_SUB, 0, clip);
+        case OPTC_DRAW_ALPHA: case OPTC_DRAW_ADD: case OPTC_DRAW_SUB: case OPTC_DRAW_QADD:
+            tc_draw_blend_class(which - OPTC_DRAW_ALPHA, clip);
             break;
         case OPTC_DRAW_FILL:
             /* LP only: poly-anim sectors never backstop-fill (their
@@ -5006,10 +5032,10 @@ void openpete_tercache_preview_free(openpete_tercache_preview *p)
     memset(p, 0, sizeof(*p));
 }
 
-/** @brief Fill the preview's pipeline descriptions: four stages of four draw classes, in openpete_tercache_preview_jobs order.
+/** @brief Fill the preview's pipeline descriptions: four stages of five draw classes, in openpete_tercache_preview_jobs order.
  *
  * The stages are plain, near-variant, anim-layout cells and near cells; the
- * classes opaque, alpha, additive and subtractive, the blend classes with
+ * classes opaque and the k_tc_bl_mode blend classes, the blend classes with
  * depth writes off: the states tc_make_pipes and tc_make_cell_pipes give
  * them, with the cache's selected vertex stage.
  * @param d Receives OPTC_PREVIEW_PIPES descriptions. */
@@ -5019,14 +5045,13 @@ static void tc_preview_descs(rhi_pipeline_desc d[OPTC_PREVIEW_PIPES])
         { TC_V_PLAIN, false, false, false }, { TC_V_NEAR, true, false, false },
         { TC_V_CELLS_ANIM, false, true, true }, { TC_V_CELLS_NEAR, true, true, false },
     };
-    static const rhi_blend_mode k_blend[4] = { RHI_BLEND_NONE, RHI_BLEND_ALPHA, RHI_BLEND_ADD,
-                                               RHI_BLEND_SUBTRACT };
     for (int i = 0; i < OPTC_PREVIEW_PIPES; i++) {
-        const int st = i / 4, c = i % 4;
+        const int st = i / OPTC_PREVIEW_CELL_CLASSES, c = i % OPTC_PREVIEW_CELL_CLASSES;
         d[i] = (rhi_pipeline_desc){
             .vert_spv = tc_vert(k_stage[st].v), .vert_spv_whole = tc_vert_whole(k_stage[st].v),
             .frag_spv = "terrain.frag.spv",
-            .blend = k_blend[c], .depth_write_off = c != 0, .depth_test = true,
+            .blend = c ? k_tc_bl_mode[c - 1] : RHI_BLEND_NONE, .depth_write_off = c != 0,
+            .depth_test = true,
             .terrain_pipeline = true, .terrain_near = k_stage[st].near,
             .terrain_cells = k_stage[st].cells, .terrain_anim = k_stage[st].anim,
             .pair_set7 = true, .tex_ssbo_set2 = true, .push_const_size = sizeof(tc_pc),
@@ -5227,8 +5252,8 @@ static int tc_preview_bind(openpete_tercache_preview_gpu *g, int pipe, int i, co
 /** @brief Draw one cell family's records of one draw class in every batch, instanced: one instance per record, the stage's cell vertices per instance.
  *
  * @param g The objects.
- * @param fam 0 for the anim-layout records (pipelines 8-11), 1 for the near records (12-15).
- * @param c The draw class, OPTC_ARENA_OPAQUE through OPTC_ARENA_SUB.
+ * @param fam 0 for the anim-layout records (the third stage's pipelines), 1 for the near records (the fourth's).
+ * @param c The draw class, OPTC_ARENA_OPAQUE through OPTC_ARENA_QADD.
  * @param pc The push constants.
  * @return The vertices drawn. */
 static uint64_t tc_preview_draw_cells(openpete_tercache_preview_gpu *g, int fam, int c, const tc_pc *pc)
@@ -5237,7 +5262,8 @@ static uint64_t tc_preview_draw_cells(openpete_tercache_preview_gpu *g, int fam,
     uint64_t n = 0;
     for (int i = 0; i < g->nbatch; i++) {
         const int cnt = g->b[i].nc[fam][c];
-        if (cnt <= 0 || tc_preview_bind(g, 8 + 4 * fam + c, i, pc) != 0) continue;
+        if (cnt <= 0 || tc_preview_bind(g, OPTC_PREVIEW_CELL_CLASSES * (2 + fam) + c, i, pc) != 0)
+            continue;
         rhi_bind_vertex_buffer(g->dev, g->b[i].cb[fam][c]);
         rhi_draw_instanced(g->dev, per, (uint32_t)cnt, 0, 0);
         n += (uint64_t)cnt * per;
@@ -5281,20 +5307,20 @@ uint64_t openpete_tercache_preview_record(openpete_tercache_preview_gpu *g)
     pc.mat_pass = -1;   /* every face: no material pass */
     rhi_begin_render_target(g->dev, g->rt, g->bg[0], g->bg[1], g->bg[2], 0.0f);
     /* Opaque and LP first, then each blend class; per pass the plain
-     * stage (pipelines 0-3), the near-variant stage (4-7), then the cell
-     * records (8-15), the cache's own order within a class. */
-    static const int k_pass[4][2] = { { 0, OPTC_ARENA_OPAQUE }, { 1, OPTC_ARENA_ALPHA },
-                                      { 2, OPTC_ARENA_ADD }, { 3, OPTC_ARENA_SUB } };
+     * stage, the near-variant stage, then the cell records, the cache's
+     * own order within a class. Draw class k is pipeline k of each stage's
+     * run of OPTC_PREVIEW_CELL_CLASSES. */
+    const int C = OPTC_PREVIEW_CELL_CLASSES;
     uint64_t n = 0;
     for (int near = 0; near < 2; near++) {
-        n += tc_preview_draw_arenas(g, 4 * near, OPTC_ARENA_OPAQUE, near, &pc);
-        n += tc_preview_draw_arenas(g, 4 * near, OPTC_ARENA_LP, near, &pc);
+        n += tc_preview_draw_arenas(g, C * near, OPTC_ARENA_OPAQUE, near, &pc);
+        n += tc_preview_draw_arenas(g, C * near, OPTC_ARENA_LP, near, &pc);
     }
     for (int fam = 0; fam < 2; fam++) n += tc_preview_draw_cells(g, fam, OPTC_ARENA_OPAQUE, &pc);
-    for (int k = 1; k < 4; k++) {
+    for (int k = OPTC_ARENA_ALPHA; k < C; k++) {
         for (int near = 0; near < 2; near++)
-            n += tc_preview_draw_arenas(g, k_pass[k][0] + 4 * near, k_pass[k][1], near, &pc);
-        for (int fam = 0; fam < 2; fam++) n += tc_preview_draw_cells(g, fam, k_pass[k][1], &pc);
+            n += tc_preview_draw_arenas(g, k + C * near, k, near, &pc);
+        for (int fam = 0; fam < 2; fam++) n += tc_preview_draw_cells(g, fam, k, &pc);
     }
     rhi_end_render_target(g->dev, g->rt);
     return n;

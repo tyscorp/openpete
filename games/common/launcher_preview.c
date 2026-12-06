@@ -339,10 +339,11 @@ static int lp_build(const openpete_game_build_t* b, launcher_preview_level* L, c
         OPL_INFO_F("launcher", "preview of %s: --sector-visibility game: the PVS at the pose keeps %d of 256 "
                    "table entries; %d decoded sectors outside it", b->id, nvis, st.vis_hidden);
     OPL_INFO_F("launcher", "preview of %s: %d sectors decoded, %d drawn from the pose, %d baked (%d near, %d failed); "
-               "vertices opaque %llu, alpha %llu, add %llu, sub %llu, lp %llu; %llu in arenas not drawn; "
+               "vertices opaque %llu, alpha %llu, add %llu, sub %llu, qadd %llu, lp %llu; %llu in arenas not drawn; "
                "reads of the executable's tables %llu, other guest reads %llu, guest stores %llu", b->id, st.sectors, st.drawn, st.baked, st.near, st.bake_fail,
                (unsigned long long)st.verts[0], (unsigned long long)st.verts[1], (unsigned long long)st.verts[2],
-               (unsigned long long)st.verts[3], (unsigned long long)st.verts[4], (unsigned long long)st.dropped,
+               (unsigned long long)st.verts[3], (unsigned long long)st.verts[4], (unsigned long long)st.verts[5],
+               (unsigned long long)st.dropped,
                (unsigned long long)st.exe_reads, (unsigned long long)st.guest_reads, (unsigned long long)st.guest_writes);
     if (st.baked == 0) return lp_fail(why, cap, "no sector draws from the pose");
     /* The target is the stored size times LAUNCHER_PREVIEW_SSAA per axis,

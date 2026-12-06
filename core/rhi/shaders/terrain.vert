@@ -2324,7 +2324,8 @@ void main()
     bool waterHQ = waterFar && (gf & GF_HQPIN) != 0;
 
     /* ---- the game's HP far model under extended LOD on a heavy-fog level
-     * (terrain.c tn_face_blend_far): a textured face of blend 1-3 outside a
+     * (terrain.c tn_face_blend_far): a textured blended face (mat0 blend
+     * 1-3; the B+F/4 class packs as 2, tgpu_pack_mat0) outside a
      * second-walk sector (FF_WATER clear; a blended face of such a sector
      * carries it) that the game's own near split leaves far (tn_game_far:
      * near_canonical for a quad or under GF_TRI2, the tier-4 drain route
