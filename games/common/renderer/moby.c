@@ -13098,17 +13098,20 @@ static void moby_snap_collect(const moby_rank_ordinals_t* rord) OP_REQUIRES_SHAR
 
 /* One world bucket's splice state in the current scene: the moby whose
  * faces the emit last stamped in it, that moby's ordinal, the count of
- * mobys seen, and the newest kept face of the bucket (s_tie_face, -1 for
+ * mobys seen, the newest kept face of the bucket (s_tie_face, -1 for none)
+ * and the newest of its faces the cell index lists apart (wide, -1 for
  * none). stamp is the scene epoch + 1, so a zeroed entry is stale. */
-typedef struct { unsigned stamp; uint32_t moby; uint8_t ord, n; int16_t head; } moby_tie_bucket_t;
+typedef struct { unsigned stamp; uint32_t moby; uint16_t ord, n; int16_t head, wide; } moby_tie_bucket_t;
 static moby_tie_bucket_t s_tie_bk[MOBY_TIE_BUCKETS];
 
 /* A keyed face kept for the coincidence test: its moby, the previous kept
- * face of its bucket, its screen vertices and their keys (ordering view-Z
- * less 128 x m_DepthOffset), its screen box, and the plane of its
- * reciprocal ordering view-Z over the screen (iz = a sx + b sy + c). */
+ * face of its bucket (next) and of its bucket's wide list (wnext), its
+ * world bucket (bk), its screen vertices and
+ * their keys (ordering view-Z less 128 x m_DepthOffset), its screen box,
+ * and the plane of its reciprocal ordering view-Z over the screen
+ * (iz = a sx + b sy + c). */
 typedef struct {
-    uint32_t moby; int16_t next;
+    uint32_t moby; int16_t next, wnext, bk;
     float x[3], y[3], k[3];
     float x0, x1, y0, y1;
     double a, b, c, dofs_key;
@@ -13141,10 +13144,13 @@ static int moby_tie_ordinal(int i) OP_REQUIRES_SHARED(sim) {
     if (b < 0 || b >= MOBY_TIE_BUCKETS || moby_walk_tri_host_added(mob)) return 0;
     const unsigned stamp = openpete_native_scene_epoch() + 1u;
     moby_tie_bucket_t* e = &s_tie_bk[b];
-    if (e->stamp != stamp) { e->stamp = stamp; e->moby = mob; e->ord = 0; e->n = 1; e->head = -1; return 0; }
+    if (e->stamp != stamp) {
+        e->stamp = stamp; e->moby = mob; e->ord = 0; e->n = 1; e->head = -1; e->wide = -1;
+        return 0;
+    }
     if (e->moby != mob) {
         e->moby = mob;
-        e->ord = e->n < MOBY_TIE_MAX_ORD ? e->n : MOBY_TIE_MAX_ORD;
+        e->ord = (uint16_t)(e->n < MOBY_TIE_MAX_ORD ? e->n : MOBY_TIE_MAX_ORD);
         if (e->n < MOBY_TIE_MAX_ORD) e->n++;
     }
     return e->ord;
@@ -13160,6 +13166,7 @@ static int moby_tie_ordinal(int i) OP_REQUIRES_SHARED(sim) {
 static void moby_tie_face_fill(int i, moby_tie_face_t* f) {
     const ntri_t* w = &s_wtri[i];
     f->moby = s_wtri_moby[i];
+    f->wnext = -1;
     f->dofs_key = OPENPETE_OT_SLOT_WORLD * (double)s_wtri_dofs[i];
     double iz[3];
     for (int k = 0; k < 3; k++) {
@@ -13201,31 +13208,255 @@ static int moby_tie_face_on(const moby_tie_face_t* f, const moby_tie_face_t* g) 
     return 1;
 }
 
+/* The screen-cell index of the kept faces, which bounds the faces a search
+ * tests. moby_tie_face_on accepts a pair only when their screen boxes
+ * overlap, bounds included; two such boxes share a screen point, and the
+ * cell holding that point lies in both boxes' cell ranges, because the map
+ * from a coordinate to its cell (moby_tie_cell) is monotone, at the clamp
+ * of the window and for an infinite coordinate too. A search that tests
+ * every face listed in the cells of its own range, and every face of its
+ * bucket's wide list, therefore tests every face moby_tie_face_on can
+ * accept, and the verdict is the bucket walk's. A slot (s_tie_slot, open
+ * addressing on world bucket and cell, stamped per scene) heads the chain
+ * of nodes (s_tie_node) of one cell of one bucket; a probe stops at the
+ * first slot of its key or of another scene, so a lookup finds the slot an
+ * insert of that key took. A face whose box has a NaN bound or spans more
+ * than MOBY_TIE_SPAN cells, or that meets a full probe run or node pool,
+ * goes on its bucket's wide list, which every search walks; a searching
+ * face whose box is of that kind walks its bucket's whole list. A face of
+ * zero plane, which no test accepts, is indexed nowhere. A face listed in
+ * several cells of a search's range is tested in each; a repeated test
+ * repeats its verdict. The newest run of kept
+ * faces of one moby (s_tie_pend on) enters the index when a face of
+ * another moby is kept: every face the index lacks at a search is then of
+ * the searching face's moby, which the test rejects. */
+#define MOBY_TIE_CELL_LO   (-512.0f)  /* screen coordinate of the window's first cell */
+#define MOBY_TIE_CELL_INV  0.25f      /* cells per screen pixel: 4-pixel cells */
+#define MOBY_TIE_CELLS     512        /* cells per axis; the window spans [-512, 1536) */
+#define MOBY_TIE_SPAN      64         /* most cells a face is listed in */
+#define MOBY_TIE_SLOT_BITS 14
+#define MOBY_TIE_SLOTS     (1 << MOBY_TIE_SLOT_BITS)
+#define MOBY_TIE_PROBES    32         /* slots a probe run visits */
+#define MOBY_TIE_NODES     0x7FFF     /* node pool per scene, int16 links */
+
+/* An index slot: its scene stamp, its key (world bucket, cell row, cell
+ * column) and its newest node. An index node: a kept face and the next
+ * node of its cell. */
+typedef struct { unsigned stamp; uint32_t key; int16_t head; } moby_tie_slot_t;
+typedef struct { int16_t face, next; } moby_tie_node_t;
+static moby_tie_slot_t s_tie_slot[MOBY_TIE_SLOTS] OP_GUARDED_BY(sim);
+static moby_tie_node_t s_tie_node[MOBY_TIE_NODES] OP_GUARDED_BY(sim);
+static int s_tie_node_n OP_GUARDED_BY(sim);
+static int s_tie_pend OP_GUARDED_BY(sim);   /* first kept face of the newest one-moby run */
+static long s_tie_visits OP_GUARDED_BY(sim);   /* faces a search tested, for OPENPETE_MOBY_TIE_CENSUS */
+
+/** @brief The index cell of a screen coordinate, clamped to the window: monotone non-decreasing in v.
+ * @param v The coordinate, not NaN.
+ * @return The cell, 0 to MOBY_TIE_CELLS - 1. */
+static int moby_tie_cell(float v) {
+    const float c = (v - MOBY_TIE_CELL_LO) * MOBY_TIE_CELL_INV;
+    if (!(c > 0.0f)) return 0;
+    if (c >= (float)(MOBY_TIE_CELLS - 1)) return MOBY_TIE_CELLS - 1;
+    return (int)c;
+}
+
+/** @brief A kept face's cell range and its cell count, 0 when a box bound is NaN or the count passes MOBY_TIE_SPAN.
+ * @param f The face.
+ * @param r Receives the first and last column, then the first and last row.
+ * @return The cell count, or 0 for a face the index lists apart. */
+static int moby_tie_box_cells(const moby_tie_face_t* f, int r[4]) {
+    if (isnan(f->x0) || isnan(f->x1) || isnan(f->y0) || isnan(f->y1)) return 0;
+    r[0] = moby_tie_cell(f->x0); r[1] = moby_tie_cell(f->x1);
+    r[2] = moby_tie_cell(f->y0); r[3] = moby_tie_cell(f->y1);
+    const int n = (r[1] - r[0] + 1) * (r[3] - r[2] + 1);
+    return n <= MOBY_TIE_SPAN ? n : 0;
+}
+
+/** @brief The index slot of one cell of world bucket b in this scene, taken when make is set and the key has none.
+ * @param b The world bucket.
+ * @param cx The cell column.
+ * @param cy The cell row.
+ * @param stamp The scene epoch + 1.
+ * @param make Nonzero to take a free slot for the key.
+ * @return The slot, or NULL when the key has none (make 0) or the probe run is full. */
+static moby_tie_slot_t* moby_tie_slot(int b, int cx, int cy, unsigned stamp, int make) {
+    const uint32_t key = (uint32_t)b << 18 | (uint32_t)cy << 9 | (uint32_t)cx;
+    uint32_t h = (key * 0x9E3779B1u) >> (32 - MOBY_TIE_SLOT_BITS);
+    for (int p = 0; p < MOBY_TIE_PROBES; p++, h = (h + 1u) & (MOBY_TIE_SLOTS - 1)) {
+        moby_tie_slot_t* s = &s_tie_slot[h];
+        if (s->stamp == stamp && s->key == key) return s;
+        if (s->stamp == stamp) continue;
+        if (!make) return NULL;
+        s->stamp = stamp; s->key = key; s->head = -1;
+        return s;
+    }
+    return NULL;
+}
+
+/** @brief List kept face fi in the cells of its screen box in its world bucket, or on the bucket's wide list.
+ * @param fi The kept face.
+ * @param stamp The scene epoch + 1. */
+static void moby_tie_index(int fi, unsigned stamp) OP_REQUIRES(sim) {
+    moby_tie_face_t* f = &s_tie_face[fi];
+    const int b = f->bk;
+    if (f->a == 0.0 && f->b == 0.0 && f->c == 0.0) return;
+    int r[4] = { 0, 0, 0, 0 };
+    const int n = moby_tie_box_cells(f, r);
+    int wide = n == 0 || s_tie_node_n + n > MOBY_TIE_NODES;
+    for (int cy = r[2]; !wide && cy <= r[3]; cy++)
+        for (int cx = r[0]; !wide && cx <= r[1]; cx++) {
+            moby_tie_slot_t* s = moby_tie_slot(b, cx, cy, stamp, 1);
+            if (!s) { wide = 1; break; }
+            s_tie_node[s_tie_node_n] = (moby_tie_node_t){ (int16_t)fi, s->head };
+            s->head = (int16_t)s_tie_node_n++;
+        }
+    if (wide) { f->wnext = s_tie_bk[b].wide; s_tie_bk[b].wide = (int16_t)fi; }
+}
+
+/** @brief Whether face f coincides with kept face j of another moby.
+ * @param f The searching face.
+ * @param j A kept face of f's bucket.
+ * @return 1 when f coincides with j, else 0. */
+static int moby_tie_try(const moby_tie_face_t* f, int j) OP_REQUIRES(sim) {
+    const moby_tie_face_t* g = &s_tie_face[j];
+    s_tie_visits++;
+    return g->moby != f->moby && moby_tie_face_on(f, g);
+}
+
+/** @brief Whether face f coincides with another moby's face on the bucket list from kept face j on.
+ * @param f The searching face.
+ * @param j The first kept face to test, -1 for none.
+ * @return 1 on a match, else 0. */
+static int moby_tie_scan(const moby_tie_face_t* f, int j) OP_REQUIRES(sim) {
+    for (; j >= 0; j = s_tie_face[j].next)
+        if (moby_tie_try(f, j)) return 1;
+    return 0;
+}
+
+/** @brief Whether face f coincides with another moby's kept face of world bucket b, testing the faces of its cells and the wide list.
+ * @param f The searching face, not yet kept.
+ * @param b Its world bucket.
+ * @param stamp The scene epoch + 1.
+ * @return 1 on a match, else 0. */
+static int moby_tie_search(const moby_tie_face_t* f, int b, unsigned stamp) OP_REQUIRES(sim) {
+    int r[4] = { 0, 0, 0, 0 };
+    if (moby_tie_box_cells(f, r) == 0) return moby_tie_scan(f, s_tie_bk[b].head);
+    for (int j = s_tie_bk[b].wide; j >= 0; j = s_tie_face[j].wnext)
+        if (moby_tie_try(f, j)) return 1;
+    for (int cy = r[2]; cy <= r[3]; cy++)
+        for (int cx = r[0]; cx <= r[1]; cx++) {
+            const moby_tie_slot_t* s = moby_tie_slot(b, cx, cy, stamp, 0);
+            for (int n = s ? s->head : -1; n >= 0; n = s_tie_node[n].next)
+                if (moby_tie_try(f, s_tie_node[n].face)) return 1;
+        }
+    return 0;
+}
+
+static int s_tie_census OP_GUARDED_BY(sim) = -1;   /* OPENPETE_MOBY_TIE_CENSUS, -1 until read */
+
 /** @brief Keep walk triangle i for the coincidence test and report whether it coincides with a kept face of another moby in world bucket b.
  *
  * The kept faces of bucket b all precede i in the scene's emit order, so a
  * match belongs to a record spliced into b before i's. A face of ordinal 0
  * is of the first moby to reach b in the scene, so every kept face of b is
- * its own moby's and the walk would reject each: it is kept without the walk
- * and reports no match. The store
- * runs per scene (openpete_native_scene_epoch); a face past MOBY_TIE_FACES
- * is not kept and reports no match.
+ * its own moby's and the search would reject each: it is kept without the
+ * search and reports no match. The store runs per scene
+ * (openpete_native_scene_epoch); a face past MOBY_TIE_FACES is not kept and
+ * reports no match. Census mode 3 searches by the bucket walk in place of
+ * the cell index, the census's control for the index's visit count.
  * @param i Walk triangle index.
  * @param b Its world bucket, whose s_tie_bk entry moby_tie_ordinal stamped for this scene.
  * @param ord Its splice ordinal (moby_tie_ordinal).
  * @return 1 when i coincides with an earlier record's face of b, else 0. */
-static int moby_tie_coincident(int i, int b, int ord) OP_REQUIRES_SHARED(sim) {
+static int moby_tie_keep(int i, int b, int ord) OP_REQUIRES(sim) {
     const unsigned stamp = openpete_native_scene_epoch() + 1u;
-    if (s_tie_face_stamp != stamp) { s_tie_face_stamp = stamp; s_tie_face_n = 0; }
+    if (s_tie_face_stamp != stamp) {
+        s_tie_face_stamp = stamp; s_tie_face_n = 0; s_tie_node_n = 0; s_tie_pend = 0;
+    }
     if (s_tie_face_n >= MOBY_TIE_FACES) return 0;
-    moby_tie_face_t* f = &s_tie_face[s_tie_face_n];
+    const int fi = s_tie_face_n++;
+    moby_tie_face_t* f = &s_tie_face[fi];
     moby_tie_face_fill(i, f);
-    int hit = 0;
-    for (int j = ord > 0 ? s_tie_bk[b].head : -1; j >= 0 && !hit; j = s_tie_face[j].next)
-        hit = s_tie_face[j].moby != f->moby && moby_tie_face_on(f, &s_tie_face[j]);
+    f->bk = (int16_t)b;
+    if (s_tie_pend < fi && s_tie_face[s_tie_pend].moby != f->moby) {
+        for (; s_tie_pend < fi; s_tie_pend++) moby_tie_index(s_tie_pend, stamp);
+    }
+    const int walk = s_tie_census == 3;
+    const int hit = ord > 0 && (walk ? moby_tie_scan(f, s_tie_bk[b].head) : moby_tie_search(f, b, stamp));
     f->next = s_tie_bk[b].head;
-    s_tie_bk[b].head = (int16_t)s_tie_face_n++;
+    s_tie_bk[b].head = (int16_t)fi;
     return hit;
+}
+
+/** @brief OPENPETE_MOBY_TIE_CENSUS, read once: 0 off, 1 count, 2 count and check each verdict against the bucket walk, 3 count the bucket walk as the search.
+ * @return The mode. */
+static int moby_tie_census_mode(void) OP_REQUIRES(sim) {
+    if (s_tie_census < 0) { const char* e = op_envrow_get("OPENPETE_MOBY_TIE_CENSUS"); s_tie_census = e && *e ? atoi(e) : 0; }
+    return s_tie_census;
+}
+
+/* The census window's sums, flushed every 30 scenes. */
+static struct {
+    unsigned stamp;
+    long scenes, faces, visits, hits, capped, mismatch, max_visits, scene_visits;
+    uint64_t ns, ns_clock;   /* keep time, and the clock read's own time (the bias in ns) */
+} s_tie_cen OP_GUARDED_BY(sim);
+
+/** @brief Close the census's current scene, and print and clear the window once it holds 30 scenes. */
+static void moby_tie_census_scene(void) OP_REQUIRES(sim) {
+    if (s_tie_cen.scene_visits > s_tie_cen.max_visits) s_tie_cen.max_visits = s_tie_cen.scene_visits;
+    s_tie_cen.scene_visits = 0;
+    if (++s_tie_cen.scenes < 30) return;
+    const double n = (double)s_tie_cen.scenes;
+    fprintf(stderr, "[moby-tie-census openpete_frame=%u] scenes=%ld faces=%.1f visits=%.1f max_visits=%ld hits=%.2f "
+            "capped=%.1f us=%.2f clock_us=%.2f mismatch=%ld\n", openpete_frame, s_tie_cen.scenes, s_tie_cen.faces / n,
+            s_tie_cen.visits / n, s_tie_cen.max_visits, s_tie_cen.hits / n, s_tie_cen.capped / n,
+            (double)s_tie_cen.ns / 1000.0 / n, (double)s_tie_cen.ns_clock / 1000.0 / n, s_tie_cen.mismatch);
+    const unsigned stamp = s_tie_cen.stamp;
+    memset(&s_tie_cen, 0, sizeof s_tie_cen);
+    s_tie_cen.stamp = stamp;
+}
+
+/** @brief moby_tie_keep under the census: count its faces, visits, matches and time; in mode 2 check its verdict against the bucket walk.
+ * @param i Walk triangle index.
+ * @param b Its world bucket.
+ * @param ord Its splice ordinal.
+ * @return moby_tie_keep's verdict. */
+static int moby_tie_census_keep(int i, int b, int ord) OP_REQUIRES(sim) {
+    const unsigned stamp = openpete_native_scene_epoch() + 1u;
+    if (s_tie_cen.stamp != stamp) {
+        if (s_tie_cen.stamp) moby_tie_census_scene();
+        s_tie_cen.stamp = stamp;
+    }
+    const long v0 = s_tie_visits;
+    const int n0 = s_tie_face_stamp == stamp ? s_tie_face_n : 0;
+    struct timespec ta, tb, tc;
+    clock_gettime(CLOCK_MONOTONIC, &ta);
+    const int hit = moby_tie_keep(i, b, ord);
+    clock_gettime(CLOCK_MONOTONIC, &tb);
+    clock_gettime(CLOCK_MONOTONIC, &tc);
+    s_tie_cen.ns += (uint64_t)((tb.tv_sec - ta.tv_sec) * 1000000000L + (tb.tv_nsec - ta.tv_nsec));
+    s_tie_cen.ns_clock += (uint64_t)((tc.tv_sec - tb.tv_sec) * 1000000000L + (tc.tv_nsec - tb.tv_nsec));
+    s_tie_cen.visits += s_tie_visits - v0;
+    s_tie_cen.scene_visits += s_tie_visits - v0;
+    s_tie_cen.hits += hit;
+    if (s_tie_face_n == n0) { s_tie_cen.capped++; return hit; }
+    s_tie_cen.faces++;
+    if (moby_tie_census_mode() >= 2) {
+        const moby_tie_face_t* f = &s_tie_face[n0];
+        s_tie_cen.mismatch += (ord > 0 && moby_tie_scan(f, f->next)) != hit;
+    }
+    return hit;
+}
+
+/** @brief Keep walk triangle i for the coincidence test and report whether it coincides with a kept face of another moby in world bucket b (moby_tie_keep).
+ * @param i Walk triangle index.
+ * @param b Its world bucket, whose s_tie_bk entry moby_tie_ordinal stamped for this scene.
+ * @param ord Its splice ordinal (moby_tie_ordinal).
+ * @return 1 when i coincides with an earlier record's face of b, else 0. */
+static int moby_tie_coincident(int i, int b, int ord) OP_REQUIRES(sim) {
+    if (moby_tie_census_mode()) return moby_tie_census_keep(i, b, ord);
+    return moby_tie_keep(i, b, ord);
 }
 
 /** @brief The tie pull of walk triangle i in steps: its splice ordinal when it coincides with an earlier record's face of its world bucket, else 0.
@@ -13235,7 +13466,7 @@ static int moby_tie_coincident(int i, int b, int ord) OP_REQUIRES_SHARED(sim) {
  * state (moby_tie_ordinal) and is kept for the faces after it.
  * @param i Walk triangle index.
  * @return The pull in MOBY_TIE_STEP units, 0 to MOBY_TIE_MAX_ORD. */
-static int moby_tie_pull(int i) OP_REQUIRES_SHARED(sim) {
+static int moby_tie_pull(int i) OP_REQUIRES(sim) {
     const int ord = moby_tie_ordinal(i);
     const int b = s_wtri_wbk[i];
     if (b < 0 || b >= MOBY_TIE_BUCKETS || moby_walk_tri_host_added(s_wtri_moby[i])) return 0;
@@ -13554,7 +13785,7 @@ static int moby_emit_face(const moby_emit_env_t* E, const moby_emit_run_t* R, in
  * @param rord The walk's ranked-moby ordinals.
  * @param t The face's triangle, as built or as stored; NULL for a dropped face. */
 static void moby_emit_commit_face(int i, uint8_t flags, int rank, moby_rank_ordinals_t* rord,
-                                  openpete_scene_tri* t) OP_REQUIRES_SHARED(sim) {
+                                  openpete_scene_tri* t) OP_REQUIRES(sim) {
     if (flags & MEF_TIE) {
         const int pull = moby_tie_pull(i);   /* advances the bucket's splice state: once */
         if (t) {
@@ -13693,13 +13924,14 @@ static long push_fanout_min(void) {
 }
 
 /** @brief Resolve every lazily read environment switch the face emit reads, so the workers read only settled values. */
-static void moby_emit_latch(void) {
+static void moby_emit_latch(void) OP_REQUIRES(sim) {
     (void)moby_face_key_on();
     (void)moby_world_key_on();
     (void)moby_terrain_order_on();
     (void)openpete_mobyrank_on();
     (void)moby_class_is_prop(0u);
     (void)moby_td_census_on();
+    (void)moby_tie_census_mode();
 }
 
 /** @brief Whether this walk's emit fans out: on, not the first emit of the run, no instrument that counts per face in emit order, the face and run bounds met.
@@ -13716,7 +13948,7 @@ static void moby_emit_latch(void) {
  * 397 against 196. The crossover is near 4,800 faces; OPENPETE_MOBY_PUSH_FANOUT_MIN
  * re-derives it on another machine.
  * @return The worker count to fan out over, or 0 for the serial emit. */
-static int moby_emit_fanout_workers(void) {
+static int moby_emit_fanout_workers(void) OP_REQUIRES(sim) {
     static int first = 1;
     if (first) { first = 0; moby_emit_latch(); return 0; }
     if (!push_fanout_on() || player_hide_moby_any() || moby_td_census_on()) return 0;
@@ -13802,11 +14034,13 @@ static int push_fanout_check_on(void) {
     return v;
 }
 
-/* The state one emit advances besides the scene: the tie splice state and
- * the walk's ordinals. */
+/* The state one emit advances besides the scene: the tie splice state, the
+ * tie test's cell index (its slots, node count and pending one-moby run)
+ * and the walk's ordinals. */
 typedef struct {
     moby_tie_bucket_t bk[MOBY_TIE_BUCKETS];
-    int face_n;
+    moby_tie_slot_t slot[MOBY_TIE_SLOTS];
+    int face_n, node_n, pend;
     unsigned face_stamp;
     moby_rank_ordinals_t rord;
 } moby_emit_state_t;
@@ -13814,8 +14048,11 @@ typedef struct {
 /** @brief Record the tie splice state and a walk's ordinals.
  * @param s Receives them.
  * @param rord The walk's ordinals. */
-static void moby_emit_state_save(moby_emit_state_t* s, const moby_rank_ordinals_t* rord) {
+static void moby_emit_state_save(moby_emit_state_t* s, const moby_rank_ordinals_t* rord) OP_REQUIRES_SHARED(sim) {
     memcpy(s->bk, s_tie_bk, sizeof s->bk);
+    memcpy(s->slot, s_tie_slot, sizeof s->slot);
+    s->node_n = s_tie_node_n;
+    s->pend = s_tie_pend;
     s->face_n = s_tie_face_n;
     s->face_stamp = s_tie_face_stamp;
     s->rord = *rord;
@@ -13824,8 +14061,11 @@ static void moby_emit_state_save(moby_emit_state_t* s, const moby_rank_ordinals_
 /** @brief Restore the tie splice state and a walk's ordinals; the kept faces at or past the saved count are dropped by the count.
  * @param s The saved state.
  * @param rord The walk's ordinals, restored. */
-static void moby_emit_state_load(const moby_emit_state_t* s, moby_rank_ordinals_t* rord) {
+static void moby_emit_state_load(const moby_emit_state_t* s, moby_rank_ordinals_t* rord) OP_REQUIRES(sim) {
     memcpy(s_tie_bk, s->bk, sizeof s_tie_bk);
+    memcpy(s_tie_slot, s->slot, sizeof s_tie_slot);
+    s_tie_node_n = s->node_n;
+    s_tie_pend = s->pend;
     s_tie_face_n = s->face_n;
     s_tie_face_stamp = s->face_stamp;
     *rord = s->rord;
@@ -13913,7 +14153,7 @@ static void moby_emit_check(CPUState* cpu, const moby_emit_env_t* E, moby_rank_o
     const int state_bad = ms.n != mp.n || ms.pvz_missing != mp.pvz_missing ||
                           memcmp(ms.kind, mp.kind, sizeof ms.kind) != 0 ||
                           memcmp(ser.bk, par.bk, sizeof ser.bk) != 0 || ser.face_n != par.face_n ||
-                          ser.face_stamp != par.face_stamp ||
+                          ser.face_stamp != par.face_stamp || ser.node_n != par.node_n || ser.pend != par.pend ||
                           memcmp(&ser.rord, &par.rord, sizeof ser.rord) != 0 ||
                           memcmp(ser_faces, s_tie_face, (size_t)ser.face_n * sizeof ser_faces[0]) != 0;
     if (state_bad && s_pfc.bad_state < 4)

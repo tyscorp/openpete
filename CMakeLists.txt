@@ -600,6 +600,21 @@ if(OPENPETE_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/CMake
         SKIP_RETURN_CODE 64
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+    # Moby tie test search cost: Spyro 3 Starfish Reef posed over about
+    # 2000 coincidence-tested faces per scene; OPENPETE_MOBY_TIE_CENSUS=2
+    # must keep every scene's tested faces within the bound with every
+    # verdict equal to the bucket walk's, and mode 3 (the bucket walk) must
+    # exceed it. `ctest -L moby_tie` or the script directly. Exit 64 = no
+    # binary or disc.
+    add_test(NAME moby_tie_census
+             COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/harness/check_moby_tie_census.sh)
+    set_tests_properties(moby_tie_census PROPERTIES
+        LABELS "slow;presentation;moby_tie"
+        RESOURCE_LOCK openpete_game
+        TIMEOUT 900
+        SKIP_RETURN_CODE 64
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
     # Native moby face-decode cache: on Spyro 1 artisans, Spyro 2 glimmer and
     # Spyro 3 sunrise_spring, OPENPETE_FCACHE_CHECK=1 rewrites each faceblock's
     # last Tiledef in guest RAM mid-level and the cache must serve a decode of
