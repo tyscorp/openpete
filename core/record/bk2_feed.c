@@ -191,6 +191,8 @@ int bk2_feed_row(void) {
 
 void bk2_feed_stamped(int row) { s_feed.stamped = row; }
 
+int bk2_feed_stamped_row(void) { return s_feed.stamped; }
+
 unsigned bk2_feed_iter_take(unsigned* e, unsigned* e_last, unsigned* j,
                             const bk2_pad_write_t** pads) {
     const unsigned n = s_feed.iter_writes;

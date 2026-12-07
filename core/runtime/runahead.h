@@ -93,13 +93,14 @@ int ra_note_owed(int owe, int owed);
  * than the snapshot's (a game with two frame-wait sites), and its yield
  * bound, its no-advance break (the no-tick yield after a stubbed dispatch)
  * and its break on leaving gameplay can leave the fiber at an intermediate
- * yield or at another site. Speculation then continues with the same held
- * input, the rollback counted as deferred (and as a park-site deferral when
- * the fiber was at a final yield), until the site or the bound. A
+ * yield or at another site. Speculation then continues with the same input
+ * rule (host_input_spec_stamp), the rollback counted as deferred (and as a
+ * park-site deferral when the fiber was at a final yield), until the site
+ * or the bound. A
  * speculation that has left gameplay waits only to its first final yield:
  * a transition that waits at the snapshot's psyq_VSync site rolls back
  * there, and one that waits at another site has moved its frame wait, so
- * the speculation is adopted at once rather than after further held-input
+ * the speculation is adopted at once rather than after further speculative
  * VBLs. A site that does not recur within the bound leaves the speculation
  * adopted: no rollback can be applied at another site.
  * @param site The snapshot's park site.
@@ -117,7 +118,8 @@ int ra_speculate_to_final(openpete_park_site_t site, int cap, int* left) OP_REQU
  * store 0x7F7F7F7F into the analog bytes of their pad buffer on every pad
  * read), and a VBL reads the input of its own tick. A committed VBL gets
  * that rewrite from PsyX_Pad_InternalPadUpdates in host_input_latch. A
- * speculative VBL holds the committed VBL's input and a replayed VBL the
+ * speculative VBL takes the override channel as host_input_spec_stamp left
+ * it (its movie row, else the held live sample) and a replayed VBL the
  * input log's record staged into the override channel; both get the same
  * call here. Without it the buffer keeps the bytes of the VBL the state was
  * saved at, or the game's own stores. With the override inactive (the
@@ -185,7 +187,7 @@ void runahead_apply_live(void);
  * input edge first invalidates every pending prediction. */
 void runahead_check_predictions(void);
 
-/** @brief Lead the committed tick just run: snapshot it at a final yield and speculate N ticks with held input, leaving RAM at the led head.
+/** @brief Lead the committed tick just run: snapshot it at a final yield and speculate N ticks (each VBL's movie row, else the held live input), leaving RAM at the led head.
  *
  * Once per tick, on the tick's draw VBL (openpete_present_pending) or a
  * final yield that owes it: the led state advances once per game tick, so

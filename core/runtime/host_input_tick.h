@@ -35,6 +35,36 @@ bool host_input_arbitrate(const host_session_t* S, host_iter_t* it) OP_REQUIRES(
  * @param it The iteration; reads bk2_stamped_frame, bk2_stamped_row and sim_due, writes ovr_claimed. */
 void host_input_restamp_after_ops(const host_session_t* S, host_iter_t* it) OP_REQUIRES(sim);
 
+/** @brief Stamp the movie row of a speculative VBL into the override channel, as host_input_arbitrate stamps a committed VBL's.
+ *
+ * A runahead speculation that leaves gameplay at another park site than its
+ * snapshot's is adopted as the timeline, so each of its VBLs takes the
+ * input the committed path gives that VBL: the row bk2_feed_row names at
+ * the VBL's row position, through bk2_stamp_row. With no movie, or a row
+ * outside it (before its offset, past its end), the channel keeps the
+ * input it holds: the latched live sample, as live play predicts. Silent,
+ * as host_input_restamp_after_ops is: the transition log and the mods' bk2
+ * status stay with the arbitration stamp. */
+void host_input_spec_stamp(void) OP_REQUIRES(sim);
+
+/* The pad override channel as host_input_ovr_save took it: player 1's
+ * bits, the axes in PSX pad->analog order, the active flag, and the movie
+ * row last stamped (bk2_feed_stamped). */
+typedef struct host_input_ovr {
+    unsigned short bits;
+    unsigned char axes[4];
+    int active;
+    int stamped;
+} host_input_ovr_t;
+
+/** @brief Take the pad override channel and the stamped movie row.
+ * @return The channel's contents. */
+host_input_ovr_t host_input_ovr_save(void);
+
+/** @brief Put back the pad override channel and the stamped movie row host_input_ovr_save took.
+ * @param o The saved channel. */
+void host_input_ovr_restore(const host_input_ovr_t* o);
+
 /** @brief Pump, sample and latch this iteration's input, then stage the tick's input record.
  *
  * Under the thread split main owns the pump, the SDL-state publish and the

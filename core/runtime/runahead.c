@@ -8,6 +8,7 @@
 #include "openpete_env_rows.h"
 #include "host_state_ops.h"
 #include "run_internal.h"
+#include "host_input_tick.h"
 
 #include "openpete_fiber.h"
 #include "openpete_log.h"
@@ -234,9 +235,10 @@ void host_run_vbl_unbracketed(void) OP_REQUIRES(sim) {
     g_openpete_guest_running = 0;
 }
 
-/** @brief Keep a speculative VBL's hash row (ra_rows_note), then run it with host_run_vbl_unbracketed. */
+/** @brief Keep a speculative VBL's hash row (ra_rows_note), stamp its movie row (host_input_spec_stamp), then run it with host_run_vbl_unbracketed. */
 static void ra_run_vbl(void) OP_REQUIRES(sim) {
     ra_rows_note();
+    host_input_spec_stamp();
     host_run_vbl_unbracketed();
 }
 
@@ -506,7 +508,12 @@ static void ra_speculate_ticks(int* left) OP_REQUIRES(sim)
     }
 }
 
-/** @brief Speculate from the snapshot just saved: held input, audible SPU muted, external side effects gated by openpete_speculative.
+/** @brief Speculate from the snapshot just saved: each VBL's movie row or the held live input, audible SPU muted, external side effects gated by openpete_speculative.
+ *
+ * Under a movie each speculative VBL stamps its own row (ra_run_vbl), so an
+ * adopted speculation carries the input the committed VBLs would have; with
+ * live input the latched sample is held. A speculation that is not adopted
+ * gets the override channel back as the committed tick left it.
  *
  * Host flags the guest's draw thunks mutate are part of the rolled-back
  * state: a speculative DrawOTag leaking present_pending fired EXTRA
@@ -519,6 +526,7 @@ static int ra_speculate(int* left) OP_REQUIRES(sim)
 {
     int      ra_pp    = openpete_present_pending;
     unsigned ra_prims = openpete_primitives_drawn;
+    const host_input_ovr_t ra_ovr = host_input_ovr_save();
     PsyX_SPUAL_Speculate(1, 0);
     ra_rows_reset();
     openpete_speculative = 1;
@@ -543,6 +551,7 @@ static int ra_speculate(int* left) OP_REQUIRES(sim)
     if (!ra_adopted) {
         openpete_present_pending  = ra_pp;
         openpete_primitives_drawn = ra_prims;
+        host_input_ovr_restore(&ra_ovr);
     }
     /* Record the led prediction while RAM is still the
      * speculation head (the rollback happens in runahead_settle,

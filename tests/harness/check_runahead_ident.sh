@@ -2,9 +2,9 @@
 # check_runahead_ident.sh - the runahead prediction contract, checked on pixels.
 #
 # --runahead N presents the game state N ticks (2N VBLs) ahead of the
-# committed timeline: it saves the committed tick, speculates 2N VBLs with
-# held input, lets the interp captures snapshot that led state, and rolls the
-# guest back before anything else observes RAM. The contract that makes the
+# committed timeline: it saves the committed tick, speculates 2N VBLs (each
+# with its movie row under --bk2), lets the interp captures snapshot that
+# led state, and rolls the guest back before anything else observes RAM. The contract that makes the
 # feature correct is that the led present is the picture the run would have
 # produced 2N VBLs later without runahead, exactly:
 #

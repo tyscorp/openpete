@@ -72,6 +72,10 @@ void bk2_feed_hold(int on);
  * @param row The row, as bk2_feed_row returned it. */
 void bk2_feed_stamped(int row);
 
+/** @brief Return the row bk2_feed_stamped last noted.
+ * @return The row; -1 before any stamp. */
+int  bk2_feed_stamped_row(void);
+
 /** @brief Take the writes the iteration's yield ran, for the recorder, and clear them.
  *
  * @param e Receives openpete_consume at the first of them.
