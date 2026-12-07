@@ -159,8 +159,11 @@ if [[ "$INSTR" == snap-fanout || "$INSTR" == rec-fanout || "$INSTR" == rank-fano
     BK2=games/$GAME/bk2
     case "$GAME" in
         spyro-1) ROW=(--no-card --skip-to-level artisans --bk2 "$BK2/stone-hill-entry.bk2"); VBLS=1640,1680;;
+        # Spyro 2 pins frustum sector visibility: the auto default (filled)
+        # rejects the sectors of most of the rink's mobys from this walk, which
+        # leaves rec-fanout no deferred record and occl-held no dropped moby.
         spyro-2) ROW=(--skip-to-level colossus --player-pose "pos=(123439, 127435, 20502) yaw=-1057"
-                      --bk2 "$BK2/colossus-ice-skating.bk2"); VBLS=1460,1500;;
+                      --sector-visibility frustum --bk2 "$BK2/colossus-ice-skating.bk2"); VBLS=1460,1500;;
         spyro-3) ROW=(--skip-to-level dino_mines --bk2 "$BK2/dino-mines-walk-scan.bk2"); VBLS=1920,1960;;
     esac
     # The re-confirm drops mobys near the tick's own camera: eight VBLs from

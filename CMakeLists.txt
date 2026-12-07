@@ -3360,6 +3360,12 @@ if(OPENPETE_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/CMake
             SKIP_RETURN_CODE 64
             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     endforeach()
+    # Robotica Farms' poly-anim sectors lie outside the filled sector set the
+    # auto default walks from the level's start, so the cache owns none of
+    # them and the clean leg audits no re-rolled sector; the row walks the
+    # frustum set.
+    set_property(TEST terrain_audit_spyro-2_robotica_farms APPEND PROPERTY
+        ENVIRONMENT OPENPETE_SECTOR_VISIBILITY=frustum)
 
     # Terrain colour-anim `mix` block bounds: one headless row on Spyro 2 and 3 with
     # the block flush against an inaccessible page and the past-bank face

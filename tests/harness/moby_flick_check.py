@@ -9,7 +9,7 @@ import re
 import sys
 
 SCREEN = re.compile(r'\[moby-screen vbl=\d+\] leg=inter \S+ m=([0-9a-f]+) cls=([0-9a-f]+)')
-LATE = re.compile(r'\[late-moby vbl=(\d+) leg=inter a=([0-9.]+) src=\S+ pass=\S+\] m=([0-9a-f]+):\d+ cls=([0-9a-f]+)')
+LATE = re.compile(r'\[late-moby vbl=(\d+) leg=inter a=([0-9.]+) src=\S+ pass=\S+\] m=([0-9a-f]+):\d+ k=[0-9a-f]+ cls=([0-9a-f]+)')
 WROTE = re.compile(r'wrote intermediate alpha=([0-9.]+) .*target=(\d+)')
 FLICK_MAX_RUN = 3   # captures; a longer absence is a leave and re-entry, not a flick
 

@@ -100,6 +100,7 @@ class HookTest(unittest.TestCase):
                         "command": "cc -std=c11 -c core/tail.c -o tail.o"}], fh)
         self.env = dict(os.environ, OPENPETE_COMPLEXITY_DB=self.cdb,
                         OPENPETE_DOCS_DB=self.cdb, OPENPETE_WARNING_DB=self.cdb,
+                        OPENPETE_TIDY_DB=self.cdb,
                         GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
                         GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
         for k in ("OPENPETE_COMPLEXITY_ACCEPT", "OPENPETE_DOCS_ACCEPT",
@@ -113,9 +114,12 @@ class HookTest(unittest.TestCase):
             self.write("tests/golden/spyro-1/presentation/t%d-vk.png" % i,
                        TINY_PNG)
         self.write("tests/golden/spyro-1/native-vk/demo-1-vk.png", TINY_PNG)
-        self.git("add", "githooks", "core", "tests")
+        shutil.copy2(os.path.join(ROOT, ".clang-tidy"),
+                     os.path.join(self.repo, ".clang-tidy"))
+        self.git("add", "githooks", "core", "tests", ".clang-tidy")
         self.git("commit", "-q", "-m", "init")
-        for fence in ("complexity_ratchet.py", "doc_ratchet.py", "warning_ratchet.py"):
+        for fence in ("complexity_ratchet.py", "doc_ratchet.py", "warning_ratchet.py",
+                      "tidy_ratchet.py"):
             p = subprocess.run([sys.executable, os.path.join(FENCES, fence),
                                 "baseline"],
                 cwd=self.repo, capture_output=True, text=True, env=self.env)
