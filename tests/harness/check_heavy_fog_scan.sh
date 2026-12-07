@@ -61,7 +61,8 @@ LOG="$OUT/$GAME.log"
 
 PG_CAPTURE_TIMEOUT=600
 rc=0
-pg_capture "$LOG" "" -- \
+# The scan line logs at debug level on the terrain subsystem.
+OPENPETE_LOG="terrain:debug,*:info" pg_capture "$LOG" "" -- \
     --no-card --mute 1 --aspect 4:3 --lod original --render-paths moby \
     --skip-to-level "$LEVEL" --frame-limit "$VBL" </dev/null || rc=$?
 

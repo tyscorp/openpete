@@ -7658,7 +7658,7 @@ void terrain_heavy_fog_refresh(CPUState* cpu) {
     s_hf_verdict = S.n == 0 ? -1 : (S.pulled * 100 >= S.n * TN_HF_PULLED_PCT) ? 1 : 0;
     s_hf_colour = S.med;
     s_hf_one = s_hf_verdict == 1 && S.near * 100 >= S.n * TN_HF_ONE_PCT;
-    OPL_INFO_F("terrain", "heavy fog: level %d, %u sectors, %d far colours, %d within %d of median %06X, %d pulled -> %s%s",
+    OPL_DEBUG_F("terrain", "heavy fog: level %d, %u sectors, %d far colours, %d within %d of median %06X, %d pulled -> %s%s",
                (int)sig[0], cnt, S.n, S.near, TN_HF_SPREAD, S.med, S.pulled, s_hf_verdict == 1 ? "heavy" : "not heavy",
                s_hf_one ? ", one colour" : "");
 }
