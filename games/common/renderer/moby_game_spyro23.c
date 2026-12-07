@@ -1187,7 +1187,7 @@ static int s23_simple_queued(const s23_simple_queue* q, uint32_t moby) {
 
 /** @brief Whether the decode skips a queued record for the late switch.
  *
- * A late present shows tick N-1's set: a moby allocated in tick N is left
+ * A late present shows tick N-1's set: a moby new in tick N's set is left
  * out (moby_native_late_spawned), and the decode of the previous copy keeps
  * only the mobys that capture evicted which the current copy does not hold,
  * staging each (moby_native_late_ghost_admit).

@@ -1,0 +1,15 @@
+# late-switch-subtick-corpus.manifest - rows of tests/harness/check_late_switch_subtick.sh.
+#   <source> | <lo>-<hi> | kind=part|moby [cls=<hex>[,<hex>...]] [passes=<p>[,<p>...]]
+#                       [held=<n>] [deferred=<n>] [reused=<n>] [shadowed=<n>]
+#                       [shd_deferred=<n>] [restart=<key>[,<key>...]]
+#                       [vtol=<px>] [ctol=<px>] [stol=<u>] [state=w|c]
+#   source  a movie under games/spyro-3/bk2, or <manifest>:<row name>
+#   span    intermediate-capture VBLs, two apart; the row also captures lo - 2
+#
+# Enchanted Towers, the "TO TALK" prompt after the intro dialogue: seven class
+# 0x137 letter mobys the dialogue allocates (VBL 1326) at a parking pose the
+# cull leaves undrawn; the next tick moves each to its place (position,
+# angle, byte +0x4B 0 -> 1) under the same slot and serial and draws it. The
+# game changed the records, so the letters are new in that tick's set and
+# absent before alpha 1 of the interval.
+enchanted-towers-intro-dialogue.bk2 | 1901-1901 | kind=moby cls=0x137 passes=SIM held=0 deferred=1 reused=0

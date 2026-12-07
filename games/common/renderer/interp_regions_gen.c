@@ -433,7 +433,9 @@ static int moby_reuse_spawn_on(void) {
  * (game_layout.moby.draw_gate_off) is zero is captured as
  * OPENPETE_INTERP_OBJ_GATED: the game hid it whatever the view, so the store
  * restarts it as a spawn on its first shown change rather than pairing that
- * change with the state it held while hidden. When the layout names a moby
+ * change with the state it held while hidden. The record's drawn byte is the
+ * verdict the store's view-restart test skips: a restart whose other bytes
+ * match the unshown state is one the view alone made drawn. When the layout names a moby
  * allocator and the store's blob has room, the slot's allocation serial (moby_slot_serial) follows the
  * record's bytes and is declared to the store at that offset, and, where the
  * layout sets alloc_respawn, a serial other
@@ -463,13 +465,15 @@ static void capture_moby_shown(uint32_t m, const uint8_t* host, const void* src,
         len = blob + 4u;
         serial_off = blob;
     }
-    if (!openpete_interp_objs_capture_serial(key, src, len, shown, serial_off, moby_reuse_spawn_on()) ||
+    if (!openpete_interp_objs_capture_serial(key, src, len, shown, serial_off, moby_reuse_spawn_on(),
+                                             game_layout.moby.drawn_off) ||
         !openpete_interp_objs_keylog())
         return;
     uint16_t cls;
     memcpy(&cls, host + game_layout.moby.class_off, 2);
-    fprintf(stderr, "[interp-objs] f=%u unshown-replace m=%08x cls=%03x native=%d\n",
-            openpete_frame, m, cls, native);
+    const openpete_interp_obj_t* o = openpete_interp_objs_find(key);
+    fprintf(stderr, "[interp-objs] f=%u unshown-replace m=%08x cls=%03x native=%d view=%d\n",
+            openpete_frame, m, cls, native, o ? o->curr_view_restart : 0);
 }
 
 const uint8_t* game_interp_capture_moby_record(uint32_t key, uint32_t m) {

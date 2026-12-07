@@ -262,6 +262,22 @@ static int entry_curr_equals(const openpete_interp_obj_t* e, const void* data, u
            memcmp(e->curr, data, len) == 0;
 }
 
+/** @brief Whether an entry's curr holds the @p len bytes at @p data everywhere but the byte at @p skip_off.
+ *
+ * @param e The entry.
+ * @param data The bytes captured.
+ * @param len Their length.
+ * @param skip_off The offset left out of the comparison; 0 or one at or past @p len leaves none out.
+ * @return 1 when the bytes match, else 0. */
+static int entry_curr_equals_but(const openpete_interp_obj_t* e, const void* data, uint32_t len,
+                                 uint32_t skip_off) {
+    const uint8_t* d = (const uint8_t*)data;
+    if (e->blob_len != (uint16_t)len) return 0;
+    if (!skip_off || skip_off >= len) return memcmp(e->curr, d, len) == 0;
+    return memcmp(e->curr, d, skip_off) == 0 &&
+           memcmp(e->curr + skip_off + 1u, d + skip_off + 1u, len - skip_off - 1u) == 0;
+}
+
 /** @brief Whether a tracked entry's key now names another record: its curr declared a serial at @p serial_off that differs from the capture's.
  *
  * @param e The tracked entry.
@@ -299,7 +315,7 @@ static void entry_spawn(openpete_interp_obj_t* e, uint32_t key) {
     e->have_prev2   = 0;
     e->prev_unshown = 0;
     e->prev_serial_off = 0;
-    e->curr_restart = 0;
+    e->curr_view_restart = 0;
     e->prev_ns      = 0;
     e->prev_seen_ns = 0;
     e->curr_ns      = objs_tick_stamp();
@@ -325,7 +341,7 @@ static void entry_roll(openpete_interp_obj_t* e) {
     e->prev_serial_off = e->curr_serial_off;
     e->prev_ns      = e->curr_ns;
     e->prev_seen_ns = e->curr_seen_ns;
-    e->curr_restart = 0;
+    e->curr_view_restart = 0;
     e->curr_ns      = objs_tick_stamp();
 }
 
@@ -351,11 +367,11 @@ static void entry_unshown_replace(openpete_interp_obj_t* e) {
 }
 
 int openpete_interp_objs_capture_shown(uint32_t key, const void* data, uint32_t len, int shown) {
-    return openpete_interp_objs_capture_serial(key, data, len, shown, 0u, 0);
+    return openpete_interp_objs_capture_serial(key, data, len, shown, 0u, 0, 0u);
 }
 
 int openpete_interp_objs_capture_serial(uint32_t key, const void* data, uint32_t len, int shown,
-                                        uint32_t serial_off, int respawn) {
+                                        uint32_t serial_off, int respawn, uint32_t verdict_off) {
     if (key == 0 || !data) return 0;
     if (!objs_alloc()) return 0;
     if (len > BLOB) len = BLOB;
@@ -400,11 +416,14 @@ int openpete_interp_objs_capture_serial(uint32_t key, const void* data, uint32_t
         e->curr_seen_ns = objs_tick_stamp();
         return 0;                     /* unchanged - keep prev/curr + their roll timestamps */
     } else if (shown && (e->curr_gated || (!e->have_prev && e->curr_unshown))) {
-        /* The same record under the same allocation serial restarts; with the
-         * respawn path off, a changed serial is still a new allocation. */
-        const uint8_t restart = !entry_serial_changed(e, data, serial_off);
+        /* A view restart: the same record under the same allocation serial,
+         * not hidden by the game's draw gate, and unchanged but for its drawn
+         * verdict. With the respawn path off a changed serial is still a new
+         * allocation. */
+        const uint8_t view = !e->curr_gated && !entry_serial_changed(e, data, serial_off) &&
+                             entry_curr_equals_but(e, data, len, verdict_off);
         entry_unshown_replace(e);
-        e->curr_restart = restart;
+        e->curr_view_restart = view;
         replaced = 1;
     } else {
         entry_roll(e);
@@ -574,8 +593,8 @@ int openpete_interp_objs_spawned_last_tick(const openpete_interp_obj_t* o) {
     return o && !o->have_prev && s_tick_prev_ns != 0 && o->curr_ns > s_tick_prev_ns;
 }
 
-int openpete_interp_objs_allocated_last_tick(const openpete_interp_obj_t* o) {
-    return openpete_interp_objs_spawned_last_tick(o) && !o->curr_restart;
+int openpete_interp_objs_appeared_last_tick(const openpete_interp_obj_t* o) {
+    return openpete_interp_objs_spawned_last_tick(o) && !o->curr_view_restart;
 }
 
 op_time_t openpete_interp_identity_present_ns(void) {

@@ -352,7 +352,10 @@ def main():
         fails, counts = check_part(lines, lo, hi, opts, msgs, off)
     else:
         lines = list(MOBY.finditer(text))
-        off = trace_offset([int(m[1]) for m in lines], lo)
+        # The pre-alpha presents mark the captures (a present outside them
+        # traces at alpha 1): offset 0 when one traces at a capture VBL.
+        caps = set(range(lo - 2, hi + 1, 2))
+        off = 0 if any(int(m[1]) in caps for m in lines if alpha_bin(m[2]) < 1.0) else 1
         fails, counts = check_moby(lines, lo, hi, opts, msgs, off, list(SHADOW.finditer(text)))
     worst, missing = identity_leg(idir, cdir, list(range(lo - 2, hi + 1, 2)))
     if missing:

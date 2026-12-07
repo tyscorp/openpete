@@ -61,9 +61,12 @@
 # identities drawn at alpha 0 or 0.5, each a membership failure) and
 # shd_early (those of the SHD pass).
 #
-# Restarted mobys. A moby tick K-1 held but did not draw (outside the view,
-# or hidden by the game's draw gate) that tick K draws is not a spawn of the
-# interval: tick K-1's set holds its record under the same allocation serial.
+# Restarted mobys. A moby tick K-1 held but did not draw only because the
+# view left it out (its record, the drawn byte aside, is the same at K-1 and
+# K, under the same allocation serial, and its draw gate did not hide it at
+# K-1) that tick K draws is not a spawn of the interval: tick K-1's set holds
+# it. One the draw gate hid at K-1, or whose record the game changed in the
+# tick that first drew it, is new in tick K's set and judged as deferred.
 # A row names such mobys by interp key with restart=; each one tick K draws
 # and tick K-1 does not is a restart of that interval, judged as part of
 # tick K-1's set at alpha 0 and 0.5: drawn, at its tick K state (w exactly),
@@ -77,7 +80,9 @@
 #                       [vtol=<px>] [ctol=<px>] [stol=<u>] [state=w|c]
 # where the source is a movie under games/<slug>/bk2 (<name>.bk2) or a row of
 # another corpus manifest of the game in presentation-corpus row form
-# (<manifest>:<row name>), whose launch arguments the run takes; the span is
+# (<manifest>:<row name>), whose launch arguments the run takes, with the
+# movie of the row's name when the game's bk2 directory holds one (a row with
+# neither is the plain boot: the title screen and the attract demo); the span is
 # the intermediate-capture VBLs, two apart, cls= restricts
 # a moby row's membership check to its classes and passes= to its passes
 # (default REG,SIM; the shadow check reads every pass and class), and
@@ -126,9 +131,11 @@ while IFS= read -r line; do
     if [[ "$src" == *:* ]]; then
         rowman="$PG_CORPUS_DIR/${src%%:*}" rowname="${src#*:}"
         [[ -f "$rowman" ]] || { echo "late-switch: FAIL (row $src: $rowman missing)"; exit 1; }
-        launch="$(awk -F'|' -v n="$rowname" '!/^#/ { k = $1; gsub(/ /, "", k); if (k == n) { print $6; exit } }' "$rowman")"
-        [[ -n "${launch// /}" ]] || { echo "late-switch: FAIL (row $src: no launch in $rowman)"; exit 1; }
-        read -ra source_args <<<"$launch"
+        launch="$(awk -F'|' -v n="$rowname" '!/^#/ { k = $1; gsub(/ /, "", k); if (k == n) { print "row" $6; exit } }' "$rowman")"
+        [[ "$launch" == row* ]] || { echo "late-switch: FAIL (row $src: no such row in $rowman)"; exit 1; }
+        read -ra source_args <<<"${launch#row}"
+        movie="$PG_BK2_DIR/${rowname%%@*}.bk2"
+        [[ -f "$movie" ]] && source_args+=(--bk2 "$movie")
         tag="$rowname"
     else
         movie="$PG_BK2_DIR/$src"

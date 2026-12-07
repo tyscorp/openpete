@@ -616,10 +616,11 @@ if(OPENPETE_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/CMake
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     # Sub-tick record membership (tests/harness/check_late_switch_subtick.sh):
     # a present before alpha 1 draws tick K-1's moby and particle sets, a
-    # spawn of tick K is absent, a freed record holds its K-1 state, and a
-    # record restarted under its unchanged key and slot serial still draws.
-    # One row per game with a corpus manifest. Exit 64 = no binary or disc.
-    foreach(_lsgame spyro-1 spyro-2)
+    # spawn of tick K is absent, a freed record holds its K-1 state, a record
+    # the view alone left undrawn at K-1 still draws, and one its draw gate
+    # hid or the game changed is absent. One row per game with a corpus
+    # manifest. Exit 64 = no binary or disc.
+    foreach(_lsgame spyro-1 spyro-2 spyro-3)
         add_test(NAME late_switch_subtick_${_lsgame}
                  COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/harness/check_late_switch_subtick.sh
                          --game ${_lsgame})

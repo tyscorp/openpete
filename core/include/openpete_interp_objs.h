@@ -69,8 +69,9 @@ typedef struct {
     uint8_t  curr_unshown;  /* 1 iff no tick that captured curr's state showed the record */
     uint8_t  prev_unshown;  /* curr_unshown of the state prev holds, copied when curr rolls into prev */
     uint8_t  curr_gated;    /* 1 iff the latest capture was OPENPETE_INTERP_OBJ_GATED */
-    uint8_t  curr_restart;  /* 1 iff curr restarted the tracked record (its first shown state replaced an
-                             * unshown or gated curr) under an unchanged key and allocation serial */
+    uint8_t  curr_view_restart; /* 1 iff curr restarted the tracked record (its first shown state replaced
+                                 * an unshown, ungated curr) under an unchanged key and allocation serial,
+                                 * with every byte but the drawn verdict equal to the state it replaced */
     uint16_t blob_len;   /* valid bytes in prev/curr/prev2 (<= the registered size) */
     uint16_t curr_serial_off;  /* offset of the serial word the capture declared in curr, 0 = none */
     uint16_t prev_serial_off;  /* curr_serial_off of the state prev holds, copied when curr rolls into prev */
@@ -205,12 +206,18 @@ int openpete_interp_objs_capture_shown(uint32_t key, const void* data, uint32_t 
  * @param len Bytes to record, clamped to the registered blob size.
  * @param shown 1 when the record was shown on this tick, OPENPETE_INTERP_OBJ_GATED
  *              when the game's draw gate hid it, else 0.
+ * A restart whose key and serial are unchanged, whose replaced curr was not
+ * gated, and whose blob equals that curr outside the byte at @p verdict_off
+ * is a view restart (curr_view_restart): the game changed nothing in the
+ * record but its drawn verdict, so the view alone made it drawn.
  * @param serial_off Offset of the record's serial word in the blob, or 0.
  * @param respawn Nonzero to make a changed serial a despawn and a spawn.
+ * @param verdict_off Offset of the record's drawn-verdict byte, which the
+ *                    view-restart test skips, or 0 for none.
  * @return 1 when the blob replaced an unshown spawn's curr or restarted a
  *         gated record, else 0. */
 int openpete_interp_objs_capture_serial(uint32_t key, const void* data, uint32_t len, int shown,
-                                        uint32_t serial_off, int respawn);
+                                        uint32_t serial_off, int respawn, uint32_t verdict_off);
 
 /** @brief Move tracked entries to new keys: the entry under each `from[k]` continues under `to[k]`.
  *
@@ -304,16 +311,17 @@ unsigned long openpete_interp_objs_evicted_dropped(void);
  * @return 1 when the object is new in the newest tick, else 0. */
 int openpete_interp_objs_spawned_last_tick(const openpete_interp_obj_t* o);
 
-/** @brief Whether a tracked object's record was allocated in the newest capture tick.
+/** @brief Whether a tracked object's record first holds a drawable state in the newest capture tick.
  *
- * openpete_interp_objs_spawned_last_tick less a restart (curr_restart): the
- * entry is new under its key, or its key's allocation serial changed (a
- * reused slot). A record the previous capture tick already held under the
- * same key and serial, whose first shown state replaced curr in the newest
- * tick, is not allocated there.
+ * openpete_interp_objs_spawned_last_tick less a view restart
+ * (curr_view_restart): the entry is new under its key, its key's allocation
+ * serial changed (a reused slot), the game's draw gate hid it in the capture
+ * before, or the game changed the record in the tick it was first drawn. A
+ * record the previous capture tick held in the same state, undrawn only by
+ * the view, is not new there.
  * @param o The entry; NULL yields 0.
- * @return 1 when the record is a new allocation of the newest tick, else 0. */
-int openpete_interp_objs_allocated_last_tick(const openpete_interp_obj_t* o);
+ * @return 1 when the record's state is new in the newest tick, else 0. */
+int openpete_interp_objs_appeared_last_tick(const openpete_interp_obj_t* o);
 
 /** @brief Return the present-clock instant at which every per-object consumer has reached its curr state.
  *
