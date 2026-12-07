@@ -61,11 +61,24 @@
 # identities drawn at alpha 0 or 0.5, each a membership failure) and
 # shd_early (those of the SHD pass).
 #
+# Restarted mobys. A moby tick K-1 held but did not draw (outside the view,
+# or hidden by the game's draw gate) that tick K draws is not a spawn of the
+# interval: tick K-1's set holds its record under the same allocation serial.
+# A row names such mobys by interp key with restart=; each one tick K draws
+# and tick K-1 does not is a restart of that interval, judged as part of
+# tick K-1's set at alpha 0 and 0.5: drawn, at its tick K state (w exactly),
+# and not counted as deferred. The engagement count restarted is the
+# restarts found, floored at the number of keys named.
+#
 # Input: games/<slug>/corpus/late-switch-subtick-corpus.manifest, rows
-#   <bk2> | <lo>-<hi> | kind=part|moby [cls=<hex>[,<hex>...]] [passes=<p>[,<p>...]]
+#   <source> | <lo>-<hi> | kind=part|moby [cls=<hex>[,<hex>...]] [passes=<p>[,<p>...]]
 #                       [held=<n>] [deferred=<n>] [reused=<n>] [shadowed=<n>]
-#                       [shd_deferred=<n>] [vtol=<px>] [ctol=<px>] [stol=<u>] [state=w|c]
-# where the span is the intermediate-capture VBLs, two apart, cls= restricts
+#                       [shd_deferred=<n>] [restart=<key>[,<key>...]]
+#                       [vtol=<px>] [ctol=<px>] [stol=<u>] [state=w|c]
+# where the source is a movie under games/<slug>/bk2 (<name>.bk2) or a row of
+# another corpus manifest of the game in presentation-corpus row form
+# (<manifest>:<row name>), whose launch arguments the run takes; the span is
+# the intermediate-capture VBLs, two apart, cls= restricts
 # a moby row's membership check to its classes and passes= to its passes
 # (default REG,SIM; the shadow check reads every pass and class), and
 # state=c judges a record both ticks hold by its centroid at alpha 0 instead
@@ -110,14 +123,25 @@ while IFS= read -r line; do
     IFS='|' read -r src span keys <<<"$line"
     src="${src// /}"; span="${span// /}"
     [[ -z "$FILTER" || "$src" == *"$FILTER"* ]] || continue
-    movie="$PG_BK2_DIR/$src"
-    [[ -f "$movie" ]] || { echo "late-switch: SKIP ($movie missing)"; exit 64; }
+    if [[ "$src" == *:* ]]; then
+        rowman="$PG_CORPUS_DIR/${src%%:*}" rowname="${src#*:}"
+        [[ -f "$rowman" ]] || { echo "late-switch: FAIL (row $src: $rowman missing)"; exit 1; }
+        launch="$(awk -F'|' -v n="$rowname" '!/^#/ { k = $1; gsub(/ /, "", k); if (k == n) { print $6; exit } }' "$rowman")"
+        [[ -n "${launch// /}" ]] || { echo "late-switch: FAIL (row $src: no launch in $rowman)"; exit 1; }
+        read -ra source_args <<<"$launch"
+        tag="$rowname"
+    else
+        movie="$PG_BK2_DIR/$src"
+        [[ -f "$movie" ]] || { echo "late-switch: SKIP ($movie missing)"; exit 64; }
+        source_args=(--bk2 "$movie")
+        tag="${src%.bk2}"
+    fi
     lo="${span%-*}"; hi="${span#*-}"
     if (( (hi - lo) % 2 != 0 || hi < lo )); then
         echo "late-switch: FAIL (row $src $span: not lo-hi with hi = lo + 2k)"; exit 1
     fi
     rows=$((rows + 1))
-    tag="${src%.bk2}-$lo-$hi"
+    tag="$tag-$lo-$hi"
     vbls=()
     for ((f = lo - 2; f <= hi; f += 2)); do vbls+=("$f"); done
     csv="$(IFS=,; echo "${vbls[*]}")"
@@ -130,12 +154,12 @@ while IFS= read -r line; do
                     OPENPETE_INTERMEDIATE_PRE_ALPHA=0,0.5 OPENPETE_INTERMEDIATE_ALPHA=1)
     rci=0 rcc=0
     pg_capture "$OUT/$tag-inter.log" "$di/i__$last-vk.png" -- \
-        --renderer vk --mute 1 --aspect 4:3 --lod original --bk2 "$movie" \
+        --renderer vk --mute 1 --aspect 4:3 --lod original "${source_args[@]}" \
         --screenshot-native-only --screenshot-intermediate-on-frame "$csv" \
         --screenshot-output "$di/i__{n}.png" --frame-limit $((last + 10)) </dev/null || rci=$?
     PG_CAPTURE_ENV=()
     pg_capture "$OUT/$tag-canon.log" "$dc/c__$last-vk.png" -- \
-        --renderer vk --mute 1 --aspect 4:3 --lod original --bk2 "$movie" \
+        --renderer vk --mute 1 --aspect 4:3 --lod original "${source_args[@]}" \
         --screenshot-native-only --screenshot-on-frame "$csv" \
         --screenshot-output "$dc/c__{n}.png" --frame-limit $((last + 10)) </dev/null || rcc=$?
     if (( rci || rcc )) || [[ ! -s "$OUT/$tag-inter.log" ]]; then

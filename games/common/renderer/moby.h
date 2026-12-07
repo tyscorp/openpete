@@ -81,17 +81,19 @@ int moby_native_replay_prev_queue(int on) OP_REQUIRES(sim);
 /** @brief Whether the present in flight shows tick N-1's record set (late_switch_active, outside a held cut).
  *
  * moby_reextract reads the late switch's verdict on entry. On a present
- * before alpha 1: a record whose moby first appeared in tick N's
- * object capture is left out (moby_native_late_spawned), and the previous
+ * before alpha 1: a record whose moby was allocated in tick N
+ * is left out (moby_native_late_spawned), and the previous
  * queue's records whose moby that capture evicted are replayed at the state
  * tick N-1 drew (moby_native_late_ghost_admit). A held cut's previous-queue
  * replay already shows tick N-1's set and reads 0.
  * @return 1 when active, else 0. */
 int moby_native_late_active(void);
 
-/** @brief Whether a late present leaves a queued record out because its moby first appeared in tick N's capture; counts the deferral.
+/** @brief Whether a late present leaves a queued record out because its moby was allocated in tick N; counts the deferral.
  *
- * A deferred moby is recorded for the present (late_switch_defer), which
+ * Allocated in tick N: the moby's interp key is new in tick N's object
+ * capture or its slot's allocation serial changed there; a record the store
+ * restarted under an unchanged key and serial is drawn. A deferred moby is recorded for the present (late_switch_defer), which
  * moby_native_late_shadow_deferred reads; a moby the record cannot hold is
  * drawn.
  * @param moby The record's moby.

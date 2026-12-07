@@ -250,9 +250,12 @@ def check_moby(lines, lo, hi, opts, msgs, off, shadows=()):
         ident = m[4] + ':' + key + ':' + (m[6] or '0')
         addr_of.setdefault(int(m[1]), {})[ident] = m[5]
         pres.setdefault((int(m[1]), alpha_bin(m[2])), []).append((ident, rec))
+    # Mobys the row names as restarted (restart=, interp keys): one tick K
+    # draws and tick K-1 does not belongs to tick K-1's set.
+    restart_keys = {k.lower().removeprefix('0x') for k in opts['restart'].split(',')} if 'restart' in opts else set()
     fails = 0
     counts = dict(intervals=0, held=0, deferred=0, reused=0, held_drawn=0, lerped=0,
-                  shd_deferred=0, early=0, shd_early=0)
+                  shd_deferred=0, early=0, shd_early=0, restarted=0)
     dmax_ghost = dmax_pair = 0.0
     deferred_at = {}
     for v in range(lo + off, hi + off + 1, 2):
@@ -274,7 +277,9 @@ def check_moby(lines, lo, hi, opts, msgs, off, shadows=()):
         counts['intervals'] += 1
         held = set(r0) - set(r1)
         counts['held'] += len(held)
-        spawned = set(r1) - set(r0)
+        restarted = {k for k in set(r1) - set(r0) if k.split(':')[1] in restart_keys}
+        counts['restarted'] += len(restarted)
+        spawned = set(r1) - set(r0) - restarted
         counts['deferred'] += len(spawned)
         counts['shd_deferred'] += sum(1 for k in spawned if k.startswith('SHD:'))
         deferred_at[v] = {addr_of[v].get(k, k.split(':')[1]) for k in spawned}
@@ -286,12 +291,19 @@ def check_moby(lines, lo, hi, opts, msgs, off, shadows=()):
             early = set(got) & spawned
             counts['early'] += len(early)
             counts['shd_early'] += sum(1 for k in early if k.startswith('SHD:'))
-            if set(got) != set(r0):
+            want = set(r0) | restarted
+            if set(got) != want:
                 msgs.append(f'  vbl {v} a={a}: membership differs from tick K-1: '
-                            f'{len(set(got) - set(r0))} drawn not in it, {len(set(r0) - set(got))} of it not drawn')
+                            f'{len(set(got) - want)} drawn not in it, {len(want - set(got))} of it not drawn'
+                            + (f' ({len(restarted - set(got))} restarted)' if restarted - set(got) else ''))
                 fails += 1
             bad = 0
             for m, g in got.items():
+                if m in restarted:
+                    # No pair: the restarted record shows its tick K state.
+                    if g['w'] != r1[m]['w'] or g['n'] != r1[m]['n']:
+                        bad += 1
+                    continue
                 if m not in r0:
                     continue
                 if m in held:
@@ -349,7 +361,8 @@ def main():
     if worst:
         msgs.append(f'  identity leg: alpha 1 differs from canonical in {worst} px')
         fails += 1
-    floors = {'held': 1, 'deferred': 1, 'reused': 1, 'shadowed': 0, 'shd_deferred': 0}
+    floors = {'held': 1, 'deferred': 1, 'reused': 1, 'shadowed': 0, 'shd_deferred': 0,
+              'restarted': len(opts['restart'].split(',')) if 'restart' in opts else 0}
     vac = [k for k, d in floors.items() if k in counts and counts[k] < int(opts.get(k, d))]
     verdict = 'FAIL' if fails else ('VACUOUS' if vac or counts['intervals'] == 0 else 'PASS')
     for line in msgs:

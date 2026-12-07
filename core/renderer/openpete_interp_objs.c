@@ -299,6 +299,7 @@ static void entry_spawn(openpete_interp_obj_t* e, uint32_t key) {
     e->have_prev2   = 0;
     e->prev_unshown = 0;
     e->prev_serial_off = 0;
+    e->curr_restart = 0;
     e->prev_ns      = 0;
     e->prev_seen_ns = 0;
     e->curr_ns      = objs_tick_stamp();
@@ -324,6 +325,7 @@ static void entry_roll(openpete_interp_obj_t* e) {
     e->prev_serial_off = e->curr_serial_off;
     e->prev_ns      = e->curr_ns;
     e->prev_seen_ns = e->curr_seen_ns;
+    e->curr_restart = 0;
     e->curr_ns      = objs_tick_stamp();
 }
 
@@ -398,7 +400,11 @@ int openpete_interp_objs_capture_serial(uint32_t key, const void* data, uint32_t
         e->curr_seen_ns = objs_tick_stamp();
         return 0;                     /* unchanged - keep prev/curr + their roll timestamps */
     } else if (shown && (e->curr_gated || (!e->have_prev && e->curr_unshown))) {
+        /* The same record under the same allocation serial restarts; with the
+         * respawn path off, a changed serial is still a new allocation. */
+        const uint8_t restart = !entry_serial_changed(e, data, serial_off);
         entry_unshown_replace(e);
+        e->curr_restart = restart;
         replaced = 1;
     } else {
         entry_roll(e);
@@ -566,6 +572,10 @@ unsigned long openpete_interp_objs_evicted_dropped(void) { return s_ev_dropped; 
 
 int openpete_interp_objs_spawned_last_tick(const openpete_interp_obj_t* o) {
     return o && !o->have_prev && s_tick_prev_ns != 0 && o->curr_ns > s_tick_prev_ns;
+}
+
+int openpete_interp_objs_allocated_last_tick(const openpete_interp_obj_t* o) {
+    return openpete_interp_objs_spawned_last_tick(o) && !o->curr_restart;
 }
 
 op_time_t openpete_interp_identity_present_ns(void) {

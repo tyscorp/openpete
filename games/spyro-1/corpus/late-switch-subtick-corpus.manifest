@@ -31,3 +31,11 @@ chest-destruction.bk2 | 1966-1986 | kind=moby cls=0x53 passes=SHD held=1 deferre
 # its interp key, not its address: before alpha 1 the counter shows tick N-1's
 # digit and the new gem is absent.
 level-transition-gems.bk2 | 5148-5152 | kind=moby cls=0x53,0x104,0x105,0x106,0x107,0x108,0x109,0x10a,0x10b,0x10c,0x10d passes=SHD state=c held=1 deferred=1 reused=0 shd_deferred=1
+#
+# High Caves, the dragon Cedric's rescue cutscene: tick 1692 opens it, and two
+# mobys the level loaded at VBL 1584 (keys 8017d478, class 0xc2, and 8017d4d0,
+# class 0xc3) that no tick before drew are drawn under the cutscene camera
+# (the regular pass and the reveal pass SP).
+# Their slots keep their allocation serials, so they are restarts, not
+# spawns: the present before alpha 1 draws them at their tick 1692 state.
+dragon-rescue-corpus.manifest:high_caves-cedric-143 | 1692-1692 | kind=moby cls=0xc2,0xc3 passes=REG,SP,SIM,SHD restart=8017d478,8017d4d0 held=0 deferred=0 reused=0

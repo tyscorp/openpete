@@ -614,6 +614,22 @@ if(OPENPETE_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/CMake
         TIMEOUT 900
         SKIP_RETURN_CODE 64
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    # Sub-tick record membership (tests/harness/check_late_switch_subtick.sh):
+    # a present before alpha 1 draws tick K-1's moby and particle sets, a
+    # spawn of tick K is absent, a freed record holds its K-1 state, and a
+    # record restarted under its unchanged key and slot serial still draws.
+    # One row per game with a corpus manifest. Exit 64 = no binary or disc.
+    foreach(_lsgame spyro-1 spyro-2)
+        add_test(NAME late_switch_subtick_${_lsgame}
+                 COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/harness/check_late_switch_subtick.sh
+                         --game ${_lsgame})
+        set_tests_properties(late_switch_subtick_${_lsgame} PROPERTIES
+            LABELS "slow;presentation;late_switch"
+            RESOURCE_LOCK openpete_game
+            TIMEOUT 2400
+            SKIP_RETURN_CODE 64
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    endforeach()
 
     # Native moby face-decode cache: on Spyro 1 artisans, Spyro 2 glimmer and
     # Spyro 3 sunrise_spring, OPENPETE_FCACHE_CHECK=1 rewrites each faceblock's

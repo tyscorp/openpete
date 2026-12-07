@@ -69,6 +69,8 @@ typedef struct {
     uint8_t  curr_unshown;  /* 1 iff no tick that captured curr's state showed the record */
     uint8_t  prev_unshown;  /* curr_unshown of the state prev holds, copied when curr rolls into prev */
     uint8_t  curr_gated;    /* 1 iff the latest capture was OPENPETE_INTERP_OBJ_GATED */
+    uint8_t  curr_restart;  /* 1 iff curr restarted the tracked record (its first shown state replaced an
+                             * unshown or gated curr) under an unchanged key and allocation serial */
     uint16_t blob_len;   /* valid bytes in prev/curr/prev2 (<= the registered size) */
     uint16_t curr_serial_off;  /* offset of the serial word the capture declared in curr, 0 = none */
     uint16_t prev_serial_off;  /* curr_serial_off of the state prev holds, copied when curr rolls into prev */
@@ -301,6 +303,17 @@ unsigned long openpete_interp_objs_evicted_dropped(void);
  * @param o The entry; NULL yields 0.
  * @return 1 when the object is new in the newest tick, else 0. */
 int openpete_interp_objs_spawned_last_tick(const openpete_interp_obj_t* o);
+
+/** @brief Whether a tracked object's record was allocated in the newest capture tick.
+ *
+ * openpete_interp_objs_spawned_last_tick less a restart (curr_restart): the
+ * entry is new under its key, or its key's allocation serial changed (a
+ * reused slot). A record the previous capture tick already held under the
+ * same key and serial, whose first shown state replaced curr in the newest
+ * tick, is not allocated there.
+ * @param o The entry; NULL yields 0.
+ * @return 1 when the record is a new allocation of the newest tick, else 0. */
+int openpete_interp_objs_allocated_last_tick(const openpete_interp_obj_t* o);
 
 /** @brief Return the present-clock instant at which every per-object consumer has reached its curr state.
  *

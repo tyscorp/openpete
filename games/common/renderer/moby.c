@@ -4239,7 +4239,7 @@ static int append_revealed_regular(CPUState* cpu) OP_REQUIRES(sim) {
  * (moby_record_prev_pose). The record carries no live record address, takes
  * the specular face treatment when the moby is shiny, and enters the fade
  * snapshot. A late present (moby_native_late_spawned) emits nothing for a
- * moby new in tick N's capture, whose ZSF4 then reads the near tier 1024.
+ * moby allocated in tick N, whose ZSF4 then reads the near tier 1024.
  * @param cpu The guest CPU state, read only.
  * @param m The Moby address.
  * @param f The moby's record fields under the pass's camera.
@@ -17037,8 +17037,8 @@ static int shaded_late_ghosts(CPUState* cpu, const shaded_view* V, proj_xy* out,
  * a0 is then empty, so the game always skips it: the dormant gems inside a
  * spawner, such as cliff-town's cauldron gems until the cauldron is flamed),
  * and, for a 3D moby outside extended LOD, a position outside the draw's
- * distance band (shaded_band_cull). On a late present a moby that first
- * appeared in tick N's capture is left out (moby_native_late_spawned) and the
+ * distance band (shaded_band_cull). On a late present a moby allocated in
+ * tick N is left out (moby_native_late_spawned) and the
  * mobys tick N despawned are projected after the list at their tick N-1
  * state (shaded_late_ghosts). Each moby projects through
  * shaded_project_moby. Refreshes the directional light (s_shL, D_800770C8
@@ -20334,12 +20334,15 @@ static void moby_late_end(void) {
 
 int moby_native_late_active(void) { return s_late && !s_rec_ref_prev; }
 
-/** @brief Whether @p moby's interp entry first appeared in tick N's capture: a spawn, or a record the store restarted as one.
+/** @brief Whether @p moby's record was allocated in tick N: its interp key is new, or its slot's allocation serial changed.
  *
+ * A record tick N-1 held under the same key and serial that the store
+ * restarted (its first shown state after an undrawn or gated one) is not a
+ * spawn: tick N-1's set holds it, and the present draws it at its curr state.
  * @param moby The Moby address.
- * @return 1 when it did, else 0. */
+ * @return 1 when it was, else 0. */
 static int moby_spawned_in_newest_capture(uint32_t moby) {
-    return moby >= 0x80000000u && openpete_interp_objs_spawned_last_tick(moby_interp_find(moby));
+    return moby >= 0x80000000u && openpete_interp_objs_allocated_last_tick(moby_interp_find(moby));
 }
 
 int moby_native_late_spawned(uint32_t moby) OP_REQUIRES(sim) {
