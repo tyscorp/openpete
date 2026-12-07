@@ -7,7 +7,9 @@
 # the window and one dry (the same four deliveries counted and taken). Pass:
 # the dry leg passes the oracle against the stock golden; the hold leg's
 # oracle run diverges in no region and fails only on the anchor record after
-# the flush, with openpete ahead of the reference by exactly D VBLs (the
+# the flush, as the one VBL event the row's ratchet list does not hold
+# (hard fail ratchet-vbl, or vbl-delta, at the first vbl-delta mismatch) and
+# no GTE or burst ratchet failure, with openpete ahead of the reference by exactly D VBLs (the
 # held VBLs the schedule does not place); the hold leg holds 4, flushes once, leaves D = 3 after the flush; each
 # leg's in-binary hold window check passes (device VBL count advanced by 4,
 # drive-head time at that count, openpete_vbl +1 held or +4 dry); the drive
@@ -87,18 +89,28 @@ if want hold-on; then
         leaf_runs=$((leaf_runs + ${r:-0})); leaf_bad=$((leaf_bad + ${b:-0}))
     done
     leaf_cd=$(field "$h" 's/.*leaf check row countdown: \([0-9]*\) runs.*/\1/p')
-    # The hold leg's oracle: no region diverges, one hard fail, a vbl-delta
-    # whose openpete-minus-reference VBL count equals D.
+    # The hold leg's oracle: no region diverges and one VBL event fails it,
+    # at the first vbl-delta mismatch, with openpete ahead of the reference
+    # by D VBLs. The oracle arms the VBL ratchet, which latches that record
+    # as `ratchet-vbl` before the exact policy's `vbl-delta`; either reason
+    # is the hold's divergence. The ratchet stays armed so a GTE event or a
+    # gameplay burst the row's list does not hold still fails the leg.
     nonneutral=$(field "$h" 's/.*first_non_neutral_div=\([a-z0-9]*\).*/\1/p')
     hard=$(grep -c 'psxtrace:   hard fail:' "$h")
-    hard_vd=$(grep -c 'psxtrace:   hard fail: vbl-delta' "$h")
+    hard_why=$(field "$h" 's/.*psxtrace:   hard fail: \([a-z-]*\) at frame=.*/\1/p')
+    hard_rec=$(field "$h" 's/.*psxtrace:   hard fail: [a-z-]* at frame=\([0-9]*\) .*/\1/p')
+    vbl_new=$(grep -c 'psxtrace: vbl event: record [0-9]* .* NOT IN RATCHET' "$h")
+    other_new=$(grep -cE 'psxtrace: ratchet-(gte|burst): record' "$h")
+    vd_rec=$(field "$h" 's/.*first vbl-delta mismatch: record \([0-9]*\) .*/\1/p')
     vd_ref=$(field "$h" 's/.*first vbl-delta mismatch: record [0-9]* reference \([0-9]*\) openpete [0-9]*.*/\1/p')
     vd_op=$(field "$h" 's/.*first vbl-delta mismatch: record [0-9]* reference [0-9]* openpete \([0-9]*\).*/\1/p')
     vd_ahead=$(( ${vd_op:-0} - ${vd_ref:-0} ))
     oracle_ok=0
     [[ ${orc_of[dry]} -eq 0 && ${orc_of[hold]} -eq 2 && "$nonneutral" == none && $hard -eq 1 &&
-       $hard_vd -eq 1 && -n "$vd_op" && "$vd_ahead" == "${dval:-x}" ]] && oracle_ok=1
-    nums="oracle(dry)=rc${orc_of[dry]} oracle(hold)=rc${orc_of[hold]} non-neutral=${nonneutral:-?} hard=$hard vbl-delta ahead=$vd_ahead held=${held:-0} dry=${dry:-0} flushes=${flushes:-?} D=${dval:-?} check(hold)=${chk_h:-none} check(dry)=${chk_d:-none} leaf runs=$leaf_runs countdown=${leaf_cd:-0} writes=$leaf_bad head(hold)=[${head_h:-none}] head(dry)=[${head_d:-none}]"
+       ( "$hard_why" == ratchet-vbl || "$hard_why" == vbl-delta ) && -n "$vd_rec" &&
+       "$hard_rec" == "$vd_rec" && $vbl_new -eq 1 && $other_new -eq 0 &&
+       -n "$vd_op" && "$vd_ahead" == "${dval:-x}" ]] && oracle_ok=1
+    nums="oracle(dry)=rc${orc_of[dry]} oracle(hold)=rc${orc_of[hold]} non-neutral=${nonneutral:-?} hard=$hard (${hard_why:-none}@${hard_rec:-?}) vbl events new=$vbl_new other ratchet=$other_new vbl-delta@${vd_rec:-?} ahead=$vd_ahead held=${held:-0} dry=${dry:-0} flushes=${flushes:-?} D=${dval:-?} check(hold)=${chk_h:-none} check(dry)=${chk_d:-none} leaf runs=$leaf_runs countdown=${leaf_cd:-0} writes=$leaf_bad head(hold)=[${head_h:-none}] head(dry)=[${head_d:-none}]"
     if [[ $oracle_ok -eq 1 && "${held:-0}" == 4 && "${dry:-0}" == 4 && "${flushes:-}" == 1 && "${dval:-}" == 3 &&
           "$chk_h" == PASS && "$chk_d" == PASS && $leaf_runs -gt 0 && "${leaf_cd:-0}" -gt 0 &&
           $leaf_bad -eq 0 && -n "$head_h" && "$head_h" == "$head_d" ]]; then

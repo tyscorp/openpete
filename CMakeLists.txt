@@ -884,7 +884,8 @@ if(OPENPETE_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/CMake
     # VBL delivery hold on the schedule: two Spyro 2 full-20k oracle runs
     # under OPENPETE_VBL_HOLD=charge:6000:4 (held and dry); the dry leg
     # passes the oracle, the hold leg diverges in no region and fails only
-    # on a vbl-delta of D VBLs, holds 4 and flushes once with D = 3, both
+    # on one unlisted VBL event of D VBLs (ratchet-vbl), holds 4 and flushes
+    # once with D = 3, both
     # in-binary window checks pass, the drive head matches across legs, and
     # the device-row leaf check ran with no guest write. held=0 is VACUOUS
     # and fails (exit 2). The cadence row reaches no corpus input and is

@@ -415,7 +415,7 @@ if not opw or not refw:
     vacuous.append('a side wrote no sector')
 if clock == '1':
     c = re.findall(r'psxtrace: clock: vblpos delivered=(\d+)', text)
-    g = re.findall(r'psxtrace: gte: records=\d+ mismatches=\d+ ops_hashed=(\d+)', text)
+    g = re.findall(r'psxtrace: gte: records=\d+ .*?\bops_hashed=(\d+)', text)
     deliv, ops = (int(c[-1]) if c else 0), (int(g[-1]) if g else 0)
     head += ' vblpos_delivered=%d gte_ops=%d' % (deliv, ops)
     if deliv == 0:
@@ -487,7 +487,7 @@ op = [r.split() for r in open(cw) if r[:2] == 'C ' and r.split()[3] == '0']
 ref = [r.split() for r in open(ref_cw) if r[:2] == 'C ' and r.split()[3] == '0']
 opw, refw = {int(r[5]) for r in op if r[4] == '4'}, {int(r[5]) for r in ref if r[4] == '57'}
 c = re.findall(r'psxtrace: clock: vblpos delivered=(\d+)', text)
-g = re.findall(r'psxtrace: gte: records=\d+ mismatches=\d+ ops_hashed=(\d+)', text)
+g = re.findall(r'psxtrace: gte: records=\d+ .*?\bops_hashed=(\d+)', text)
 deliv, ops = (int(c[-1]) if c else 0), (int(g[-1]) if g else 0)
 ka, kb, sa, sb = kept(a), kept(b), save_frames(a), save_frames(b)
 head = ('[card-boot] row=%s game=%s records=%d verifier=%s hard_failed=%d hash_mismatches=%d '
