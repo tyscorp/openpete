@@ -78,10 +78,15 @@ static char* capture_end(void) {
 #endif
 }
 
-/** @brief Count the `Validation Error` messages in captured text and print the first. */
+/** @brief Count the error-severity validation messages in captured text and print the first.
+ *
+ * The renderer's messenger logs each as `validation: error [<id>] <text>`,
+ * the severity the layer reported; the text names it only on older layers.
+ * @param txt Captured stderr, or NULL.
+ * @return The number of error messages. */
 static int count_errors(const char* txt) {
     int n = 0;
-    for (const char* p = txt; p && (p = strstr(p, "Validation Error")) != NULL; p++) {
+    for (const char* p = txt; p && (p = strstr(p, "validation: error [")) != NULL; p++) {
         if (n++ == 0) {
             const char* nl = strchr(p, '\n');
             printf("  first: %.*s\n", nl ? (int)(nl - p) : 300, p);

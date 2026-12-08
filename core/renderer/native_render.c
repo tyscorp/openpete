@@ -28663,6 +28663,9 @@ void openpete_native_render_shutdown(void)
     s_mat_ubo = NULL;
     rhi_destroy_ubo(s_nr.dev, s_chain_ubo);
     s_chain_ubo = NULL;
+    rhi_destroy_ubo(s_nr.dev, s_snap_ssbo);
+    s_snap_ssbo = NULL;
+    s_snap_stages = 0;
     if (s_pfx_prev) { rhi_destroy_texture(s_nr.dev, s_pfx_prev); s_pfx_prev = NULL; }
     late_shutdown();
     nr_pipe_log_report();

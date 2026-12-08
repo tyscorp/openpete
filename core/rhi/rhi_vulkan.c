@@ -1232,9 +1232,15 @@ struct rhi_texture {
 
 /** @brief Debug-utils messenger callback that logs warning and error messages from the validation layer.
  *
+ * Each message is one line, `validation: <error|warning> [<id>] <text>`,
+ * with the severity from @p sev and the id from pMessageIdName ("-" when
+ * the layer gives none). The severity word is the classification a reader
+ * matches on: the message text carries a "Validation Error" prefix only on
+ * older layers, and from SDK 1.3.2xx on it names neither the severity nor
+ * the VUID.
  * @param sev Message severity; only WARNING and ERROR are logged.
  * @param type Message type (unused).
- * @param data Callback data carrying the message text.
+ * @param data Callback data carrying the message id and text.
  * @param ud User data (unused).
  * @return VK_FALSE, so the call that triggered the message is not aborted. */
 static VKAPI_ATTR VkBool32 VKAPI_CALL
@@ -1245,7 +1251,11 @@ debug_cb(VkDebugUtilsMessageSeverityFlagBitsEXT sev,
     (void)type; (void)ud;
     if (sev & (VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
                VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)) {
-        RHI_LOG("validation: %s\n", data->pMessage);
+        const char *id = data->pMessageIdName && *data->pMessageIdName
+                       ? data->pMessageIdName : "-";
+        RHI_LOG("validation: %s [%s] %s\n",
+                (sev & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) ? "error" : "warning",
+                id, data->pMessage ? data->pMessage : "");
     }
     return VK_FALSE;
 }

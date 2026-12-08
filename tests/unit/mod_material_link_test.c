@@ -28,7 +28,7 @@
  * eight shuffles) gives byte-identical text and SPIR-V and the same case
  * per member. With --vk the module's pipelines are created on a headless
  * device under the Khronos validation layer (mod_material_link_vk.c), and
- * any `Validation Error` fails the run.
+ * any error-severity validation message fails the run.
  *
  * Usage: mod_material_link_test <sdk-dir> <spirv-val|""> [--vk]
  *          [--expect-linkable] [--expect-unlinkable <label>]... [--census <mods-dir>]...

@@ -1881,7 +1881,7 @@ if(OPENPETE_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/CMake
     # Vulkan validation errors on the boot-to-level path. One headless run per
     # game under --renderer vk with VK_LAYER_KHRONOS_validation loaded, from
     # boot through --skip-to-level to a native screenshot, asserting zero
-    # `Validation Error` lines. API misuse the driver tolerates changes no
+    # error-severity messages. API misuse the driver tolerates changes no
     # pixel and no gameplay byte, so neither the presentation golden nor the
     # oracle can see it. Skips when the binary or the disc is missing; fails as
     # vacuous when the layer did not load or the render path drew nothing.

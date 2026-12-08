@@ -25,12 +25,23 @@
 # msgs= counts the layer's messages of every severity, warnings included, and
 # is reported rather than bounded: a run may legitimately draw no warning.
 #
-# Criterion: `Validation Error` lines = 0. Any is a FAIL, with the first three
-# quoted.
+# Criterion: error-severity messages = 0. The engine's messenger logs each
+# message as `[rhi/vk] validation: <error|warning> [<id>] <text>` (debug_cb in
+# core/rhi/rhi_vulkan.c); the severity word is read, never the text, which
+# names the severity only on layers before SDK 1.3.2xx. Any error is a FAIL,
+# with the first three quoted.
+#
+# Stale layer: an error whose text is `unknown VkStructureType (N)`, where N
+# is a structure type the renderer defines itself because its pinned Vulkan
+# headers predate the extension (the RHI_ST_* defines in
+# core/rhi/rhi_vulkan.c), says only that the installed layer predates that
+# extension too: a layer that knows the type checks the structure instead.
+# Such an error is counted as stale= and reported, not as an error; every
+# other error, an unknown type outside that list included, still fails.
 #
 # Verdict line per game:
 #   [vk-validation] game=<g> level=<l> vbl=<n> layer=on|off msgs=<n>
-#                   errors=<n> verdict=PASS|FAIL|VACUOUS
+#                   errors=<n> stale=<n> verdict=PASS|FAIL|VACUOUS
 #
 # Usage: tests/harness/check_vk_validation.sh [--game SLUG] [--build-dir=DIR]
 # Exit 0 PASS, 1 FAIL, 3 VACUOUS, 64 SKIP (binary or disc missing).
@@ -66,11 +77,15 @@ OUT="${PG_BUILD_DIR:-build/linux-release}/vk-validation/$GAME"
 mkdir -p "$OUT"
 LOG="$OUT/$GAME.log"
 SHOT="$OUT/boot__$VBL-vk.png"
+rm -f "${OUT:?}/errors.txt"
 
 # pg_capture deletes the log and the named output before the run and asserts
 # the output after it, so a stale screenshot cannot stand in for this run's
 #.
 PG_CAPTURE_TIMEOUT=600
+# The engine loads the layer only on request (want_validation_layer in
+# core/rhi/rhi_vulkan.c); without this every run reads layer=off.
+PG_CAPTURE_ENV=(OPENPETE_VK_VALIDATION=1)
 rc=0
 pg_capture "$LOG" "$SHOT" -- \
     --renderer vk --mute 1 --aspect 4:3 --lod original \
@@ -86,9 +101,19 @@ fi
 layer=off
 grep -q '^\[rhi/vk\] validation layer enabled' "$LOG" && layer=on
 msgs=$(grep -c '^\[rhi/vk\] validation: ' "$LOG")
-errors=$(grep -c 'Validation Error' "$LOG")
+ERR_LINES="$OUT/errors.txt"
+grep '^\[rhi/vk\] validation: error ' "$LOG" >"$ERR_LINES"
+own_types="$(sed -nE 's/^#define RHI_ST_[A-Z0-9_]+ +\(\(VkStructureType\)([0-9]+)\).*/\1/p' \
+    core/rhi/rhi_vulkan.c | paste -sd'|')"
+stale=0
+if [[ -n "$own_types" ]]; then
+    stale=$(grep -cE "unknown VkStructureType \(($own_types)\)" "$ERR_LINES")
+    grep -vE "unknown VkStructureType \(($own_types)\)" "$ERR_LINES" >"$ERR_LINES.tmp"
+    mv "$ERR_LINES.tmp" "$ERR_LINES"
+fi
+errors=$(wc -l <"$ERR_LINES")
 
-head="[vk-validation] game=$GAME level=$LEVEL vbl=$VBL layer=$layer msgs=$msgs errors=$errors"
+head="[vk-validation] game=$GAME level=$LEVEL vbl=$VBL layer=$layer msgs=$msgs errors=$errors stale=$stale"
 
 if [[ "$layer" != on ]]; then
     echo "$head verdict=VACUOUS: the validation layer did not load, so no build can fail this check"
@@ -101,8 +126,9 @@ if [[ ! -f "$SHOT" ]]; then
 fi
 
 echo "$head verdict=$( ((errors)) && echo FAIL || echo PASS)"
+((stale)) && echo "[vk-validation]   stale=$stale: the installed layer predates an extension the renderer chains (unknown VkStructureType)"
 if ((errors)); then
-    grep 'Validation Error' "$LOG" | head -3 | sed 's/^/[vk-validation]   /'
+    head -3 "$ERR_LINES" | cut -c1-600 | sed 's/^/[vk-validation]   /'
     echo "[vk-validation]   full log: $LOG"
     exit 1
 fi
