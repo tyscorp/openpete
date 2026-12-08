@@ -604,9 +604,14 @@ const game_layout_t spyro3_game_layout = {
 
         /* Class 170 (0xAA): the air bubble around Sparx under water, a
          * 9-vertex additive disc the game turns to face the camera and draws
-         * after Sparx (world bucket 11 against his 14-15). */
-        .sphere_shell   = { { 0xAAu, S3_GAME_MODEL_STATES } },
-        .sphere_shell_n = 1,
+         * after Sparx (world bucket 11 against his 14-15). Class 681
+         * (0x2A9): Starfish Reef's air bubble, the same 9-vertex disc
+         * (half side 128, scale byte 0), which the level overlay spawns
+         * around its parent moby with size byte 5 or 8
+         * (func_level_38_8007A418, func_level_38_8007C10C). */
+        .sphere_shell   = { { 0xAAu, S3_GAME_MODEL_STATES },
+                            { 0x2A9u, S3_GAME_MODEL_STATES } },
+        .sphere_shell_n = 2,
 
         .hook_cull          = F_MOBY_CULL,
         .hook_draw_regular  = F_MOBY_DRAW_ANIM,
