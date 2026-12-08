@@ -8,8 +8,8 @@
 # hand, one screenshot at a time, and that is exactly how two real bugs
 # got through - a texturedness filter that silently skipped the whole LP
 # terrain tier, and per-instance material slots that were dead before
-# they were stamped. Both were invisible to check_mods and check_native_
-# visual, because neither runs a mod material at all.
+# they were stamped. Both were invisible to check_mods and the
+# presentation golden, because neither runs a mod material at all.
 #
 # The last rung is the one with teeth: a refine material whose callback
 # returns a DIFFERENT block per instance must repaint exactly what the

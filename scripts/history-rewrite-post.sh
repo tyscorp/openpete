@@ -7,8 +7,7 @@
 # fresh clone of the rewritten repository:
 #   manifests  every reference manifest at HEAD (tests/golden/<game>/presentation/
 #              blessed.tsv, tests/golden/spyro-1/dragons/blessed.tsv, and where
-#              present presentation/pre-migration.tsv and
-#              games/spyro-1/native-tick-corpus.manifest): each row's
+#              present presentation/pre-migration.tsv): each row's
 #              `revision` goes through the commit map. A revision the map
 #              carries becomes its image with origin `mapped`; an all-zero
 #              image (a commit the rewrite dropped) refuses the run; a
@@ -55,8 +54,8 @@ say "repo $repo; HEAD $(git rev-parse HEAD); map $map ($(($(wc -l <"$map")-1)) e
 
 # ---- manifests ------------------------------------------------------------
 manifests=()
-while IFS= read -r m; do manifests+=("$m"); done < <(git ls-tree -r --name-only HEAD -- tests/golden games/spyro-1 \
-  | grep -E '^tests/golden/[^/]+/presentation/(blessed|pre-migration)\.tsv$|^tests/golden/spyro-1/dragons/blessed\.tsv$|^games/spyro-1/native-tick-corpus\.manifest$')
+while IFS= read -r m; do manifests+=("$m"); done < <(git ls-tree -r --name-only HEAD -- tests/golden \
+  | grep -E '^tests/golden/[^/]+/presentation/(blessed|pre-migration)\.tsv$|^tests/golden/spyro-1/dragons/blessed\.tsv$')
 say "== manifests: ${#manifests[@]} at HEAD"
 for m in "${manifests[@]}"; do
   if ! git diff --quiet HEAD -- "$m"; then say "REFUSED: $m differs from HEAD in the worktree"; exit 2; fi

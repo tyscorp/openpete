@@ -513,7 +513,7 @@ if(OPENPETE_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/CMake
     # not), plus refine-vs-declarative equivalence - including the
     # many-distinct-outcome case, which is the shape that caught
     # per-instance slots being stamped after their intern table was reset.
-    # Neither check_mods nor native_visual_regression runs a mod material
+    # Neither check_mods nor the presentation golden runs a mod material
     # at all, so this is the only gate that exercises the selector seam.
     # Slow (a dozen headless sessions); `ctest -L mods` or the script.
     add_test(NAME mod_channel_selectors
@@ -1289,8 +1289,8 @@ if(OPENPETE_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/CMake
         LABELS "fence"
         SKIP_RETURN_CODE 64)
 
-    # The image-side gates below (native_visual_regression, the presentation
-    # golden rows and the dragon tier) are defined over the pinned capture
+    # The image-side gates below (the presentation golden rows and the
+    # dragon tier) are defined over the pinned capture
     # image (tests/harness/linux-capture.Dockerfile). Run from a host build
     # tree, each re-enters itself through scripts/golden-capture-container.sh, which
     # rebuilds this source tree with the image's toolchain into
@@ -1300,27 +1300,6 @@ if(OPENPETE_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/CMake
     # carry RUN_SERIAL (the wrapper's lock on it also covers a manual run
     # beside ctest), and each timeout includes the in-image build (~4 min
     # from fresh at nproc 16; priced at 10 min).
-
-    # Native renderer visual-regression gate. Renders the native `-vk`
-    # frame headless through the software rasterizer (surfaceless Vulkan, no
-    # GPU, no display) at seven attract-demo draw-ticks and compares each
-    # tile's verdict digest against its row of
-    # games/spyro-1/native-tick-corpus.manifest; the capture is
-    # byte-deterministic, so the compare is exact. See
-    # tests/golden/spyro-1/native-vk/README.md.
-    add_test(NAME native_visual_regression
-             COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/harness/check_native_visual.sh
-                     --build-dir=${CMAKE_BINARY_DIR})
-    set_tests_properties(native_visual_regression PROPERTIES
-        LABELS "slow;visual"
-        RESOURCE_LOCK openpete_game
-        RUN_SERIAL TRUE
-        # Headroom over the game's own --max-runtime-seconds 600 so the
-        # in-loop self-limit always fires first (equal timeouts raced, and a
-        # hung game loop can't fire its own limit), plus the in-image build.
-        TIMEOUT 1500
-        SKIP_RETURN_CODE 64
-        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
     # Presentation-golden image gate (the image-side counterpart to the psx
     # oracle). Captures the native -vk corpus (canonical tick-keyed +

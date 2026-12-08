@@ -198,6 +198,23 @@ intro-cutpath-block-switch|4246|2||4250,4252,4254|--skip-to-cutscene intro
 # screen space in place on state 1 -> 2 (a placement); a distance bound held
 # or lerped it on the sub-tick view. Blessed pre-fix.
 attract-collect-hud-jump|13058|2||13060,13061,13062,13063,13064
+# attract-scene-*: the attract demo at seven draw-ticks, each row keyed at the
+# VBL that presents its tick (tick 1001 = VBL 2001, 2194 = 4000, 2694 = 5000,
+# 4888 = 9001, 7581 = 14000, 9775 = 18001, 10275 = 19001). Plain boot, no bk2.
+# Tick 1001: the title screen, logo and PRESS START over the mountains.
+attract-scene-title|2001|2||2001
+# Tick 2194: a grass level inside castle walls, two robed gnorcs ahead.
+attract-scene-grass|4000|2||4000
+# Tick 2694: the same grass level beside a stone arch, a gnorc up close.
+attract-scene-grass-arch|5000|2||5000
+# Tick 4888: a sunset canyon, a red armoured gnorc and a blue gem at Spyro.
+attract-scene-canyon|9001|2||9001
+# Tick 7581: a flight over water under a stone bridge, blue dusk cliffs.
+attract-scene-flight|14000|2||14000
+# Tick 9775: a dark-green cave hall on a checkered floor, a sparkle trail.
+attract-scene-cave|18001|2||18001
+# Tick 10275: the cave hall's teal water walls and a dragon statue.
+attract-scene-cave-water|19001|2||19001
 # settings-menu: the settings menu (OPENPETE_MENU_DEMO opens it at boot)
 # drawn into the capture by --screenshot-overlays, over Artisans. Its rows
 # are the menu's row table; the SETTINGS save row's removal diverges it.

@@ -14,10 +14,9 @@ reads as a size change.
 
 Manifests (reference manifests): tests/golden/<game>/presentation/blessed.tsv
 per game, the dragon-rescue tier's tests/golden/spyro-1/dragons/blessed.tsv,
-and, where present, tests/golden/<game>/presentation/pre-migration.tsv and
-games/spyro-1/native-tick-corpus.manifest. Each opens with `# key: value`
-header lines (digest rule, mode, sizes, capture environment, disc hashes),
-then the column line
+and, where present, tests/golden/<game>/presentation/pre-migration.tsv. Each
+opens with `# key: value` header lines (digest rule, mode, sizes, capture
+environment, disc hashes), then the column line
 
     tile  digest  revision  recomp_input  generated_tree  origin
 
@@ -147,10 +146,7 @@ except ModuleNotFoundError:
     sys.exit(1)
 
 GAMES = ("spyro-1", "spyro-2", "spyro-3")
-TIERS = {"presentation": GAMES, "dragons": ("spyro-1",),
-         "native-vk": ("spyro-1",)}
-# The native-tick tier's manifest sits beside its corpus, outside tests/golden.
-NATIVE_TICK_MANIFEST = "games/spyro-1/native-tick-corpus.manifest"
+TIERS = {"presentation": GAMES, "dragons": ("spyro-1",)}
 COLUMNS = ("tile", "digest", "revision", "recomp_input", "generated_tree",
            "origin")
 ORIGINS = ("mapped", "archive-only")
@@ -278,10 +274,7 @@ def tier_dir(game, tier):
 
 
 def manifest_path(game, tier):
-    """Repo-relative blessed.tsv of a game's tier; the native-tick tier's
-    manifest is NATIVE_TICK_MANIFEST."""
-    if tier == "native-vk":
-        return NATIVE_TICK_MANIFEST
+    """Repo-relative blessed.tsv of a game's tier."""
     return tier_dir(game, tier) + "/blessed.tsv"
 
 
@@ -296,9 +289,6 @@ def reference_manifests(game):
     if game in TIERS["dragons"]:
         out.append((manifest_path(game, "dragons"), "dragons",
                     tier_dir(game, "dragons")))
-    if game == "spyro-1":
-        out.append((NATIVE_TICK_MANIFEST, "native-vk",
-                    tier_dir(game, "native-vk")))
     return out
 
 

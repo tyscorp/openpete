@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Fence: no image is committed under tests/golden.
 
-A golden's verdict is a digest manifest (blessed.tsv, or the native-tick
-manifest games/spyro-1/native-tick-corpus.manifest); its tiles are generated
-and live in a per-user store, never in the repository, because committed PNGs
+A golden's verdict is a digest manifest (blessed.tsv); its tiles are
+generated and live in a per-user store, never in the repository, because committed PNGs
 do not delta and grow the history by every promoted tile. The files committed
 under tests/golden are `.tsv` and `.md`. EXCEPTIONS names golden directories
 whose PNGs stay tracked because no recipe reproduces them; it is empty.

@@ -195,12 +195,10 @@ def repeat_account(args, rows, copies, divergent):
     return bad_rows
 
 
-def manifest_tile_dir(game, manifest):
+def manifest_tile_dir(manifest):
     """The directory a manifest's tiles were tracked in before the store
-    held them; the native-tick manifest sits apart from its tiles."""
+    held them: the manifest's own directory."""
     rel = os.path.relpath(os.path.abspath(manifest), pb.repo_root())
-    if rel == pb.NATIVE_TICK_MANIFEST:
-        return pb.tier_dir(game, "native-vk")
     return os.path.dirname(rel)
 
 
@@ -248,7 +246,7 @@ def main():
         print(f"[presentation-diff] FAIL: {err}")
         return 1
     rows = {r["tile"]: r for r in m.rows}
-    tdir = manifest_tile_dir(args.game, args.manifest)
+    tdir = manifest_tile_dir(args.manifest)
     size_set = {s for s in m.header.get("size", "").split(",") if "x" in s}
 
     cand = pb.list_tiles(args.candidate)

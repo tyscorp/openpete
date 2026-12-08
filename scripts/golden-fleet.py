@@ -4053,7 +4053,7 @@ class Coordinator:
             m = self.pb.load_manifest(job.game, job.tier)
             self.rows_cache[job.unit] = (
                 {r["tile"]: r for r in m.rows},
-                self.load_diffmod().manifest_tile_dir(job.game, path),
+                self.load_diffmod().manifest_tile_dir(path),
                 {x for x in m.header.get("size", "").split(",") if "x" in x})
         return self.rows_cache[job.unit]
 
