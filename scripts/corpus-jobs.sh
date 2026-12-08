@@ -8,7 +8,8 @@
 # corpora take ~24 minutes together, which made the presentation golden too
 # expensive to run per change; that cost is scheduling, not work.
 #
-# CORPUS_JOBS caps concurrency (default 3/8 of nproc). The captures render under
+# CORPUS_JOBS caps concurrency (default 3/8 of nproc, lowered to the legs
+# MemAvailable fits: scripts/lib/corpus_jobs_default.sh). The captures render under
 # software Vulkan, which is ITSELF multithreaded, so the useful ceiling is well
 # below core count - past it the jobs just contend and wall-clock stops
 # improving. CORPUS_JOBS=1 restores strictly serial execution, which is the

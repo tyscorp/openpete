@@ -3,7 +3,8 @@
 # repeated, as a measurement of capture survival under load.
 #
 # The corpus capture forks one game process per leg and caps them at
-# CORPUS_JOBS (default 3/8 of nproc, see scripts/corpus-jobs.sh). Legs have been
+# CORPUS_JOBS (default 3/8 of nproc, lowered to the legs MemAvailable fits; see
+# scripts/lib/corpus_jobs_default.sh). Legs have been
 # lost mid-run on a loaded machine: the process disappears, its tiles are
 # never written, and the only trace is a MISSING row in the diff - a symptom
 # that reads like a corpus-shape error rather than like a killed process, and
@@ -12,7 +13,8 @@
 # sets none (cj_default_jobs, scripts/lib/corpus_jobs_default.sh), the largest
 # count any corpus script presents to the machine on its own, for ROUNDS
 # rounds, and keeps every round's log. An inherited CORPUS_JOBS or
-# LP_NUM_THREADS is dropped, so the row always measures that count. A larger
+# LP_NUM_THREADS is dropped, and CJ_MEMAVAIL_KIB with them, so the row always
+# measures that count. A larger
 # CORPUS_JOBS is a caller's override and outside the row: at nproc on a 16-core,
 # 30 GB host the legs (up to ~4 GB resident each) exhaust memory and the
 # kernel OOM killer ends them with SIGKILL (exit 137).
@@ -79,6 +81,7 @@ pg_manifest_dry_run_exit
 [[ -x "$PG_BIN" && -f "$PG_DISC" ]] ||
     { echo "contention: SKIP (binary or disc missing)"; exit 64; }
 
+unset CJ_MEMAVAIL_KIB
 JOBS="$(cj_default_jobs)"
 unset CORPUS_JOBS LP_NUM_THREADS
 OUT="${PG_BUILD_DIR:-build/linux-release}/contention/$GAME"

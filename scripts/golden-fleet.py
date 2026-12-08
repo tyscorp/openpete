@@ -53,8 +53,9 @@ path.
 preflight: drops a host that is disabled, unreachable, without an engine,
 uncalibrated, running a governor other than the calibrated one, short of
 free space (--need-gib, plus the image size when the image must ship), or
-whose golden lock is held; on the local host the slots are lowered to fit
-2 GiB of MemAvailable per slot, and the host is dropped when none fits.
+whose golden lock is held; each host's slots are lowered to the legs its
+own MemAvailable fits (cj_mem_jobs, scripts/lib/corpus_jobs_default.sh), and
+the host is dropped when none fits.
 Each drop prints its reason. Exit 0 with a usable host, 64 with none.
 
 ship-image: when a host's openpete-linux-capture:fleet Id differs from the
@@ -432,6 +433,10 @@ DEFAULT_FLEET_ROOT = "~/.cache/openpete-fleet"
 CALIBRATION_GAME = "spyro-2"
 GIB_KIB = 1024 * 1024
 MEM_PER_SLOT_KIB = 2 * GIB_KIB
+# The corpus job-count rule (cj_mem_jobs): how many legs a host's MemAvailable
+# fits, its per-leg peak and reserve held there alone.
+CORPUS_JOBS_LIB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib",
+                               "corpus_jobs_default.sh")
 # The local host takes a unit only with one slot's memory left over this
 # reserve for the processes outside the fleet (the desktop, builds, agents).
 LOCAL_MEM_RESERVE_KIB = 4 * GIB_KIB
@@ -1206,6 +1211,24 @@ def waitable(reasons):
 
 # ---- preflight --------------------------------------------------------------
 
+def mem_fit(memavail_kib):
+    """Return how many legs fit memavail_kib of MemAvailable, by cj_mem_jobs in CORPUS_JOBS_LIB.
+
+    The legs run on the host whose /proc/meminfo gave memavail_kib, so a
+    remote host's fit is computed from its own probed value.
+    """
+    cp = subprocess.run(["bash", "-c", 'source "$1" && cj_mem_jobs "$2"', "mem_fit",
+                         CORPUS_JOBS_LIB, str(int(memavail_kib))],
+                        capture_output=True, text=True, check=True)
+    return int(cp.stdout)
+
+
+def mem_fit_text(memavail_kib, fit):
+    """Return the memory term as one phrase: MemAvailable, the legs it fits, the rule that fit them."""
+    return (f"MemAvailable {memavail_kib / GIB_KIB:.1f} GiB fits {fit} leg(s) "
+            f"(cj_mem_jobs, scripts/lib/corpus_jobs_default.sh)")
+
+
 def preflight(hosts, need_bytes=0, require_calibration=True, info=None):
     """Check each host; return [(host, info, reasons, slots)] with reasons empty when usable."""
     engine = local_engine()
@@ -1238,15 +1261,13 @@ def preflight(hosts, need_bytes=0, require_calibration=True, info=None):
             reasons.append(f"free space {free / 2**30:.1f} GiB under {i['root']}, "
                            f"need {need / 2**30:.1f} GiB"
                            + (" (image ships)" if ships else ""))
-        if h.local:
-            fit = int(i.get("memavail_kib") or 0) // MEM_PER_SLOT_KIB
-            if fit < 1:
-                reasons.append(f"MemAvailable {int(i['memavail_kib']) / GIB_KIB:.1f} GiB "
-                               f"under 2 GiB for one slot")
-            elif fit < slots:
-                print(f"[fleet] {h.name}: slots lowered {slots} -> {fit} "
-                      f"(MemAvailable {int(i['memavail_kib']) / GIB_KIB:.1f} GiB, 2 GiB per slot)")
-                slots = fit
+        avail = int(i.get("memavail_kib") or 0)
+        fit = mem_fit(avail)
+        if fit < 1:
+            reasons.append(mem_fit_text(avail, fit))
+        elif fit < slots:
+            print(f"[fleet] {h.name}: slots lowered {slots} -> {fit} ({mem_fit_text(avail, fit)})")
+            slots = fit
         if not h.local and i.get("kill_user_processes") == "true" and i.get("linger") != "yes":
             reasons.append("logind kills an ssh session's processes at logout "
                            "(KillUserProcesses=yes) and lingering is off; run "
@@ -4985,8 +5006,8 @@ class Calibrator(Coordinator):
         kept = [v for v in vals if v <= self.fit.get(hs.name, v)] or [1]
         if kept != vals and not getattr(self, "cap_shown", False):
             self.cap_shown = True
-            print(f"[fleet] {hs.name}: sweep capped at slots {kept[-1]}: MemAvailable fits "
-                  f"{self.fit[hs.name]} slot(s) at 2 GiB each")
+            print(f"[fleet] {hs.name}: sweep capped at slots {kept[-1]}: "
+                  f"{mem_fit_text(int(hs.info.get('memavail_kib') or 0), self.fit[hs.name])}")
         return kept
 
     def prepare_hosts(self, src_bytes):
@@ -5005,11 +5026,10 @@ class Calibrator(Coordinator):
             if reasons:
                 raise FleetError(f"{h.name}: preflight failed", EXIT_SKIP)
             plan = self.plans.get(h.name)
-            fit = int(i.get("memavail_kib") or 0) // MEM_PER_SLOT_KIB
-            if h.local:
-                self.fit[h.name] = fit  # this machine's sweep stops at 2 GiB MemAvailable per slot
-            if h.local and isinstance(plan, int) and fit < plan:
-                raise FleetError(f"{h.name}: MemAvailable fits {fit} slot(s) at 2 GiB each, "
+            avail = int(i.get("memavail_kib") or 0)
+            fit = self.fit[h.name] = mem_fit(avail)
+            if isinstance(plan, int) and fit < plan:
+                raise FleetError(f"{h.name}: {mem_fit_text(avail, fit)}, "
                                  f"under the recorded slots {plan}", EXIT_SKIP)
             hs = HostState(h, i, h.cfg.get("slots", 1), self.run_id)
             if h in self.measure:

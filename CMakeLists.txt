@@ -2121,7 +2121,8 @@ if(OPENPETE_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/CMake
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
     # Capture survival under contention. Runs the presentation golden's own
-    # legs at the corpus's default job count (cj_default_jobs, 3/8 of nproc)
+    # legs at the corpus's default job count (cj_default_jobs: 3/8 of nproc,
+    # lowered to the legs MemAvailable fits)
     # for three rounds and keeps each round's log and MemAvailable minimum.
     # A golden divergence (exit 1) is a rendering verdict and passes here;
     # what fails is a leg that died - an exit outside {0,1}, a MISSING tile,
