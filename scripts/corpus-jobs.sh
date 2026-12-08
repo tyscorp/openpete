@@ -30,7 +30,9 @@
 # variable - the caller's `fail=1` would be set in a subshell and lost. Failures
 # are recorded in a status file instead, and surface from cj_wait.
 
-CORPUS_JOBS="${CORPUS_JOBS:-$(( $(nproc) * 3 / 8 ))}"
+# shellcheck source=scripts/lib/corpus_jobs_default.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/corpus_jobs_default.sh"
+CORPUS_JOBS="${CORPUS_JOBS:-$(cj_default_jobs)}"
 [[ "$CORPUS_JOBS" -lt 1 ]] && CORPUS_JOBS=1
 export LP_NUM_THREADS="${LP_NUM_THREADS:-$(( ($(nproc) + CORPUS_JOBS - 1) / CORPUS_JOBS ))}"
 

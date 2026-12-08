@@ -475,8 +475,12 @@ static int guard_leg(const char* guard, const char* dir, const char* card1, cons
 
 /** @brief The card guard refuses a slot inside the per-user card directory, through a link or `..`, and admits scratch cards.
  *
- * XDG_STATE_HOME points at the case directory, so the per-user card
- * directory is <case>/state/openpete/cards; OPENPETE_CARD_DIR is unset.
+ * XDG_STATE_HOME points at the case directory and the sandbox root is
+ * cleared, so the per-user card directory is <case>/state/openpete/cards
+ * whether or not the test runs under OPENPETE_SANDBOX (a sandbox places the
+ * state base at <root>/state, outside XDG_STATE_HOME); OPENPETE_CARD_DIR is
+ * unset. The case runs in its own child (run_case), so the cleared root
+ * reaches no other case.
  * @return 0 when every verdict holds. */
 static int case_guard(void) {
     char dir[600], state[700], def[760], link[700], up[800], a[700], b[700], c1[800], c2[800];
@@ -492,6 +496,7 @@ static int case_guard(void) {
     if (system(cmd) != 0) { perror("mkdir"); exit(2); }
     setenv("XDG_STATE_HOME", state, 1);
     unsetenv("OPENPETE_CARD_DIR");
+    openpete_paths_set_sandbox(NULL);
     snprintf(c1, sizeof c1, "%s/card1.mcr", link);
     snprintf(c2, sizeof c2, "%s/card2.mcr", def);
     const struct { const char* name; const char* guard; const char* dir; const char* c1; const char* c2; int want; } legs[] = {
