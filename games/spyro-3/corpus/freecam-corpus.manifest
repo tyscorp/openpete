@@ -266,3 +266,6 @@ starfish_reef@sparx-bubble | pos=(18361, 140809, 10453) yaw=919 pitch=-166
 # a sized moby whose cull centre wraps in int16 (cls 0x16c, ~70k away) draws over
 # the cave wall the game paints after it; og hides it
 lost_fleet:2 | pos=(41743, 113040, 18775) yaw=-931 pitch=-16
+# Extended LOD: the shark-mouth acid fall (sector 84, additive HP faces over opaque LP faces) seen from the
+# deck; the game's PVS at this cell omits the wall behind it (sector 90), and the fall turns blue over the sky.
+lost_fleet@acidfall | pos=(92120, 72700, 33000) yaw=1852 pitch=200 | 3700 | OPENPETE_FREECAM_AT_VBL=3500 --bk2 games/spyro-3/bk2/area-dismiss.bk2
