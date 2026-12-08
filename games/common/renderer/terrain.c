@@ -3977,6 +3977,8 @@ typedef struct {
     uint32_t canimPres;          /* ... valid while this equals s_vanim_pres
                                   * (stamped per build by tsc_col_anim_refresh) */
 } tscache_t;
+
+static int tn_sector_see_through(const tscache_t* SC);
 #define TSC_SLOTS 512
 /* Linear-probe window for lookup, placement, and eviction (must agree
  * everywhere a sector's slot is derived from its hash). Sized so a fully
@@ -9804,6 +9806,7 @@ static uint32_t  s_sf_v_n OP_GUARDED_BY(sim);
 static unsigned long s_sf_ticks OP_GUARDED_BY(sim), s_sf_computes OP_GUARDED_BY(sim),
                      s_sf_refreshes OP_GUARDED_BY(sim), s_sf_walks_differ OP_GUARDED_BY(sim),
                      s_sf_added OP_GUARDED_BY(sim), s_sf_unions OP_GUARDED_BY(sim);
+static unsigned long s_sf_seen OP_GUARDED_BY(sim);    /* the sectors sf_admit_seen_through added to U, run total */
 static unsigned long s_sf_water OP_GUARDED_BY(sim);   /* the sectors sf_admit_second_walk added to U, run total */
 static unsigned long s_sf_col OP_GUARDED_BY(sim);     /* the sectors sector_pvs_column added to C', run total */
 static unsigned long s_sf_leaf OP_GUARDED_BY(sim);    /* the sectors sector_pvs_leaf_ring added to C', run total */
@@ -9933,6 +9936,20 @@ static void sf_second_walk_set(CPUState* cpu, uint32_t table, uint32_t n, uint8_
     }
 }
 
+/** @brief Adds each sector of a set to the drawn set U, outside the exempt set (OPENPETE_VIDEO_EXEMPT_SECTORS).
+ * @param set Nonzero per sector to add.
+ * @param n The sector count, at most 256.
+ * @return The sectors U did not already hold. */
+static int sf_u_merge(const uint8_t set[256], uint32_t n) OP_REQUIRES(sim) {
+    int added = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if (!set[i] || s_sf.exempt[i]) continue;
+        added += !s_sf.u[i];
+        s_sf.u[i] = 0xFFu;
+    }
+    return added;
+}
+
 /** @brief Adds every second-walk sector (thdr_second_walk) to the drawn set U.
  *
  * The game's second walk drops a face whose corner-SZ3 sum reaches
@@ -9942,18 +9959,59 @@ static void sf_second_walk_set(CPUState* cpu, uint32_t table, uint32_t n, uint8_
  * position leaves the frustum test and the native draw to decide what of
  * it is drawn. Reads the sector table of the last canonical walk
  * (s_sf_sector_ptr); none recorded admits nothing. A sector of the exempt
- * set (OPENPETE_VIDEO_EXEMPT_SECTORS) is not added.
+ * set is not added (sf_u_merge).
  * @param cpu The guest CPU state, read only.
  * @param n The sector count, at most 256.
  * @return The sectors U did not already hold. */
 static int sf_admit_second_walk(CPUState* cpu, uint32_t n) OP_REQUIRES(sim) {
     uint8_t w[256];
     sf_second_walk_set(cpu, s_sf_sector_ptr, n, w);
+    return sf_u_merge(w, n);
+}
+
+/** @brief Returns the decode-cache entry of sector `i` of the last canonical walk's table, or NULL when the slot is empty or the sector is not cached under its current header.
+ * @param cpu The guest CPU state, read only.
+ * @param i The sector index, below s_sf_sector_n.
+ * @return The entry, or NULL. */
+static const tscache_t* sf_sector_entry(CPUState* cpu, uint32_t i) OP_REQUIRES(sim) {
+    const uint32_t sp = rd(cpu, s_sf_sector_ptr + i * 4u);
+    return sp ? tsc_find(cpu, sp) : NULL;
+}
+
+/** @brief Adds to U the sectors the PVS lists at a sector's bounding-sphere centre.
+ * @param SC The sector's cache entry.
+ * @param n The sector count, at most 256.
+ * @return The sectors U did not already hold; 0 when the centre lies outside the lattice. */
+static int sf_admit_seen_from(const tscache_t* SC, uint32_t n) OP_REQUIRES(sim) {
+    const int32_t c[3] = { 16 * SC->centreX, 16 * SC->centreY, 16 * SC->centreZ };
+    const int d[3] = { 0, 0, 0 };
+    uint8_t vis[256];
+    if (sf_lookup(c, d, vis)) return 0;
+    return sf_u_merge(vis, n);
+}
+
+/** @brief Adds, under the always-HQ pin, the sectors seen through each see-through sector of U (tn_sector_see_through).
+ *
+ * The game draws a sector past its LOD split from its LP faces, and its PVS
+ * lists, baked against that model, omit what an opaque LP face hides. Under
+ * the pin the HP faces draw at every distance, so behind a see-through
+ * sector (an additive waterfall over a wall) the sectors drawn are those
+ * visible from the surface itself, which the lattice lookup at its centre
+ * lists (sf_admit_seen_from). The frustum test and the depth buffer decide
+ * what of them draws. The lenders are the sectors U held before this pass,
+ * so an added sector lends nothing until the next tick; a sector without a
+ * current decode-cache entry lends nothing until the walk decodes it.
+ * @param cpu The guest CPU state, read only.
+ * @param n The sector count, at most 256.
+ * @return The sectors U did not already hold. */
+static int sf_admit_seen_through(CPUState* cpu, uint32_t n) OP_REQUIRES(sim) {
+    if (!hq_pin_active() || !s_sf_sector_ptr) return 0;
+    uint8_t u0[256];
+    memcpy(u0, s_sf.u, sizeof u0);
     int added = 0;
     for (uint32_t i = 0; i < n; i++) {
-        if (!w[i] || s_sf.exempt[i]) continue;
-        added += !s_sf.u[i];
-        s_sf.u[i] = 0xFFu;
+        const tscache_t* SC = u0[i] ? sf_sector_entry(cpu, i) : NULL;
+        if (tn_sector_see_through(SC)) added += sf_admit_seen_from(SC, n);
     }
     return added;
 }
@@ -9999,6 +10057,7 @@ static void sf_tick(CPUState* cpu, uint32_t sectorCnt) OP_REQUIRES(sim) {
     s_sf.corner = 1;
     const int r = sector_pvs_filled_step(&s_sf, &s_sf_tree, p, n, v);
     const int water = sf_admit_second_walk(cpu, n);
+    s_sf_seen += (unsigned long)sf_admit_seen_through(cpu, n);
     s_sf_water += (unsigned long)water;
     s_sf_win.water += (unsigned long)water;
     s_sf_win.water_walks += water > 0;
@@ -10021,9 +10080,9 @@ static void sf_tick(CPUState* cpu, uint32_t sectorCnt) OP_REQUIRES(sim) {
     const char* e = op_envrow_get("OPENPETE_SECTOR_FILLED_CENSUS");
     if (e && *e && *e != '0' && (s_sf_ticks % 300u) == 1u)
         fprintf(stderr, "[sector-filled] frame=%u ticks=%lu computes=%lu refreshes=%lu "
-                        "unions=%lu walks_differ=%lu added=%lu water=%lu water_now=%d col=%lu leaf=%lu corner=%lu gen=%u\n",
+                        "unions=%lu walks_differ=%lu added=%lu water=%lu water_now=%d seen=%lu col=%lu leaf=%lu corner=%lu gen=%u\n",
                 openpete_frame, s_sf_ticks, s_sf_computes, s_sf_refreshes, s_sf_unions,
-                s_sf_walks_differ, s_sf_added, s_sf_water, water, s_sf_col, s_sf_leaf, s_sf_corner, s_sf_tree.gen);
+                s_sf_walks_differ, s_sf_added, s_sf_water, water, s_sf_seen, s_sf_col, s_sf_leaf, s_sf_corner, s_sf_tree.gen);
 }
 
 void terrain_sector_filled_note_sky(int computed, int added) OP_REQUIRES(sim) {
@@ -14318,6 +14377,29 @@ static int tn_sector_water(const tscache_t* SC) {
  * @return 1 when the face takes the model, else 0. */
 static int tn_face_water(const tscache_t* SC, const tsface_t* F) {
     return SC && tn_sector_water(SC) && F->mat.textured && F->mat.blend != 0;
+}
+
+/** @brief Returns 1 when some face of a list blends, counting only textured faces when asked.
+ * @param F The faces, or NULL.
+ * @param n The face count.
+ * @param textured 1 to count only textured faces.
+ * @return 1 when a counted face has a blend class (mat.blend), else 0. */
+static int tn_faces_blend(const tsface_t* F, int n, int textured) {
+    for (int f = 0; F && f < n; f++)
+        if (F[f].mat.blend && (F[f].mat.textured || !textured)) return 1;
+    return 0;
+}
+
+/** @brief Returns 1 when a sector is seen through under the always-HQ pin: textured HP faces of it blend while every LP face is opaque.
+ *
+ * The game's far draw of such a sector (its LP faces) hides what lies
+ * behind it, and its near draw (the HP faces) shows it; a second-walk
+ * sector (tn_sector_water) is drawn by that walk instead and is excluded.
+ * @param SC The sector's cache entry, or NULL (not see-through).
+ * @return 1 for such a sector, else 0. */
+static int tn_sector_see_through(const tscache_t* SC) {
+    return SC && !tn_sector_water(SC) && tn_faces_blend(SC->hpF, SC->nHpF, 1)
+        && !tn_faces_blend(SC->lpF, SC->nLpF, 0);
 }
 
 /** @brief Returns 1 when the game's HP walk draws a face in its far draw, outside the near queues.
