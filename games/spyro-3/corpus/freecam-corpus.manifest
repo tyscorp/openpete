@@ -261,3 +261,5 @@ fireworks_factory@sv-game | pos=(38872, 54530, 11703) yaw=82 pitch=96 | | --sect
 fireworks_factory@sv-filled | pos=(38872, 54530, 11703) yaw=82 pitch=96 | | --sector-visibility filled
 # Moby drop shadow seen from below the fan's plane through nearer terrain.
 sunrise_spring@shadow-below | pos=(39956, 34734, 16620) yaw=620 pitch=96
+# Sparx-level air bubble behind Sparx's tail: the bubble draws in front of it on PSX.
+starfish_reef@sparx-bubble | pos=(18361, 140809, 10453) yaw=919 pitch=-166
