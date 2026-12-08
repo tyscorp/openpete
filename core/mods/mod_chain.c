@@ -461,9 +461,14 @@ int openpete_mods_bypass_pending(uint32_t addr) {
 /* The installed guest-byte guard; NULL on a game that installs none. The
  * stack holds each open stretch's owner and state: open, closed by a
  * suspend (base(), call()), or closed by a nested enter, which its leave
- * reopens. A stretch nested deeper than the stack is not guarded. */
+ * reopens. A batch (openpete_mods_guard_batch_enter) is an entry of its
+ * own, with no owner and no stretch. The leave of a stretch directly above
+ * a batch entry keeps the entry as deferred: its begin still stands, its
+ * end is owed, and the entry stays on the stack until the next enter takes
+ * it back (same owner) or ends it, or a suspend or the batch's leave ends
+ * it. A stretch nested deeper than the stack is not guarded. */
 #define MOD_GUARD_STACK_MAX 64
-enum { GUARD_OPEN, GUARD_SUSPENDED, GUARD_NESTED };
+enum { GUARD_OPEN, GUARD_SUSPENDED, GUARD_NESTED, GUARD_BATCH, GUARD_DEFERRED };
 static const openpete_mods_guest_guard_t* s_guest_guard = NULL;
 static const char*  s_guard_owner[MOD_GUARD_STACK_MAX];
 static signed char  s_guard_state[MOD_GUARD_STACK_MAX];
@@ -478,53 +483,128 @@ void openpete_mods_guard_claim_thread(void) {
     s_guard_thread = SDL_GetCurrentThreadID();
 }
 
-/** @brief Report whether a bracket on the calling thread reaches the installed guard.
+/** @brief Return the installed guard when a bracket on the calling thread reaches it.
  *
- * @return 1 with a guard installed and the thread unclaimed or claimed by the caller, else 0. */
-static int guard_live(void) {
-    return s_guest_guard &&
-           (s_guard_thread == 0 || s_guard_thread == SDL_GetCurrentThreadID());
+ * @return The guard with one installed and the thread unclaimed or claimed by the caller, else NULL. */
+static const openpete_mods_guest_guard_t* guard_live(void) {
+    const openpete_mods_guest_guard_t* g = s_guest_guard;
+    return g && (s_guard_thread == 0 || s_guard_thread == SDL_GetCurrentThreadID()) ? g : NULL;
+}
+
+/** @brief Return the state of the top stack entry, or -1 for an empty stack or a top past the stack. */
+static int guard_top_state(void) {
+    const int top = s_guard_depth - 1;
+    return top >= 0 && top < MOD_GUARD_STACK_MAX ? s_guard_state[top] : -1;
+}
+
+/** @brief End a deferred stretch on top of the stack, attributing any guarded-byte change since its begin to its owner, and pop it.
+ *
+ * @param g The installed guard. */
+static void guard_settle(const openpete_mods_guest_guard_t* g) {
+    if (guard_top_state() != GUARD_DEFERRED) return;
+    const int top = --s_guard_depth;
+    g->end(s_guard_owner[top]);
+}
+
+/** @brief Close an open top stretch before an entry is pushed above it; the matching pop reopens it.
+ *
+ * @param g The installed guard. */
+static void guard_close_for_push(const openpete_mods_guest_guard_t* g) {
+    if (guard_top_state() != GUARD_OPEN) return;
+    const int top = s_guard_depth - 1;
+    g->end(s_guard_owner[top]);
+    s_guard_state[top] = GUARD_NESTED;
+}
+
+/** @brief Reopen the top entry after a pop when the pushed entry had closed it.
+ *
+ * @param g The installed guard. */
+static void guard_reopen_after_pop(const openpete_mods_guest_guard_t* g) {
+    if (guard_top_state() != GUARD_NESTED) return;
+    s_guard_state[s_guard_depth - 1] = GUARD_OPEN;
+    g->begin();
+}
+
+/** @brief Report whether two stretch owners name the same mod.
+ *
+ * @param a An owner id, or NULL.
+ * @param b An owner id, or NULL.
+ * @return 1 when both are the same pointer or equal strings, else 0. */
+static int guard_same_owner(const char* a, const char* b) {
+    return a == b || (a && b && strcmp(a, b) == 0);
 }
 
 void openpete_mods_guard_enter(const char* mod_id) {
-    if (!guard_live()) return;
-    const int top = s_guard_depth - 1;
+    const openpete_mods_guest_guard_t* g = guard_live();
+    if (!g) return;
+    if (guard_top_state() == GUARD_DEFERRED) {
+        const int top = s_guard_depth - 1;
+        if (guard_same_owner(s_guard_owner[top], mod_id)) {
+            /* The deferred stretch's begin still stands: take it back. */
+            s_guard_owner[top] = mod_id;
+            s_guard_state[top] = GUARD_OPEN;
+            return;
+        }
+        guard_settle(g);
+    }
+    guard_close_for_push(g);
     s_guard_depth++;
     if (s_guard_depth > MOD_GUARD_STACK_MAX) return;
-    if (top >= 0 && s_guard_state[top] == GUARD_OPEN) {
-        s_guest_guard->end(s_guard_owner[top]);
-        s_guard_state[top] = GUARD_NESTED;
-    }
     s_guard_owner[s_guard_depth - 1] = mod_id;
     s_guard_state[s_guard_depth - 1] = GUARD_OPEN;
-    s_guest_guard->begin();
+    g->begin();
 }
 
 void openpete_mods_guard_leave(void) {
-    if (!guard_live() || s_guard_depth <= 0) return;
-    const int top = --s_guard_depth;
-    if (top >= MOD_GUARD_STACK_MAX) return;
-    if (s_guard_state[top] == GUARD_OPEN) s_guest_guard->end(s_guard_owner[top]);
-    if (top > 0 && s_guard_state[top - 1] == GUARD_NESTED) {
-        s_guard_state[top - 1] = GUARD_OPEN;
-        s_guest_guard->begin();
+    const openpete_mods_guest_guard_t* g = guard_live();
+    if (!g || s_guard_depth <= 0) return;
+    const int top = s_guard_depth - 1;
+    if (top >= MOD_GUARD_STACK_MAX) { s_guard_depth--; return; }
+    if (s_guard_state[top] == GUARD_OPEN && top > 0 && s_guard_state[top - 1] == GUARD_BATCH) {
+        s_guard_state[top] = GUARD_DEFERRED;
+        return;
     }
+    s_guard_depth--;
+    if (s_guard_state[top] == GUARD_OPEN) g->end(s_guard_owner[top]);
+    guard_reopen_after_pop(g);
 }
 
 void openpete_mods_guard_suspend(void) {
-    if (!guard_live() || s_guard_depth <= 0 || s_guard_depth > MOD_GUARD_STACK_MAX) return;
+    const openpete_mods_guest_guard_t* g = guard_live();
+    if (!g) return;
+    guard_settle(g); /* guest code runs next: a deferred stretch ends first */
+    if (guard_top_state() != GUARD_OPEN) return;
     const int top = s_guard_depth - 1;
-    if (s_guard_state[top] != GUARD_OPEN) return;
-    s_guest_guard->end(s_guard_owner[top]);
+    g->end(s_guard_owner[top]);
     s_guard_state[top] = GUARD_SUSPENDED;
 }
 
 void openpete_mods_guard_resume(void) {
-    if (!guard_live() || s_guard_depth <= 0 || s_guard_depth > MOD_GUARD_STACK_MAX) return;
-    const int top = s_guard_depth - 1;
-    if (s_guard_state[top] != GUARD_SUSPENDED) return;
-    s_guard_state[top] = GUARD_OPEN;
-    s_guest_guard->begin();
+    const openpete_mods_guest_guard_t* g = guard_live();
+    if (!g || guard_top_state() != GUARD_SUSPENDED) return;
+    s_guard_state[s_guard_depth - 1] = GUARD_OPEN;
+    g->begin();
+}
+
+void openpete_mods_guard_batch_enter(void) {
+    const openpete_mods_guest_guard_t* g = guard_live();
+    if (!g) return;
+    guard_settle(g);
+    guard_close_for_push(g);
+    s_guard_depth++;
+    if (s_guard_depth > MOD_GUARD_STACK_MAX) return;
+    s_guard_owner[s_guard_depth - 1] = NULL;
+    s_guard_state[s_guard_depth - 1] = GUARD_BATCH;
+}
+
+void openpete_mods_guard_batch_leave(void) {
+    const openpete_mods_guest_guard_t* g = guard_live();
+    if (!g || s_guard_depth <= 0) return;
+    guard_settle(g);
+    if (s_guard_depth > MOD_GUARD_STACK_MAX) { s_guard_depth--; return; }
+    if (guard_top_state() != GUARD_BATCH) return; /* unpaired: a stretch is still open */
+    s_guard_depth--;
+    guard_reopen_after_pop(g);
 }
 
 /** @brief Run a chain's recompiled original through the dispatch switch with the one-shot bypass armed.

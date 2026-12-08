@@ -846,7 +846,8 @@ set_tests_properties(mod_arena_test PROPERTIES LABELS "mods")
 # live keeps base() on the next remaining link, a removal at index 0 and a
 # re-insert included; base() and crash attribution under a site opened over
 # a live frame; a bus frame refused by base(), named by attribution, left
-# alone by the re-anchor. Includes the module whole; the dispatch layer,
+# alone by the re-anchor; the guest-byte guard batch's deferred stretch and
+# its owner attribution. Includes the module whole; the dispatch layer,
 # overlay probe, ImGui guard and clock are stubs, SDL only its headers (the
 # guard thread id is stubbed in the test).
 add_executable(mod_chain_test

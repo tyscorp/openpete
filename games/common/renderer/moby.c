@@ -14170,14 +14170,18 @@ static void moby_emit_check(CPUState* cpu, const moby_emit_env_t* E, moby_rank_o
  *
  * OPENPETE_MOBY_PUSH_FANOUT=0 keeps every emit serial; under
  * OPENPETE_MOBY_PUSH_FANOUT_CHECK every fanned-out emit is checked against
- * the serial one (moby_emit_check).
+ * the serial one (moby_emit_check). The emit runs no guest code, so it is
+ * one guard batch: the per-moby material refine callbacks of one owner
+ * share one guest-byte guard stretch.
  * @param cpu Guest CPU state.
  * @param E The walk's constants.
  * @param rord The walk's ranked-moby ordinals. */
 static void moby_emit(CPUState* cpu, const moby_emit_env_t* E, moby_rank_ordinals_t* rord) OP_REQUIRES(sim) {
-    if (!moby_emit_fanout_workers()) { moby_emit_serial(cpu, E, rord); return; }
-    if (push_fanout_check_on()) { moby_emit_check(cpu, E, rord); return; }
-    if (!moby_emit_fanout(cpu, E, rord)) moby_emit_serial(cpu, E, rord);
+    openpete_mods_guard_batch_enter();
+    if (!moby_emit_fanout_workers()) moby_emit_serial(cpu, E, rord);
+    else if (push_fanout_check_on()) moby_emit_check(cpu, E, rord);
+    else if (!moby_emit_fanout(cpu, E, rord)) moby_emit_serial(cpu, E, rord);
+    openpete_mods_guard_batch_leave();
 }
 
 

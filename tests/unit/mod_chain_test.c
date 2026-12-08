@@ -6,7 +6,10 @@
  * followed by a re-insert at the front; base() and crash attribution under
  * a dispatch site opened over a live frame see no frame of theirs; a bus
  * frame is refused by base(), named by crash attribution and left alone by
- * the re-anchor. The module is included whole, so a case can push a bus
+ * the re-anchor. Against a fake guest-byte guard, a guard batch gives one
+ * owner's stretches one begin and one end, ends the deferred stretch at an
+ * owner change, a suspend, a nested enter and the batch's close, closes
+ * and reopens a stretch around it, and names the owner that stored. The module is included whole, so a case can push a bus
  * frame through the same bracket the walkers use; the host services it
  * calls are stubs, and the original body is a counter. */
 
@@ -192,8 +195,133 @@ static void case_bus_frame(void) {
     CHECK(s_frame_depth == 0, "bus frame popped");
 }
 
+/* A fake guest-byte guard over one guarded byte: begin copies it to the
+ * shadow, end restores it from the shadow and records the owner when it
+ * changed, as games/spyro-3/scan_watch.c does over its scanned ranges. */
+static unsigned char s_gbyte, s_gshadow;
+static int s_gbegins, s_gends, s_grestores;
+static const char* s_grestore_owner;
+
+/** @brief Fake guard begin: adopt the guarded byte. */
+static void fake_begin(void) { s_gbegins++; s_gshadow = s_gbyte; }
+
+/** @brief Fake guard end: restore the guarded byte and record its owner when it changed.
+ * @param mod_id The stretch's owner. */
+static void fake_end(const char* mod_id) {
+    s_gends++;
+    if (s_gbyte == s_gshadow) return;
+    s_gbyte = s_gshadow;
+    s_grestores++;
+    s_grestore_owner = mod_id;
+}
+
+static const openpete_mods_guest_guard_t k_fake_guard = { fake_begin, fake_end };
+
+/** @brief Install the fake guard with the guarded byte at 1 and every counter zero. */
+static void guard_reset(void) {
+    openpete_mods_set_guest_guard(&k_fake_guard);
+    s_gbyte = s_gshadow = 1;
+    s_gbegins = s_gends = s_grestores = 0;
+    s_grestore_owner = NULL;
+}
+
+/** @brief Run one top-level stretch of an owner, storing v into the guarded byte when v is nonzero.
+ * @param owner The stretch's owner.
+ * @param v The value stored, or 0 for none. */
+static void stretch(const char* owner, unsigned char v) {
+    openpete_mods_guard_enter(owner);
+    if (v) s_gbyte = v;
+    openpete_mods_guard_leave();
+}
+
+/** @brief A batch of one owner's stretches takes one begin and one end, and a store in any of them is restored at the batch's close and attributed to the owner. */
+static void case_guard_batch_one_owner(void) {
+    guard_reset();
+    openpete_mods_guard_batch_enter();
+    stretch("A", 0);
+    stretch("A", 7);
+    stretch("A", 0);
+    CHECK(s_gbegins == 1 && s_gends == 0, "one owner's stretches share one begin, end deferred");
+    CHECK(s_gbyte == 7, "the store stands inside the batch");
+    openpete_mods_guard_batch_leave();
+    CHECK(s_gends == 1 && s_grestores == 1 && s_gbyte == 1, "the batch's close restores the byte once");
+    CHECK(s_grestore_owner && strcmp(s_grestore_owner, "A") == 0, "the restore names A");
+    stretch("A", 9);
+    CHECK(s_gbegins == 2 && s_gends == 2 && s_gbyte == 1, "outside a batch every stretch is guarded");
+    openpete_mods_set_guest_guard(NULL);
+}
+
+/** @brief Interleaved owners in a batch end the deferred stretch at each owner change, so the restore names the owner that stored. */
+static void case_guard_batch_interleaved(void) {
+    guard_reset();
+    openpete_mods_guard_batch_enter();
+    stretch("A", 0);
+    stretch("B", 0);
+    stretch("A", 0);
+    stretch("B", 5);
+    stretch("A", 0);
+    openpete_mods_guard_batch_leave();
+    CHECK(s_gbegins == 5 && s_gends == 5, "each owner change ends the deferred stretch");
+    CHECK(s_grestores == 1 && s_gbyte == 1, "B's store restored once");
+    CHECK(s_grestore_owner && strcmp(s_grestore_owner, "B") == 0, "the restore names B, not A");
+    openpete_mods_set_guest_guard(NULL);
+}
+
+/** @brief A suspend inside a taken-back stretch ends it before guest code runs: the mod's earlier store is restored and named, the guest's own store persists. */
+static void case_guard_batch_suspend(void) {
+    guard_reset();
+    openpete_mods_guard_batch_enter();
+    stretch("A", 3);
+    openpete_mods_guard_enter("A");
+    openpete_mods_guard_suspend();
+    CHECK(s_grestores == 1 && s_gbyte == 1 && s_grestore_owner && strcmp(s_grestore_owner, "A") == 0,
+          "the suspend restores A's store from the earlier stretch");
+    s_gbyte = 4; /* guest code */
+    openpete_mods_guard_resume();
+    openpete_mods_guard_leave();
+    openpete_mods_guard_batch_leave();
+    CHECK(s_gbyte == 4 && s_grestores == 1, "the guest's store persists");
+    CHECK(s_gbegins == s_gends, "every begin has its end");
+    openpete_mods_set_guest_guard(NULL);
+}
+
+/** @brief A nested enter inside a batch ends the outer stretch and its leave reopens it, as outside a batch. */
+static void case_guard_batch_nested(void) {
+    guard_reset();
+    openpete_mods_guard_batch_enter();
+    openpete_mods_guard_enter("A");
+    stretch("B", 6);
+    CHECK(s_grestores == 1 && s_grestore_owner && strcmp(s_grestore_owner, "B") == 0,
+          "a nested stretch's store is restored at its leave and names B");
+    openpete_mods_guard_leave();
+    openpete_mods_guard_batch_leave();
+    CHECK(s_gbegins == 3 && s_gends == 3 && s_gbyte == 1, "outer, nested, reopened outer: three stretches");
+    openpete_mods_set_guest_guard(NULL);
+}
+
+/** @brief A batch inside an open stretch closes it, attributing its store to its owner, and the batch's leave reopens it. */
+static void case_guard_batch_in_stretch(void) {
+    guard_reset();
+    openpete_mods_guard_enter("C");
+    s_gbyte = 8;
+    openpete_mods_guard_batch_enter();
+    CHECK(s_grestores == 1 && s_gbyte == 1 && s_grestore_owner && strcmp(s_grestore_owner, "C") == 0,
+          "the batch's enter ends C's stretch and names C");
+    stretch("A", 0);
+    stretch("A", 0);
+    openpete_mods_guard_batch_leave();
+    openpete_mods_guard_leave();
+    CHECK(s_gbegins == 3 && s_gends == 3 && s_grestores == 1, "C, A once, C reopened: three stretches");
+    openpete_mods_set_guest_guard(NULL);
+}
+
 /** @brief Run every case; exit 1 on the first failed check of any. */
 int main(void) {
+    case_guard_batch_one_owner();
+    case_guard_batch_interleaved();
+    case_guard_batch_suspend();
+    case_guard_batch_nested();
+    case_guard_batch_in_stretch();
     case_own_link_head();
     case_own_link_head_reinsert();
     case_passed_link();

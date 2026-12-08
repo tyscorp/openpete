@@ -277,6 +277,25 @@ void openpete_mods_guard_suspend(void);
 /** @brief Reopen the innermost guarded stretch after the guest code a suspend bracketed returns. */
 void openpete_mods_guard_resume(void);
 
+/** @brief Open a guard batch: a span of host code in which no guest code runs, where consecutive stretches of one owner directly inside it share one guard stretch.
+ *
+ * Inside a batch, the leave of a stretch opened directly in it defers the
+ * guard's end; the next enter with the same owner takes the deferred
+ * stretch back without a new begin, so the guard compares once for the run
+ * of that owner's stretches. An enter with another owner, a suspend (guest
+ * code runs next), a nested batch, or the batch's leave ends the deferred
+ * stretch first, attributing any change to its owner. Guest RAM after the
+ * batch equals what one guard stretch per enter leaves, because between
+ * the stretches only host code runs and the end restores the guarded bytes
+ * to their state at the deferred stretch's begin. An open stretch around
+ * the batch is closed by it and reopened by its leave, as by a nested
+ * enter. No effect with no guard installed or off the claimed thread.
+ * Every call pairs with one openpete_mods_guard_batch_leave. */
+void openpete_mods_guard_batch_enter(void);
+
+/** @brief Close the innermost guard batch, ending its deferred stretch and reopening a stretch its enter closed. */
+void openpete_mods_guard_batch_leave(void);
+
 /* One per-link call counter row: calls of the link (owner, addr, overlay)
  * made while `resident` was the resident overlay
  * (OPENPETE_MODS_OVERLAY_ANY for an address outside the overlay window). */
