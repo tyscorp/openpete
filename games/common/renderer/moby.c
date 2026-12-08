@@ -2846,7 +2846,7 @@ static void build_moby_record_tr(CPUState* cpu, uint32_t moby, double tr[3]);
 static int moby_record_centre_final(CPUState* cpu, uint32_t moby, uint32_t header, double tr[3]);
 static void moby_canon_mf(CPUState* cpu, const moby_record_t* R, float Mf[3][3]);
 static void moby_centre_census(const char* pass);
-static double moby_record_depth_k(CPUState* cpu, uint32_t moby);
+static double moby_record_depth_k(CPUState* cpu, uint32_t moby, uint32_t header, int tr_z);
 static void moby_sphere_shell_pull(CPUState* cpu, uint32_t moby, uint32_t header,
                                   double depth_k, proj_xy* out, int n);
 
@@ -2898,7 +2898,7 @@ static int moby_project_record(CPUState* cpu, const moby_record_t* R, const floa
     const ngte_view* v = moby_record_view(R->moby);
     double tr[3];
     const double* TR_frac = moby_record_centre(cpu, R, tr);
-    const double depth_k = moby_record_depth_k(cpu, R->moby);
+    const double depth_k = moby_record_depth_k(cpu, R->moby, R->header, R->TR_raw[2]);
     const int n = moby_decode_project(cpu, R->header, R->header_b, R->frame_a, R->frame_b, R->w0,
                                       NULL, 0.0, -1.0, depth_k,
                                       R->TR_raw, TR_frac, R->M, Mf,
@@ -4270,7 +4270,7 @@ static int reveal_emit_record(CPUState* cpu, uint32_t m, moby_fields* f, int ver
     int dzsf4 = rzsf4;   /* the tier drawn (moby_decode_project); the fade snapshot keeps rzsf4 */
     { uint64_t t0 = tier_dbg_on() ? openpete_phase_now_us() : 0;
       pose_hold_begin(m, f->header, f->header_b, f->frameA, f->frameB, f->w0);
-      const double depth_k = moby_record_depth_k(cpu, m);
+      const double depth_k = moby_record_depth_k(cpu, m, f->header, f->TR_raw[2]);
       got = moby_decode_project(cpu, f->header, f->header_b, f->frameA, f->frameB, f->w0, pd.dprev, pd.dalpha, -1.0, depth_k, f->TR_raw, f->TR_frac, f->M,
                                 (const float (*)[3])f->Mf, &dzsf4, moby_record_view(m), s_proj + s_proj_n, MAX_PROJ - s_proj_n);
       moby_sphere_shell_pull(cpu, m, f->header, depth_k, s_proj + s_proj_n, got);
@@ -19286,6 +19286,39 @@ static double moby_record_size_at(CPUState* cpu, uint32_t moby) {
     return size;
 }
 
+/** @brief The factor that moves a sized record whose stored translation Z wrapped in int16 back to the depth the game orders it at.
+ *
+ * The cull's GPF reads the shifted centre from IR3, which the mtc2 can
+ * truncate to int16 (Spyro 3 func_80030478 0x80030B0C-0x80030C8C): a record
+ * whose stored Z wrapped is drawn at the wrapped depth, often near the
+ * camera, while the cull's world bucket orders it by the unwrapped centre,
+ * behind every nearer terrain bucket. The stored Z is compared with the
+ * unwrapped one, the centre at this present scaled as the cull scales it
+ * (4 / 2^shift times size / 32, moby_record_centre_final); a difference of
+ * half a wrap period or more is a wrap. The image stays where the game
+ * draws it, and scaling its view position by the unwrapped over the stored
+ * Z leaves every screen point in place and puts the depth at the distance
+ * its ordering-table key names, so terrain the game paints over it hides it.
+ * @param cpu The guest CPU state, read only.
+ * @param moby The Moby address.
+ * @param header The record's AnimationHeader, for the shift.
+ * @param size The moby's size byte at this present, nonzero (moby_record_size_at).
+ * @param tr_z The record's stored translation Z.
+ * @return The unwrapped over the stored Z; 1 when the stored Z did not
+ *         wrap, either Z is not in front of the camera, or header is not an
+ *         address. */
+static double moby_record_wrap_k(CPUState* cpu, uint32_t moby, uint32_t header, double size, int tr_z) {
+    if (header < 0x80000000u || tr_z <= 0) return 1.0;
+    int sh = (int)(cpu->read_byte(header + game_layout.moby.anim_scale_off) & 0xFFu);
+    if (sh > 30) sh = 30;
+    double mw[3], c[3];
+    moby_record_world_offset(moby, mw);
+    moby_centre_at(cpu, moby, mw, c);
+    const double z = c[2] * 4.0 / (double)(1u << sh) * size / 32.0;
+    const int wrapped = z - (double)tr_z >= 32768.0 * size / 32.0;
+    return wrapped ? z / (double)tr_z : 1.0;
+}
+
 /** @brief The factor that returns a sized moby's projected view-Z to its true depth: 32 over the size byte where a rec_tr_final cull scaled the translation by it.
  *
  * The Spyro 2/3 cull runs the stored translation through GPF with IR0 = the
@@ -19297,17 +19330,22 @@ static double moby_record_size_at(CPUState* cpu, uint32_t moby) {
  * distance, whose view-Z is the projected one over s. The byte is the one
  * moby_record_centre_final scales the centre by (moby_record_size_at). Each
  * call that returns a factor other than 1 counts one decode into the
- * centre census (resized).
+ * centre census (resized). A sized record whose stored translation Z
+ * wrapped in int16 also takes moby_record_wrap_k.
  * @param cpu The guest CPU state, read only.
  * @param moby The Moby address.
- * @return 32 / size; 1 on a game whose cull stores the unscaled translation,
- *         for a moby that is not an address, and for a size byte of 0 or 32. */
-static double moby_record_depth_k(CPUState* cpu, uint32_t moby) {
+ * @param header The record's AnimationHeader, for the cull's shift.
+ * @param tr_z The record's stored translation Z.
+ * @return 32 / size times moby_record_wrap_k; 1 on a game whose cull stores
+ *         the unscaled translation, for a moby that is not an address, and
+ *         for a size byte of 0. */
+static double moby_record_depth_k(CPUState* cpu, uint32_t moby, uint32_t header, int tr_z) {
     if (!game_layout.moby.rec_tr_final || moby < 0x80000000u) return 1.0;
     const double size = moby_record_size_at(cpu, moby);
-    if (size <= 0.0 || size == 32.0) return 1.0;
-    s_ctr_census.resized++;
-    return 32.0 / size;
+    if (size <= 0.0) return 1.0;
+    const double k = 32.0 / size * moby_record_wrap_k(cpu, moby, header, size, tr_z);
+    if (k != 1.0) s_ctr_census.resized++;
+    return k;
 }
 
 /** @brief Report whether a moby class is drawn as a camera-facing disc that pictures a sphere.
@@ -20975,7 +21013,7 @@ static int rex_rec_prepare(CPUState* cpu, uint32_t rec, uint32_t moby, long* rot
      * Read BEFORE the decode: the tier-adjusted vertex-count read
      * ([hdr+8+(ZSF4>>31)], 0 = skip) hides far no-LP-mesh mobys (gems). */
     J->zsf4 = fade_snap_get(moby, 1024);
-    J->depth_k = moby_record_depth_k(cpu, moby);
+    J->depth_k = moby_record_depth_k(cpu, moby, J->f.header, J->f.TR_raw[2]);
     J->state = RJ_DECODE;
     return 0;
 }
