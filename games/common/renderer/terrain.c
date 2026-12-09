@@ -10112,14 +10112,19 @@ static int sf_admit_seen_from(const tscache_t* SC, uint32_t n) OP_REQUIRES(sim) 
 /** @brief Adds, under the always-HQ pin, the sectors seen through each see-through sector of U (tn_sector_see_through).
  *
  * The game draws a sector past its LOD split from its LP faces, and its PVS
- * lists, baked against that model, omit what an opaque LP face hides. Under
- * the pin the HP faces draw at every distance, so behind a see-through
- * sector (an additive waterfall over a wall) the sectors drawn are those
- * visible from the surface itself, which the lattice lookup at its centre
- * lists (sf_admit_seen_from). The frustum test and the depth buffer decide
- * what of them draws. The lenders are the sectors U held before this pass,
- * so an added sector lends nothing until the next tick; a sector without a
- * current decode-cache entry lends nothing until the walk decodes it.
+ * lists, baked against that model, omit what an opaque LP face hides; it
+ * drops a second-walk sector's faces from far (tn_water_drop), and the lists
+ * at such a cell need not hold what lies beneath the surface. Under the pin
+ * the HP faces draw at every distance, so behind a see-through sector (an
+ * additive waterfall over a wall, an acid river over its bed) the sectors
+ * drawn are those visible from the surface itself, which the lattice lookup
+ * at its centre lists (sf_admit_seen_from).
+ * The frustum test and the depth buffer decide what of them draws. The
+ * lenders are the sectors U held before this pass, which runs before
+ * sf_admit_second_walk: a second-walk sector lends only where the lattice
+ * lists it, not at every camera position. An added sector lends nothing
+ * until the next tick; a sector without a current decode-cache entry lends
+ * nothing until the walk decodes it.
  * @param cpu The guest CPU state, read only.
  * @param n The sector count, at most 256.
  * @return The sectors U did not already hold. */
@@ -10175,8 +10180,8 @@ static void sf_tick(CPUState* cpu, uint32_t sectorCnt) OP_REQUIRES(sim) {
     s_sf.leaf = 1;
     s_sf.corner = 1;
     const int r = sector_pvs_filled_step(&s_sf, &s_sf_tree, p, n, v);
-    const int water = sf_admit_second_walk(cpu, n);
     s_sf_seen += (unsigned long)sf_admit_seen_through(cpu, n);
+    const int water = sf_admit_second_walk(cpu, n);
     s_sf_water += (unsigned long)water;
     s_sf_win.water += (unsigned long)water;
     s_sf_win.water_walks += water > 0;
@@ -14559,16 +14564,18 @@ static int tn_faces_blend(const tsface_t* F, int n, int textured) {
     return 0;
 }
 
-/** @brief Returns 1 when a sector is seen through under the always-HQ pin: textured HP faces of it blend while every LP face is opaque.
+/** @brief Returns 1 when a sector is seen through under the always-HQ pin: textured HP faces of it blend and the game draws it from far opaque or not at all.
  *
- * The game's far draw of such a sector (its LP faces) hides what lies
- * behind it, and its near draw (the HP faces) shows it; a second-walk
- * sector (tn_sector_water) is drawn by that walk instead and is excluded.
+ * Two kinds qualify. A sector whose LP faces are all opaque: the game's far
+ * draw (the LP faces) hides what lies behind it, and its near draw (the HP
+ * faces) shows it. A second-walk sector (tn_sector_water), which that walk
+ * draws instead of the HP walk: the game drops its faces from far
+ * (tn_water_drop), and the pin draws them at every distance (tn_water_hq).
  * @param SC The sector's cache entry, or NULL (not see-through).
  * @return 1 for such a sector, else 0. */
 static int tn_sector_see_through(const tscache_t* SC) {
-    return SC && !tn_sector_water(SC) && tn_faces_blend(SC->hpF, SC->nHpF, 1)
-        && !tn_faces_blend(SC->lpF, SC->nLpF, 0);
+    return SC && tn_faces_blend(SC->hpF, SC->nHpF, 1)
+        && (tn_sector_water(SC) || !tn_faces_blend(SC->lpF, SC->nLpF, 0));
 }
 
 /** @brief Returns 1 when the game's HP walk draws a face in its far draw, outside the near queues.
