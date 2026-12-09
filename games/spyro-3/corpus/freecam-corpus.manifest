@@ -269,3 +269,6 @@ lost_fleet:2 | pos=(41743, 113040, 18775) yaw=-931 pitch=-16
 # Extended LOD: the shark-mouth acid fall (sector 84, additive HP faces over opaque LP faces) seen from the
 # deck; the game's PVS at this cell omits the wall behind it (sector 90), and the fall turns blue over the sky.
 lost_fleet@acidfall | pos=(92120, 72700, 33000) yaw=1852 pitch=200 | 3700 | OPENPETE_FREECAM_AT_VBL=3500 --bk2 games/spyro-3/bk2/area-dismiss.bk2
+# Extended LOD: the acid river between the two ships (sector 40, a second-walk sector of additive HP faces);
+# the game's PVS at this cell omits the bed beneath it (sector 16), and the river turns blue over the sky.
+lost_fleet@acidriver | pos=(102517, 45077, 28204) yaw=1768 pitch=135 | 3700 | OPENPETE_FREECAM_AT_VBL=3500 --bk2 games/spyro-3/bk2/area-dismiss.bk2
