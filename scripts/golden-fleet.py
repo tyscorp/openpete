@@ -1803,6 +1803,12 @@ if [ "$mode" != tree ]; then
         if [ "$mode" = stale ] && [ -n "$(find "$d" -maxdepth 3 \( -name done -o -name '*.done' \) -mmin -1440 -print -quit)" ]; then
             echo "kept $d: done marker under 24 h old"; continue
         fi
+        # A run that is still syncing its tree holds no active.lock yet (its
+        # supervisor takes it after the sync), so a directory with any entry
+        # written in the last 6 h belongs to a live or recent run and is kept.
+        if [ "$mode" = stale ] && [ -n "$(find "$d" -maxdepth 3 -mmin -360 -print -quit)" ]; then
+            echo "kept $d: written in the last 6 h"; continue
+        fi
         kill_helpers "$d"
         if [ $have_engine = 1 ]; then
             "$engine" ps -aq --filter "label=org.openpete.fleet=${d##*/}" | xargs -r "$engine" rm -f >/dev/null
