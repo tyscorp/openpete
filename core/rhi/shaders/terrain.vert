@@ -243,7 +243,7 @@ layout(std140, set = 5, binding = 0) uniform TerrainGlobals {
                      * TERRAIN_ANIM only), w: s_fogscale                  */
     ivec4 fog;      /* x: fogRefBase, y: gflags, z: cullRefS2, w: the LP
                      * insert's ordering-table terms (OT_* accessors)     */
-    vec4  sdv[128]; /* per-tile scroll V offsets (lq, hqA, hqB, 0)        */
+    vec4  sdv[128]; /* per-tile scroll V offsets (lq, hqA, hqB, 1 + accumulator) */
     /* Portal inner-rim cull frames (portal_rim_classify mirror). rim_cnt.x
      * = active plane count; 0 disables the test (no portal, or
      * rim-candidate sectors claim to the CPU walk instead). Plane pi's
@@ -1773,11 +1773,12 @@ void tj_rec_col(uint r, int c, bool lp, uint slot, out vec3 cf, out vec3 cn) {
 #endif
 }
 
-/* Record corner c's UV: the far half's, or the near half's (near). */
-vec2 tj_rec_uv(uint r, int c, bool near) {
+/* Record corner c's UV: the far half's, or the near half's (near), its V
+ * with the face's whole-texel scroll base added back. */
+vec2 tj_rec_uv(uint r, int c, bool near, uint sbase) {
     uint w = prevRec.w[r + 8u + uint(c)];
-    return near ? vec2(float((w >> 16) & 0xFFu), float(w >> 24))
-                : vec2(float(w & 0xFFu), float((w >> 8) & 0xFFu));
+    return near ? vec2(float((w >> 16) & 0xFFu), float(((w >> 24) + sbase) & 0xFFu))
+                : vec2(float(w & 0xFFu), float((((w >> 8) & 0xFFu) + sbase) & 0xFFu));
 }
 #endif
 
@@ -2021,7 +2022,7 @@ bool tri4_fetch(uint info, int lc, int tri2, int k, bool spare) {
     inUV = uvec4(cell_uv(t, k), 0u, 0u);
     inColFar = cell_unorm(nt4_node_rgb(NT_SUB[sub * 3 + k], cellFar, false));
     inColNear = cell_unorm(nt4_node_rgb(NT_SUB[sub * 3 + k], cellNear, true));
-    inMat = uvec4(t.z, t.w, 0u, 0xC0000000u | (uint(sub) << 4) | cell);
+    inMat = uvec4(t.z, t.w, 0u, 0xC0000000u | (((t.y >> 24) & 3u) << 10) | (uint(sub) << 4) | cell);
     inFaceFlags = inCellFace.x;
 #ifdef TERRAIN_ANIM
     inPrevPos = ivec4(inPrevC0.xyz, 0);
@@ -2113,6 +2114,19 @@ void main()
     int  cell = int(inMat.w & 15u);           /* its cell, row-major        */
     int  tsub = int((inMat.w >> 4) & 31u);    /* its sub-triangle (ist)     */
     bool ist2 = ist && tsub >= 16;            /* a tier-2 sub-triangle      */
+    /* env UV-scroll, whole texels: the bake stored a scrolled tiledef's V
+     * bytes with the game's scroll base taken out; sdv.w carries 1 + the
+     * tile's 7-bit accumulator (0 for a tile off the scroller list), and the
+     * base is acc >> 2 on the LQ entry and ((acc >> 1) + 16 * r) & 63 on an
+     * HQ record tiledef of row code r (quadrant pair, 4x4 cell row, or the
+     * split triangle's baked code). */
+    uint sbase = 0u;
+    uint sacc = (f16 & 0x1000u) != 0u ? uint(g.sdv[int((f16 >> 5) & 0x7Fu)].w) : 0u;
+    if (!lp && sacc != 0u && (ff & FF_BORROWED) == 0u) {
+        uint acc = sacc - 1u;
+        uint r = ist ? ((inMat.w >> 10) & 3u) : is4 ? uint(cell >> 2) : uint(subq >> 1) * 2u;
+        sbase = hqv ? (((acc >> 1) + 16u * r) & 63u) : (acc >> 2);
+    }
     bool fillPass = (pc.pass_sel == 1);
     bool keyPass  = (pc.pass_sel == 2);
 #if defined(TERRAIN_SECDELTA) && defined(TERRAIN_READBACK)
@@ -2638,7 +2652,7 @@ void main()
     /* ---- material: near-tile / CLUT-ladder row select (flat HP textured) ---- */
     uint mat0 = inMat.x;
     uint clut = inMat.y & 0xFFFFu;
-    vec2 uv   = vec2(float(inUV.x), float(inUV.y));
+    vec2 uv   = vec2(float(inUV.x), float((inUV.y + sbase) & 0xFFu));
     uint dbg_half = 0u, dbg_delta = 0u;
     int  dbg_t0k  = -99999;   /* tint mode 6: exact ladder key (t0k) probe */
     bool ladderFace = false;
@@ -2653,7 +2667,7 @@ void main()
             if ((inMat.z & (1u << 23)) != 0u) {   /* near half textured */
                 mat0 = inMat.z;
                 clut = inMat.w & 0xFFFFu;
-                uv   = vec2(float(inUV.z), float(inUV.w));
+                uv   = vec2(float(inUV.z), float((inUV.w + sbase) & 0xFFu));
                 dbg_half = 1u;
             }
         } else if (!blendClear) {
@@ -2671,7 +2685,7 @@ void main()
     if (tjs) {
         uint r = tj_rec();
         bool nh = !hqv && dbg_half == 1u;
-        uv = mix(tj_rec_uv(r, tjR[tjP], nh), tj_rec_uv(r, tjR[tjQ], nh), float(tjT));
+        uv = mix(tj_rec_uv(r, tjR[tjP], nh, sbase), tj_rec_uv(r, tjR[tjQ], nh, sbase), float(tjT));
     }
 #endif
     /* HD-fold entry select: the bake stores one entry id per LOD half in
@@ -2871,10 +2885,10 @@ void main()
             }
         }
 #endif
-        uvm[ia] = (dbg_half == 1u) ? vec2(inCtxAUV.z, inCtxAUV.w)
-                                   : vec2(inCtxAUV.x, inCtxAUV.y);
-        uvm[ib] = (dbg_half == 1u) ? vec2(inCtxBUV.z, inCtxBUV.w)
-                                   : vec2(inCtxBUV.x, inCtxBUV.y);
+        uvm[ia] = (dbg_half == 1u) ? vec2(inCtxAUV.z, (inCtxAUV.w + sbase) & 0xFFu)
+                                   : vec2(inCtxAUV.x, (inCtxAUV.y + sbase) & 0xFFu);
+        uvm[ib] = (dbg_half == 1u) ? vec2(inCtxBUV.z, (inCtxBUV.w + sbase) & 0xFFu)
+                                   : vec2(inCtxBUV.x, (inCtxBUV.y + sbase) & 0xFFu);
         if (scrollOn) { uvm[ia].y += uvdv; uvm[ib].y += uvdv; }
 
         /* A split vertex's members (tj_desc) over its base triangle, the

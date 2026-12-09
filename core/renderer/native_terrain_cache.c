@@ -144,7 +144,7 @@ typedef struct {
     float ofH[4];      /* ofx, ofy, H, poly-anim alpha */
     float aux[4];      /* near-plane view-Z, H_canon, env-anim colour alpha, fogscale */
     int32_t fog[4];    /* fogRefBase, gflags, cullRefS2, ot_terms */
-    float sdv[128][4]; /* per-tile scroll V offsets (lq, hqA, hqB, 0) */
+    float sdv[128][4]; /* per-tile scroll V offsets (lq, hqA, hqB, 1 + accumulator) */
     /* Portal inner-rim cull frames (portal_rim_classify mirror): the CPU's
      * double frames rounded to float. rim_cnt.x = plane count (0 = test
      * off). */

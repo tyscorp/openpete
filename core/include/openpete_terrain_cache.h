@@ -245,11 +245,12 @@ typedef struct {
                            * bits 0-7 lp_base_slots, 8-11 lp_bias_slots,
                            * 12-15 hp_bias_slots, 16 lp_farcull_keyed
                            * (game_layout.terrain)                            */
-    /* Per-tile fractional UV-scroll V offsets for THIS build (env texture
-     * anim, sub-tick lerp of the 7-bit accumulator): [0] = LQ/flat-face dv,
-     * [1]/[2] = HQ record entries 1-2 / 3-4 (the two ring halves), [3] pad.
-     * All zero on canonical builds (whole-texel committed decode). Faces
-     * carry their tile id in flags16; the vertex stage adds the offset. */
+    /* Per-tile UV-scroll state for THIS build (env texture anim): [0] =
+     * LQ/flat-face fractional dv, [1]/[2] = HQ record entries 1-2 / 3-4
+     * (the two ring halves), [3] = 1 + the tile's 7-bit accumulator, from which
+     * the vertex stage derives the whole-texel V base the bake took out of
+     * the tile's V bytes. Zero for a tile off the scroller list. Faces carry
+     * their tile id in flags16; the vertex stage adds base and offset. */
     float   scroll_dv[128][4];
     /* [r] = the 4x4 near-cell row r's V offset: that row's tiles carry
      * ((scroll >> 1) + 16*r) & 0x3F, wrapped like [1]/[2]. */

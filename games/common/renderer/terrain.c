@@ -116,13 +116,13 @@ static float   s_tanim_dvhq[128][2];  /* HQ record entries 1-2 / 3-4 (scroll>>1)
 static float   s_tanim_dvcell[128][4]; /* HQ record 4x4 cell rows 0-3 (scroll>>1, +16 per row) */
 static int     s_tanim_have;          /* any tile active - skips the per-face test */
 static int     s_tanim_en;            /* OPENPETE_TERRAIN_TANIM latch (re-extract only) */
-/* Tiles on the live scroller list, refreshed EVERY build (canonical included).
- * The retained-GPU path claims any sector touching one: a baked mesh can
- * neither ride the per-present fractional offset above, nor track the HQ
- * sibling record, which advances even on ticks where the 16-byte LQ entry is
- * byte-identical (scroll>>2 unchanged) - so the LQ-snapshot generations that
- * schedule rebuilds legitimately miss those advances. */
+/* Tiles on the live scroller list and their 7-bit accumulators, refreshed
+ * every build (canonical included). The retained cache bakes a scrolled
+ * tile's V bytes with the whole-texel scroll the game wrote taken out
+ * (tscroll_vbase) and its vertex stage adds the current one back from the
+ * accumulator, so a scroll step leaves the bake valid. */
 static uint8_t s_tscroll_tile[128];
+static uint8_t s_tscroll_cur[128];
 static int     s_tscroll_have;
 
 /* ---- per-game decode switches --------------------------------------------- */
@@ -3862,7 +3862,9 @@ typedef struct tsface {
     uint32_t tgen;                                 /* s_tgen[tile] at texmat decode (anim liveness) */
     uint32_t tgenHq;                               /* s_tgen[hq_idx] at last refresh - the scroll
                                                     * accumulator gen for the HQ sibling record
-                                                    * (bake liveness; the CPU near path reads it live) */
+                                                    * (the CPU near path reads the record live) */
+    uint32_t tcgen, tcgenHq;                       /* s_tcgen[tile] / s_tcgen[hq_idx] at last refresh
+                                                    * (retained-bake liveness, scroll steps excluded) */
     tmat mat; float tu[4], tv[4];                  /* tiledef half +0 (far/LQ; LP untextured) */
     tmat matN; float tuN[4], tvN[4];               /* tiledef half +8 (near tile, .s t0<=0 branch) */
 } tsface_t;
@@ -3910,6 +3912,112 @@ static void tsc_tile_gens(CPUState* cpu, uint32_t lqTable, uint32_t texCnt) {
         if (diff) { memcpy(s_lqsnap[t], w, sizeof(w)); s_tgen[t]++; s_tgen_epoch++; }
     }
     s_lqsnap_base = lqTable;
+}
+
+/* Scroll row codes: the whole-texel V the scroller writes into a tiledef's
+ * V bytes (word0 byte 1, word1 byte 1) is acc >> 2 on the LQ entry (TSV_LQ)
+ * and ((acc >> 1) + 16 * r) & 0x3F on an HQ record tiledef of row code r:
+ * quadrants 0-1 r 0, quadrants 2-3 r 2, 4x4 cell row r (Spyro 1
+ * r_environment.s 0x8002A930-0x8002AA14; Spyro 3 environment.s
+ * 0x8002106C-0x800210B8, whose word1 V is that plus 0x1F). */
+#define TSV_LQ 4
+
+/** @brief Returns the whole-texel V the scroller writes for an accumulator into a tiledef of one row code.
+ * @param acc The 7-bit accumulator.
+ * @param r The row code: 0-3 an HQ record row, TSV_LQ the LQ entry.
+ * @return The V byte value. */
+static uint32_t tscroll_vbase(uint32_t acc, int r) {
+    acc &= 0x7Fu;
+    return r == TSV_LQ ? acc >> 2 : ((acc >> 1) + 16u * (uint32_t)r) & 0x3Fu;
+}
+
+/** @brief Returns the row code of the HQ record tiledef at a byte offset in its record.
+ * @param off The tiledef's byte offset from the record base.
+ * @return The row code (tscroll_vbase), or -1 for an offset outside the
+ *         quadrant and 4x4 cell tiledefs. */
+static int tscroll_hq_row(uint32_t off) {
+    const uint32_t q0 = game_layout.terrain.hq_sub0, c0 = game_layout.terrain.hq_cells4;
+    if (off >= q0 && off < q0 + 32u) return (int)(((off - q0) >> 4) << 1);
+    if (c0 && off >= c0 && off < c0 + 128u) return (int)((off - c0) >> 5);
+    return -1;
+}
+
+/** @brief Takes a whole-texel V base out of the two V bytes of one tiledef's words, modulo 256.
+ * @param w The tiledef's word0 and word1; rewritten.
+ * @param base The V base. */
+static void tscroll_unbase(uint32_t w[2], uint32_t base) {
+    for (int k = 0; k < 2; k++)
+        w[k] = (w[k] & 0xFFFF00FFu) | ((((w[k] >> 8) - base) & 0xFFu) << 8);
+}
+
+/* Content generations: s_tcgen[t] steps when tile t's tiledefs change other
+ * than by a scroll step, i.e. when the words the retained cache bakes, with
+ * the scroll base taken out (tscroll_unbase), change. For a tile off the
+ * scroller list that is its LQ entry (the words tsc_tile_gens compares); for
+ * a scroller it is the LQ entry and every quadrant and 4x4 cell tiledef of
+ * its HQ record, plus the scroller state itself. */
+#define TCS_WORDS (1 + 4 + 2 * 20)
+static uint32_t s_tcgen[128];
+static uint32_t s_tcsnap[128][TCS_WORDS] OP_GUARDED_BY(sim);
+static uint32_t s_tcsnap_lq OP_GUARDED_BY(sim), s_tcsnap_hq OP_GUARDED_BY(sim);
+
+/** @brief Fills one tile's content signature words.
+ *
+ * Word 0 is the scroller flag; words 1-4 the LQ entry; on a scroller the
+ * rest are its HQ record's four quadrant and sixteen cell tiledefs, each
+ * with its row's scroll base taken out (the LQ entry with TSV_LQ's), zero
+ * otherwise and on a layout without the cells.
+ * @param cpu The guest CPU state.
+ * @param t The tile.
+ * @param lqTable The LQ table's guest address.
+ * @param hqTable The HQ table's guest address, or 0.
+ * @param w Receives TCS_WORDS words. */
+static void tsc_tile_content(CPUState* cpu, uint32_t t, uint32_t lqTable, uint32_t hqTable,
+                             uint32_t w[TCS_WORDS]) {
+    memset(w, 0, TCS_WORDS * sizeof(w[0]));
+    const int sc = s_tscroll_tile[t] != 0;
+    const uint32_t acc = s_tscroll_cur[t];
+    w[0] = (uint32_t)sc;
+    for (int k = 0; k < 4; k++)
+        w[1 + k] = rd(cpu, lqTable + t * game_layout.terrain.tex_stride + (uint32_t)k * 4u);
+    if (!sc) return;
+    tscroll_unbase(&w[1], tscroll_vbase(acc, TSV_LQ));
+    tscroll_unbase(&w[3], tscroll_vbase(acc, TSV_LQ));
+    if (!hqTable) return;
+    const uint32_t rec = hqTable + t * game_layout.terrain.hq_stride;
+    const int ntile = game_layout.terrain.hq_cells4 ? 20 : 4;
+    for (int i = 0; i < ntile; i++) {
+        const uint32_t off = i < 4 ? game_layout.terrain.hq_sub0 + (uint32_t)i * 8u
+                                   : game_layout.terrain.hq_cells4 + (uint32_t)(i - 4) * 8u;
+        uint32_t* d = &w[5 + 2 * i];
+        d[0] = rd(cpu, rec + off); d[1] = rd(cpu, rec + off + 4u);
+        tscroll_unbase(d, tscroll_vbase(acc, tscroll_hq_row(off)));
+    }
+}
+
+/** @brief Steps the content generation of every tile whose content signature changed since the last call.
+ *
+ * Runs after tsc_scroll_refresh, which publishes the scroller state the
+ * signature reads. A moved LQ or HQ table counts every tile as changed. A
+ * content step also steps s_tgen[t] and s_tgen_epoch, so cached faces see
+ * it through tsc_refresh_anim. Returns at once when lqTable is 0.
+ * @param cpu The guest CPU state.
+ * @param lqTable The LQ table's guest address, or 0.
+ * @param hqTable The HQ table's guest address, or 0.
+ * @param texCnt The entry count. */
+static void tsc_tile_content_gens(CPUState* cpu, uint32_t lqTable, uint32_t hqTable, uint32_t texCnt)
+    OP_REQUIRES(sim) {
+    if (!lqTable) return;
+    if (texCnt > 128) texCnt = 128;
+    const int rebase = lqTable != s_tcsnap_lq || hqTable != s_tcsnap_hq;
+    for (uint32_t t = 0; t < texCnt; t++) {
+        uint32_t w[TCS_WORDS];
+        tsc_tile_content(cpu, t, lqTable, hqTable, w);
+        if (!rebase && memcmp(w, s_tcsnap[t], sizeof(w)) == 0) continue;
+        memcpy(s_tcsnap[t], w, sizeof(w));
+        s_tcgen[t]++; s_tgen[t]++; s_tgen_epoch++;
+    }
+    s_tcsnap_lq = lqTable; s_tcsnap_hq = hqTable;
 }
 typedef struct {
     uint32_t s, sig[5];
@@ -3965,6 +4073,8 @@ typedef struct {
      * the decoded verts (content hash, not the unconditional per-tick
      * re-decode). */
     uint32_t decodeGen, texGen, vertGen, vertHash;
+    uint32_t scrollGen;          /* steps on a tile generation change that is a scroll step
+                                  * alone: texGen does not step (tsc_refresh_anim) */
     uint32_t tagVertGen;         /* the vertGen the LP coverage tags (uncov, uncovX,
                                   * ride and their counts) were computed at */
     uint32_t tagGen;             /* steps when a re-tag changes any LP face's uncov,
@@ -4226,6 +4336,8 @@ static uint32_t tsc_decode_faces(const twsrc_t* src, uint32_t faces, int nf, int
             uint32_t tbl = (texTblMode == 2) ? hqTable : lqTable;
             F->tb = (int8_t)tb;
             F->tgen = (tb == -1) ? 0 : s_tgen[tb & 0x7F];
+            F->tcgen = s_tcgen[tb & 0x7F];   /* unread for an untextured face (tb -1) */
+            F->tcgenHq = 0;
             if (!src->host) {
                 terrain_texmat(cpu, tbl, tb, hiDetail, &F->mat, F->tu, F->tv);
                 /* Both tiledef halves are cached; the walk picks per face by the
@@ -7012,7 +7124,7 @@ static void tsimp_retexture(CPUState* cpu, tsface_t* F, int hiDetail) {
     terrain_texmat(cpu, TSRC_TEX_BASE, F->tb, hiDetail, &F->mat, F->tu, F->tv);
     terrain_texmat(cpu, TSRC_TEX_BASE, F->tb, 1, &F->matN, F->tuN, F->tvN);
     F->mat.bank = F->matN.bank = 1;
-    F->tgen = F->tgenHq = 0;
+    F->tgen = F->tgenHq = F->tcgen = F->tcgenHq = 0;
 }
 
 /** @brief Copies the bytes a source sector's HP colour reads reach into a sector's borrowed faces.
@@ -7405,7 +7517,7 @@ static void tsv_mark_faces(tscache_t* C) {
             if (hid && f < 256 && hid[t * 256 + f]) continue;
             F[kept] = F[f];
             F[kept].mat.bank = F[kept].matN.bank = 1;
-            F[kept].tgen = F[kept].tgenHq = 0;
+            F[kept].tgen = F[kept].tgenHq = F[kept].tcgen = F[kept].tcgenHq = 0;
             kept++;
         }
         if (F) *n = kept;
@@ -9259,13 +9371,15 @@ static int tsc_scroll_desc(CPUState* cpu, uint32_t desc, int pair,
     if (ct >= 128) return 0;
     s_tscroll_tile[ct] = 1; s_tscroll_have = 1;
     uint32_t cur = cpu->read_half(desc + 6) & 0x7Fu;
+    s_tscroll_cur[ct] = (uint8_t)cur;
     /* Accumulator-change generation: the scroller advances the HQ sibling
      * record on ticks where the 16-byte LQ entry is byte-identical
-     * (scroll>>2 unchanged), so tsc_tile_gens alone would leave a stale GPU
-     * bake. Track the raw 7-bit accumulator and bump the tile generation on
-     * every advance (canonical builds only - it moves at tick boundaries);
-     * the re-decode is a no-op for the CPU path when the LQ bytes coincide,
-     * and texGen rebuilds the bake. */
+     * (scroll>>2 unchanged), so tsc_tile_gens alone would miss it. Track the
+     * raw 7-bit accumulator and bump the tile generation on every advance
+     * (canonical builds only - it moves at tick boundaries), which
+     * re-decodes the cached faces' materials. The retained cache's bake is
+     * scroll-invariant and follows the content generation instead
+     * (tsc_tile_content_gens). */
     static uint16_t s_tscroll_acc[128];
     if (!s_vanim_sub && s_tscroll_acc[ct] != (uint16_t)cur) {
         s_tscroll_acc[ct] = (uint16_t)cur;
@@ -9344,31 +9458,34 @@ scan:
                 openpete_frame, s_vanim_pres, s_vanim_sub, s_tanim_en, dbg_desc, dbg_paired);
 }
 
-/** @brief Re-decodes the materials of HP faces whose tile generation moved, and tracks their HQ sibling generations.
+/** @brief Re-decodes the materials of HP faces whose tile generation moved, and tracks their HQ sibling and content generations.
  *
  * @param cpu The guest CPU state.
  * @param F0 The faces.
  * @param n The face count.
  * @param tbl The texture table the faces decode from.
  * @param hiDetail The hi-detail flag passed to terrain_texmat.
- * @return 1 when any face's material or HQ generation changed, else 0. */
+ * @return Bit 0 set when any face's tile or HQ generation changed, bit 1
+ *         when any face's content generation (s_tcgen) changed. */
 static int tsc_refresh_faces(CPUState* cpu, tsface_t* F0, int n, uint32_t tbl, int hiDetail) {
     int changed = 0;
     for (int f = 0; f < n; f++) {
         tsface_t* F = &F0[f];
-        /* HQ sibling liveness: the scroll accumulator gen for the record id
-         * (which can differ from tb). The near path decodes the record live
-         * per emit, so nothing re-decodes here - but the GPU bake reads it
-         * at build time and must go stale (texGen) when it advances. */
+        /* HQ sibling liveness: the record id can differ from tb. The near
+         * path decodes the record live per emit, so nothing re-decodes here;
+         * the retained bake reads it at build time and follows its content
+         * generation. */
         if (F->quad && !tface_near_excl(F->w3)) {
-            uint32_t gh = s_tgen[F->hq_idx & 0x7F];
-            if (F->tgenHq != gh) { F->tgenHq = gh; changed = 1; }
+            const uint32_t h = F->hq_idx & 0x7Fu;
+            if (F->tgenHq != s_tgen[h]) { F->tgenHq = s_tgen[h]; changed |= 1; }
+            if (F->tcgenHq != s_tcgen[h]) { F->tcgenHq = s_tcgen[h]; changed |= 2; }
         }
         if (F->tb == -1) continue;
-        uint32_t g = s_tgen[F->tb & 0x7F];
-        if (F->tgen == g) continue;
-        F->tgen = g;
-        changed = 1;
+        const uint32_t t = F->tb & 0x7Fu;
+        if (F->tcgen != s_tcgen[t]) { F->tcgen = s_tcgen[t]; changed |= 2; }
+        if (F->tgen == s_tgen[t]) continue;
+        F->tgen = s_tgen[t];
+        changed |= 1;
         terrain_texmat(cpu, tbl, F->tb, hiDetail, &F->mat, F->tu, F->tv);
         terrain_texmat(cpu, tbl, F->tb, 1, &F->matN, F->tuN, F->tvN);
     }
@@ -9381,8 +9498,9 @@ static int tsc_refresh_faces(CPUState* cpu, tsface_t* F0, int n, uint32_t tbl, i
  * refresh (s_tgen_epoch). Each HP face whose tile generation advanced is
  * re-decoded; a quad's HQ record generation is tracked without a re-decode,
  * since the near path decodes the record per emit. LP faces are untextured
- * and skipped. Any change bumps texGen,
- * which marks the sector's GPU bake stale.
+ * and skipped. A content change (s_tcgen) bumps texGen, which marks the
+ * sector's GPU bake stale; a change that is a scroll step alone bumps
+ * scrollGen, which only a scroll-variant bake follows (tgpu_scroll_variant).
  * @param cpu The guest CPU state.
  * @param C The cached sector.
  * @param lqTable The LQ texture table's guest address.
@@ -9399,7 +9517,8 @@ static void tsc_refresh_anim(CPUState* cpu, tscache_t* C,
     int changed = tsc_refresh_faces(cpu, C->hpF, C->nHpF, tbl, hiDetail);
     /* GPU-cache liveness: baked materials (incl. the HQ sub-quad tiledefs,
      * which the env anim rewrites in the sibling record) went stale. */
-    if (changed) C->texGen++;
+    if (changed & 2) C->texGen++;
+    else if (changed) C->scrollGen++;
 }
 
 /** @brief Reads one unaligned 32-bit word from a host copy of guest memory, in host byte order.
@@ -11268,6 +11387,9 @@ static double   s_rim_rowmax = 1.0;   /* max ||M row||/4096 - world->view scale 
 typedef struct {
     uint32_t s;                       /* sector vaddr chunks were built from (0 = none) */
     uint32_t decodeGen, texGen, vertGen, colHash;
+    uint32_t scrollGen;               /* tscache_t.scrollGen at the bake */
+    uint8_t  bakeScrollVar;           /* the bake took a scroll base out of a V the next
+                                       * scroll step does not keep (tgpu_vbase) */
     uint32_t lastColFrame;            /* VBL of the last colour-hash check */
     int      unbuildable;             /* claim reason latched at this decodeGen:
                                        * 0 fine, 1 arena-full, 2 scroll-anim,
@@ -11288,7 +11410,7 @@ typedef struct {
     /* Pack/selector claim latches: the scan answers depend on the decoded
      * texmats (decodeGen/texGen) and on the pack registry / selector set
      * (their own generations); 0 = unscanned (both counters start at 1). */
-    uint32_t scanDecodeGen, scanTexGen;
+    uint32_t scanDecodeGen, scanTexGen, scanScrollGen;
     uint32_t tpGen;                   /* texture_pack_generation at last pack scan */
     unsigned selEpoch;                /* openpete_mods_material_terrain_epoch at last scan */
     uint8_t  tpClaim;
@@ -12780,6 +12902,43 @@ static int tgpu_hdfold_face(int fold, const tmat* m,
     return a;
 }
 
+/* Set by a bake that took a scroll base out of a V the next scroll step
+ * does not keep at the same distance from that base (tgpu_vbase): the
+ * slot then re-bakes on every scroll step (tgpu_scroll_variant). */
+static _Thread_local int s_tscroll_var;
+
+/** @brief Returns the whole-texel V a bake takes out of a scene face's tiledef V bytes, the base the vertex stage adds back.
+ *
+ * tscroll_vbase of the tile's accumulator for a tile on this build's
+ * scroller list; 0 for any other tile, a borrowed or imported face (face
+ * bit 11, which the vertex stage reads as no scroll) and a preview bake
+ * (its globals carry no scroll). The bake stores (V - base) & 0xFF and the
+ * vertex stage draws ((stored + base) & 0xFF) + the fractional offset, the
+ * V the game wrote plus that offset. A mod texture's V (doubled and
+ * clamped by decode_tiledef_span) and a tiledef off the scrolled rows
+ * (row < 0, taken as row 0) do not move with the base, so they mark the
+ * bake scroll-variant.
+ * @param tile The face's tile id (flags16 bits 5-11).
+ * @param r The tiledef's row code (tscroll_vbase), or -1.
+ * @param face_flags The face's face_flags.
+ * @param m The tiledef's decoded material.
+ * @return The base, 0..63. */
+static uint32_t tgpu_vbase(int tile, int r, uint32_t face_flags, const tmat* m) {
+    tile &= 0x7F;
+    if (s_tpv_sink || (face_flags & (1u << 11)) || !s_tscroll_tile[tile]) return 0;
+    if (m->bpp == 32 || r < 0) s_tscroll_var = 1;
+    const uint32_t vb = tscroll_vbase(s_tscroll_cur[tile], r < 0 ? 0 : r);
+    return vb;
+}
+
+/** @brief Returns an HQ face's scroll key for the cell and split-triangle tile bakes: its HQ record id in bits 0-6 and its face_flags bit 11.
+ * @param F The face.
+ * @param T The face template.
+ * @return The key. */
+static uint32_t tgpu_vscroll_key(const tsface_t* F, const tgpu_face_t* T) {
+    return ((uint32_t)F->hq_idx & 0x7Fu) | (T->face_flags & (1u << 11));
+}
+
 /** @brief Decodes quadrant q's tile of a near face's HQ record.
  *
  * The 8-byte tile at hq_sub0 + q*8 with the D_8006D058 orientation applied,
@@ -12889,10 +13048,11 @@ static int tgpu_bake_hq2(CPUState* cpu, tgpu_buf* buf, int ab, int with_var,
          * face's ladder-fade words (terrain.vert hqw) */
         H.matn0 = 0u; H.matn1 = 0u;
         tgpu_corner_t c0 = sq[q][0], c1 = sq[q][1], c2 = sq[q][2], c3 = sq[q][3];
-        c0.uf = (uint8_t)u[0]; c0.vf = (uint8_t)v[0]; c0.role = 0;
-        c1.uf = (uint8_t)u[1]; c1.vf = (uint8_t)v[1]; c1.role = 1;
-        c2.uf = (uint8_t)u[2]; c2.vf = (uint8_t)v[2]; c2.role = 2;
-        c3.uf = (uint8_t)u[3]; c3.vf = (uint8_t)v[3]; c3.role = 3;
+        const uint32_t vb = tgpu_vbase(F->hq_idx, (q >> 1) << 1, T->face_flags, &m);
+        c0.uf = (uint8_t)u[0]; c0.vf = (uint8_t)((uint32_t)v[0] - vb); c0.role = 0;
+        c1.uf = (uint8_t)u[1]; c1.vf = (uint8_t)((uint32_t)v[1] - vb); c1.role = 1;
+        c2.uf = (uint8_t)u[2]; c2.vf = (uint8_t)((uint32_t)v[2] - vb); c2.role = 2;
+        c3.uf = (uint8_t)u[3]; c3.vf = (uint8_t)((uint32_t)v[3] - vb); c3.role = 3;
         {   /* HQ tiles replace like any textured half */
             float uA[3] = { u[0], u[1], u[2] }, vA[3] = { v[0], v[1], v[2] };
             float uB[3] = { u[1], u[2], u[3] }, vB[3] = { v[1], v[2], v[3] };
@@ -12924,22 +13084,26 @@ static int tgpu_bake_hq2(CPUState* cpu, tgpu_buf* buf, int ab, int with_var,
  * @param abe The face's ABE bit.
  * @param hp_bucket The material bucket written into mat0 from bit 24.
  * @param hdfold 1 to fold the tile onto its HD replacement.
+ * @param vs The face's scroll key: tile id in bits 0-6, face_flags bit 11
+ *        in bit 11 (tgpu_vbase); the cell row is the scroll row.
+ * @param row The cell's row, 0-3.
  * @param t Receives the record entry.
  * @param cls Receives the draw-class arena.
  * @param blended Receives 1 when the material is blended.
  * @return 0, or -1 when the HD fold cannot bake the tile. */
 static int tgpu_cell_tile(CPUState* cpu, uint32_t e, int abe, int hp_bucket,
-                          int hdfold, rhi_terrain_cell_tile* t, uint8_t* cls,
-                          uint8_t* blended) {
+                          int hdfold, uint32_t vs, int row, rhi_terrain_cell_tile* t,
+                          uint8_t* cls, uint8_t* blended) {
     tmat m; float u[4], v[4];
     memset(&m, 0, sizeof(m)); m.bpp = 16;
     decode_tiledef_span(cpu, e, abe, &m, u, v, 0x0F, TN_MODTEX_HQ);
     tiledef_apply_ori(cpu, e, u, v);
     t->mat0 = tgpu_pack_mat0(&m) | ((uint32_t)hp_bucket << 24);
     t->mat1 = (uint32_t)(m.clut_raw & 0xFFFF);
+    const uint32_t vb = tgpu_vbase((int)(vs & 0x7Fu), row, vs, &m);
     for (int q = 0; q < 4; q++) {
         t->uv[q * 2 + 0] = (uint8_t)u[q];
-        t->uv[q * 2 + 1] = (uint8_t)v[q];
+        t->uv[q * 2 + 1] = (uint8_t)((uint32_t)v[q] - vb);
     }
     {
         float uA[3] = { u[0], u[1], u[2] }, vA[3] = { v[0], v[1], v[2] };
@@ -13108,8 +13272,8 @@ static int tgpu_bake_cells4(CPUState* cpu, tgpu_buf* buf, int ab, int with_var, 
     uint8_t cls[16], blended[16];
     for (int i = 0; i < 16; i++) {
         uint32_t e = hqBase + game_layout.terrain.hq_cells4 + (uint32_t)i * 8u;
-        if (tgpu_cell_tile(cpu, e, F->abe, hp_bucket, hdfold, &tiles[i], &cls[i],
-                           &blended[i]) != 0) {
+        if (tgpu_cell_tile(cpu, e, F->abe, hp_bucket, hdfold, tgpu_vscroll_key(F, T), i >> 2,
+                           &tiles[i], &cls[i], &blended[i]) != 0) {
             *fail = 5;
             return -1;
         }
@@ -13129,13 +13293,16 @@ static int tgpu_bake_cells4(CPUState* cpu, tgpu_buf* buf, int ab, int with_var, 
  * @param abe The face's ABE bit.
  * @param hp_bucket The material bucket written into mat0 from bit 24.
  * @param hdfold 1 to fold the tile onto its HD replacement.
+ * @param vs The face's scroll key (tgpu_cell_tile).
+ * @param row The tile's scroll row code (tscroll_hq_row of its offset in
+ *        the record), or -1; stored in uv[7] for the vertex stage.
  * @param t Receives the record entry.
  * @param cls Receives the draw-class arena.
  * @param blended Receives 1 when the material is blended.
  * @return 0, or -1 when the HD fold cannot bake the tile. */
 static int tgpu_tri_tile(CPUState* cpu, const nt_sub* sub, int rot, int abe,
-                         int hp_bucket, int hdfold, rhi_terrain_cell_tile* t,
-                         uint8_t* cls, uint8_t* blended) {
+                         int hp_bucket, int hdfold, uint32_t vs, int row,
+                         rhi_terrain_cell_tile* t, uint8_t* cls, uint8_t* blended) {
     tmat m; float u4[4], v4[4], u[3], v[3]; int matdiff;
     memset(&m, 0, sizeof(m)); m.bpp = 16;
     decode_tiledef_span(cpu, sub->e, abe, &m, u4, v4, 0x0F, TN_MODTEX_HQ);
@@ -13143,11 +13310,13 @@ static int tgpu_tri_tile(CPUState* cpu, const nt_sub* sub, int rot, int abe,
     memset(t, 0, sizeof(*t));
     t->mat0 = tgpu_pack_mat0(&m) | ((uint32_t)hp_bucket << 24);
     t->mat1 = (uint32_t)(m.clut_raw & 0xFFFF);
+    const uint32_t vb = tgpu_vbase((int)(vs & 0x7Fu), row, vs, &m);
     for (int q = 0; q < 3; q++) {
         t->uv[q * 2 + 0] = (uint8_t)u[q];
-        t->uv[q * 2 + 1] = (uint8_t)v[q];
+        t->uv[q * 2 + 1] = (uint8_t)((uint32_t)v[q] - vb);
     }
     t->uv[6] = (uint8_t)sub->cell;
+    t->uv[7] = (uint8_t)(row < 0 ? 0 : row);
     {
         int hd = tgpu_hdfold_face(hdfold, &m, u, v, NULL, NULL);
         if (hd < 0) return -1;
@@ -13208,8 +13377,8 @@ static int tgpu_bake_tri(CPUState* cpu, tgpu_buf* buf, int ab, int with_var, int
     for (int i = 0; i < n; i++) {
         nt_sub sub;
         nt_sub_of(cpu, &nf, tier2, i, 0, &sub);
-        if (tgpu_tri_tile(cpu, &sub, nf.rot, F->abe, hp_bucket, hdfold,
-                          &tiles[i], &cls[i], &blended[i]) != 0) {
+        if (tgpu_tri_tile(cpu, &sub, nf.rot, F->abe, hp_bucket, hdfold, tgpu_vscroll_key(F, T),
+                          tscroll_hq_row(sub.e - hqBase), &tiles[i], &cls[i], &blended[i]) != 0) {
             *fail = 5;
             return -1;
         }
@@ -14667,6 +14836,21 @@ typedef struct {
     const uint8_t* tjm;      /* its faces' marked-edge split marks (tj_pass_marks), or NULL */
 } tgpu_hpset;
 
+/** @brief Takes the LQ scroll base out of a flat face's corner V bytes, both tile halves, after the HD fold has read them.
+ * @param T The face record.
+ * @param k The corners; their vf and vn are rewritten.
+ * @param n The corner count, 3 or 4.
+ * @param F The face; an untextured face (tb -1) carries no scroll tile. */
+static void tgpu_flat_unbase(const tgpu_face_t* T, tgpu_corner_t* k, int n, const tsface_t* F) {
+    if (F->tb == -1) return;
+    const uint32_t bf = tgpu_vbase(F->tb, TSV_LQ, T->face_flags, &F->mat);
+    const uint32_t bn = tgpu_vbase(F->tb, TSV_LQ, T->face_flags, &F->matN);
+    for (int q = 0; q < n; q++) {
+        k[q].vf = (uint8_t)(k[q].vf - bf);
+        k[q].vn = (uint8_t)(k[q].vn - bn);
+    }
+}
+
 /** @brief Emits an HP face's flat-variant triangles with their texel UVs and HD-fold entries.
  *
  * A quad emits (i0, i1, i3) and (i1, i3, i2) with the GT4 UV corners
@@ -14701,6 +14885,7 @@ static int tgpu_bake_hp_flat(const tgpu_hpctx* X, tgpu_face_t* T, tgpu_corner_t 
             T->matf1 |= (uint32_t)hdF << 16;
             T->matn1 |= (uint32_t)hdN << 16;
         }
+        tgpu_flat_unbase(T, k, 4, F);
         /* Outer edges i0-i1 and i3-i0, then i3-i2 and i2-i1; the
          * diagonal i1-i3 carries no node. */
         const tgpu_corner_t h0[3] = { k[0], k[1], k[3] }, h1[3] = { k[1], k[3], k[2] };
@@ -14726,6 +14911,7 @@ static int tgpu_bake_hp_flat(const tgpu_hpctx* X, tgpu_face_t* T, tgpu_corner_t 
         T->matf1 |= (uint32_t)hdF << 16;
         T->matn1 |= (uint32_t)hdN << 16;
     }
+    tgpu_flat_unbase(T, k, 3, F);
     const int n[3] = { tj_face_edge_n(T->tjm, 0), tj_face_edge_n(T->tjm, 1), tj_face_edge_n(T->tjm, 2) };
     uint32_t rec = OPTC_PREV_REC_NONE;
     return tgpu_emit_face_split(X->buf, da, X->ab, X->with_var, T, k, 0, n, k, &rec) != 0 ? -1 : 0;
@@ -15312,12 +15498,20 @@ static void taud_poison(int sec_index, tgpu_buf* buf) OP_REQUIRES(sim) {
     }
 }
 
-/** @brief Reports whether a slot's texture generation moved, unless the skip-tex control drops that trigger.
+/** @brief Reports whether a slot's bake must follow a scroll step: it folded HD entries, whose match reads the scrolled V, or its bake marked itself scroll-variant.
+ * @param T The slot.
+ * @return 1 when a scroll step re-bakes the slot. */
+static int tgpu_scroll_variant(const tgpu_slot_t* T) {
+    return T->bakeScrollVar || openpete_native_hdfold_on();
+}
+
+/** @brief Reports whether a slot's texture content generation moved, or its scroll generation under a scroll-variant bake, unless the skip-tex control drops that trigger.
  * @param T The slot.
  * @param SC The decoded sector.
  * @return 1 when the bake must follow the texture generation. */
 static int taud_tex_moved(const tgpu_slot_t* T, const tscache_t* SC) OP_REQUIRES_SHARED(sim) {
-    return T->texGen != SC->texGen && !s_taud_skip_tex;
+    return (T->texGen != SC->texGen || (T->scrollGen != SC->scrollGen && tgpu_scroll_variant(T)))
+        && !s_taud_skip_tex;
 }
 
 /** @brief Reports whether a poly-anim sector rolled since its bake, unless the skip-anim control drops that trigger.
@@ -16168,10 +16362,11 @@ static void tgpu_bake_note_misses(int slot) {
  *         fails; 5 when a face cannot be HD-folded (tgpu_hdfold_face). */
 static int tgpu_build_sector(CPUState* cpu, int slot, const tscache_t* SC,
                              uint32_t hqTable, int sec_index, int with_var) {
-    /* UV-scroll is mirrored: the accumulator-change tile generations rebuild
-     * the bake per whole-texel advance (incl. the HQ-sibling-only ticks, via
-     * tgenHq), and sub-tick fractional offsets ride the globals' per-tile dv
-     * table (flags16 carries the face's tile id). */
+    /* UV-scroll is mirrored: a scrolled tile's V bytes bake with the
+     * whole-texel scroll base taken out (tgpu_vbase), and the vertex stage
+     * adds back the base of the current accumulator and the fractional
+     * offset from the globals' per-tile table (flags16 carries the face's
+     * tile id), so a scroll step re-bakes nothing. */
     tgpu_buf buf[OPTC_ARENA_COUNT];
     memset(buf, 0, sizeof(buf));
     int ok = 0;
@@ -16788,7 +16983,8 @@ static unsigned tbk_trigger_bits(const tgpu_slot_t* T, const tscache_t* SC, int 
     unsigned m = 0;
     if (!ringBaked && SC->polyanim && T->animRoll != SC->vrollPres) m |= TBK_TRIG_ROLL;
     if (!ringBaked && T->vertGen != SC->vertGen) m |= TBK_TRIG_VERT;
-    if (T->texGen != SC->texGen) m |= TBK_TRIG_TEX;
+    if (T->texGen != SC->texGen || (T->scrollGen != SC->scrollGen && tgpu_scroll_variant(T)))
+        m |= TBK_TRIG_TEX;
     if (T->bakeTagGen != SC->tagGen) m |= TBK_TRIG_TAG;
     if (tgpu_canim_stale(T, SC)) m |= TBK_TRIG_COL;
     return m ? m : TBK_TRIG_OTHER;
@@ -16949,8 +17145,9 @@ static int tgpu_ensure(CPUState* cpu, const tscache_t* SC, uint32_t hqTable,
      * walk, so validating or rebuilding chunks for it would be waste - its
      * existing chunks stay allocated but unpublished (SF_DRAWN clear) until
      * the claim lifts, when the normal dirty check below takes over. */
-    if (T->scanDecodeGen != SC->decodeGen || T->scanTexGen != SC->texGen) {
-        T->scanDecodeGen = SC->decodeGen; T->scanTexGen = SC->texGen;
+    if (T->scanDecodeGen != SC->decodeGen || T->scanTexGen != SC->texGen
+        || T->scanScrollGen != SC->scrollGen) {
+        T->scanDecodeGen = SC->decodeGen; T->scanTexGen = SC->texGen; T->scanScrollGen = SC->scrollGen;
         T->tpGen = 0; T->selEpoch = 0;      /* force both rescans */
     }
     {
@@ -17010,6 +17207,7 @@ static int tgpu_ensure(CPUState* cpu, const tscache_t* SC, uint32_t hqTable,
         T->gen = (uint8_t)((T->gen + 1u) & 7u);
         T->s = SC->s;
         T->decodeGen = SC->decodeGen; T->texGen = SC->texGen; T->vertGen = SC->vertGen;
+        T->scrollGen = SC->scrollGen;
         T->animRoll = SC->vrollPres;
         tgpu_canim_latch(T, SC);
         T->bakeTpGen = T->tpGen;
@@ -17028,7 +17226,9 @@ static int tgpu_ensure(CPUState* cpu, const tscache_t* SC, uint32_t hqTable,
         static int bid_[2] = { -1, -1 };
         static const char* const bname_[2] = { "ter.bake.static", "ter.bake.polyanim" };
         ter_prof_open(&bid_[SC->polyanim != 0], bname_[SC->polyanim != 0]);
+        s_tscroll_var = 0;
         T->unbuildable = tgpu_build_or_hold(cpu, slot, SC, hqTable, sec_index, with_var, meter);
+        T->bakeScrollVar = (uint8_t)s_tscroll_var;
         s_ring_bake = 0;
         ter_prof_close();
         s_tgpu_rebuilds++;
@@ -21597,6 +21797,7 @@ static void terrain_build(CPUState* cpu, int32_t occGroup) OP_REQUIRES(sim) {
     tn_modtex_walk_begin();                                            /* re-registered mod textures */
     tsc_envm_refresh(cpu, tenv_rd(cpu, game_layout.env.sector_count));   /* env-anim membership */
     tsc_scroll_refresh(cpu);                                           /* env-anim UV scroll (sub-tick) */
+    tsc_tile_content_gens(cpu, lqTable, hqTable, tenv_rd(cpu, game_layout.env.tex_count));
     tface_differ_refresh(cpu, hqTable, tenv_rd(cpu, game_layout.env.tex_count));
     /* OPENPETE_TERRAIN_TEXTBL: 0=auto(near->HQ,far->LQ) 1=force LQ 2=force HQ (debug) */
     static tn_envvbl_t textbl_c;
@@ -21768,6 +21969,7 @@ static void terrain_build(CPUState* cpu, int32_t occGroup) OP_REQUIRES(sim) {
                     tcg.scroll_dv[t][0] = s_tanim_dvlq[t];
                     tcg.scroll_dv[t][1] = s_tanim_dvhq[t][0];
                     tcg.scroll_dv[t][2] = s_tanim_dvhq[t][1];
+                    tcg.scroll_dv[t][3] = (float)(s_tscroll_cur[t] + 1u);   /* 1 + the accumulator: the whole-texel base */
                     memcpy(tcg.scroll_dvc[t], s_tanim_dvcell[t], sizeof(tcg.scroll_dvc[t]));
                 }
         tcg.fog_ref_base = fogRefBase;

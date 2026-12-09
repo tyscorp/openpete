@@ -4128,6 +4128,7 @@ games/common/renderer/terrain.c	-	s_tanim_dvlq	static	-
 games/common/renderer/terrain.c	-	s_tanim_en	static	-	
 games/common/renderer/terrain.c	-	s_tanim_have	static	-	
 games/common/renderer/terrain.c	-	s_tbk	static	-	owed: declared with no form and no row before the new-global refusal
+games/common/renderer/terrain.c	-	s_tcgen	static	-	sim writes it; the launcher preview decode (ingest slot) reads it in tsc_decode_faces, so OP_GUARDED_BY(sim) stops at entry_assets, as for its sibling s_tgen
 games/common/renderer/terrain.c	-	s_terrain_saved_occGroup	static	-	
 games/common/renderer/terrain.c	-	s_tex_faces	static	-	
 games/common/renderer/terrain.c	-	s_tex_tris	static	-	
@@ -4215,6 +4216,7 @@ games/common/renderer/terrain.c	-	s_tsc_miss	static	-
 games/common/renderer/terrain.c	-	s_tsc_stamp	static	-	
 games/common/renderer/terrain.c	-	s_tsca	static	-	owed: declared with no form and no row before the new-global refusal
 games/common/renderer/terrain.c	-	s_tsca_on	static	-	owed: declared with no form and no row before the new-global refusal
+games/common/renderer/terrain.c	-	s_tscroll_cur	static	-	sim writes it; the launcher preview bake (ingest slot) reaches tgpu_vbase, so OP_GUARDED_BY(sim) stops at entry_assets, as for its sibling s_tscroll_tile
 games/common/renderer/terrain.c	-	s_tscroll_have	static	-	
 games/common/renderer/terrain.c	-	s_tscroll_tile	static	-	
 games/common/renderer/terrain.c	-	s_tsrc_terr	static	-	
