@@ -26,118 +26,93 @@ openpete.com; the changelog page of the shipped docs makes it relative.
 
 ## Unreleased
 
-### General
+## General
 
-- Settings menu: a line above **EXIT GAME** names what the selected row changes. `--help` ends with the
-  documentation's address.
-- Settings menu: a **FOG** row below **LOD** sets `--fog`: **AUTO** (follows the LOD), **ORIGINAL**, **PER-PIXEL**
-  or **OFF**.
-- A setting in `openpete.toml` or an `OPENPETE_*` environment variable whose value is the wrong type or out of range
-  (`ssaa = 0`, `lod = "turbo"`, `OPENPETE_MOUSE=maybe`) no longer stops the game from starting: it prints a warning
-  and the setting keeps its default. The same value typed on the command line, and any refused value under
-  `--config-report`, still exits with an error.
-- An unknown key in `openpete.toml`, an unknown flag or a key that is not a flag in its `[args]` table, and an
-  unknown action, binding or table under `[keys]` no longer stop the game from starting: each prints a warning
-  naming the file, the table and the key, and is ignored. `--config-report` still
-  exits with an error on it; an unknown flag typed on the command line still does.
-- `OPENPETE_WIREFRAME`, `OPENPETE_TERRAIN_CACHE`, `OPENPETE_DISC_CACHE`, `OPENPETE_LOAD_DELAY` and
-  `OPENPETE_TERRAIN_VISIBILITY` set from an `[env]` table in `openpete.toml` take effect.
-- `--help` lists `--ingest`, `--compile-mods`, `--log-file` and `--no-log-file` with the player-facing flags, and
-  `--psycross-native-raster` with the debug flags. `--run-recomp` is removed; its spelling is the environment
-  variable `OPENPETE_RUN_RECOMP`.
-- Spyro 2 and 3: `--keys-report` prints every key action and its binding.
-- Spyro 1 and 2: `--skip-to-cutscene` plays the story cutscenes by name (`--skip-to-cutscene zzz` lists them). Spyro 3: `--skip-to-cutscene` plays the 19 story cutscenes by their loading captions, and `--skip-to-area <level>:<area>` boots into a sub-area. `tests/harness/check_skip_targets.sh` and the `skip_targets_spyro-N` ctests run every row of `games/<game>/corpus/skip-targets.manifest`.
-- Scene depth is now reversed on the float depth format (`gl_FragCoord.z` = 1/viewZ, larger is nearer),
-  so distant surfaces no longer tie and flicker by draw order. Mod shaders reading depth through
-  `op_viewz_scene` or `op_vz_from_depth` are unaffected. The constants `OP_DEPTH_AFFINE` and
-  `DEPTH_AFFINE` are renamed `OP_DEPTH_REVERSED` and `DEPTH_REVERSED`; the old names stay as aliases.
-  Raw `gl_FragCoord.z` values are not a stable interface.
-- Spyro 2/3: gem glints keep their size and spin between ticks; zaps keep their width; tracer ribbons and
-  meshes move smoothly; the terrain's animated colours blend between ticks
+- Improved GPU performance by about 50%, and up to 75% with extended LOD
+- Reduced memory usage by 20%
+- Added [player documentation](https://openpete.com/docs/user/)
+- Added [bug reports](https://openpete.com/docs/user/help/reporting-a-bug.html): <kbd>F9</kbd> saves a zip of the last 30 to 60 seconds of play along with your settings and logs
+- Settings menu changes now save automatically
+- Holding Start on a controller opens the settings menu, and holding Select opens the dev overlay
+- Added controller navigation for the dev overlay (default: <kbd>M</kbd>)
+- Added key and controller rebinding to the dev overlay
+- Added [`fog` setting](https://openpete.com/docs/user/graphics/quality.html#fog): `auto`, `original`, `per-pixel` or `off`
+- Added [`gpu` setting](https://openpete.com/docs/user/graphics/display.html#graphics-device) for which graphics card to use
+- Added [`monitor` setting](https://openpete.com/docs/user/graphics/display.html#window) for which display the game opens on
+- Added [`vrr` setting](https://openpete.com/docs/user/graphics/display.html#variable-refresh) for displays with variable refresh (G-SYNC, FreeSync, HDMI VRR)
+- Added [`resolution` setting](https://openpete.com/docs/user/graphics/quality.html#resolution) to specify internal resolution: the window's size (default), a multiple of the original picture, or an exact WxH
+- Added `pad-unfocused` setting to keep controller inputs even when the window loses focus
+- Analog sticks now have the same [response curve](https://openpete.com/docs/user/customizing/controllers.html#stick-response) as on the original console
+- Support DexDrive (`.gme`), VGS (`.mem`) and PSP/PS3 (`.vmp`) memory cards (read-only)
+- The `logs` folder now keeps the logs of the last 15 runs
+- Added [`sector-visibility` setting](https://openpete.com/docs/user/graphics/quality.html#sector-visibility): `auto`, `original`, `frustum` or `filled`
+- Fixed sound falling behind the picture after the game slows down
+- Fixed taking a screenshot (<kbd>F12</kbd>) causing a brief stutter
 
-### Spyro 1
+## Launcher
 
-- The fog-band fade of distant characters follows every displayed frame with interpolation active
+- New launcher design supporting all 3 games
+- The executable is now named `openpete`/`openpete.exe`
+- Added shader precompilation step
+- Warn when trying to add an [unsupported disc](https://openpete.com/docs/user/getting-started/dumping-your-disc.html#unsupported-discs).
+- Launcher [update notifications](https://openpete.com/docs/user/getting-started/updates.html)
+- EXIT GAME in the settings menu returns to the launcher
+- An unknown setting or invalid value in `openpete.toml` now shows a warning and uses the default instead of not booting
+- Error messages now include an error ID that links to its entry in the [troubleshooting guide](https://openpete.com/docs/user/help/troubleshooting.html)
 
-### Spyro 3
+## Spyro 1
 
-- A code mod's change to the program code the game's anti-piracy checks hash is reverted, and the log
-  names the mod. `--scan-guard 0` (config key `scan_guard`, variable `OPENPETE_SCAN_GUARD`) lets the change stay;
-  the flag has no effect on Spyro 1 and 2.
-- Terrain sectors no longer vanish on in-between frames while the camera pans under
-  `--terrain-visibility game`
-- `--skip-to-level` gains a movie of the New Game path for the test corpus
+- Fixed fog in Beast Makers, Misty Bog and Jacques with extended LOD
+- Fixed a crash about 18 minutes in with the music volume set to 0
+- Fixed near gems semitransparent rendering
+- Fixed mobys rendering partly sunk into the ground
+- Fixed mobys very close to the camera rendering with warped textures
+- Fixed some double-sided walls disappearing when seen from behind
+- Fixed neighboring texture rendering along the edges of some surfaces
+- Fixed animated terrain standing still beyond the original game's draw range
+- Fixed particles and shadows disappearing near the left and right edges of the screen in widescreen
+- Fixed interpolation of cutscene letterbox bars
+- Fixed interpolation of moby color shifts
+- Fixed interpolation of fog applied to distant mobys
 
-### Mod SDK
+## Spyro 2
 
-- Materials of mods pinned at `api = 13` or later compose: on mobys, terrain and every other channel, the
-  matching materials down to the first one pinned below 13 draw as one chain of up to four members, highest priority
-  last, where the highest-priority material used to draw alone. When more than four match, the lowest-ranked member
-  drops. A material sets `OP_SEL_EXCLUSIVE` (manifest key `exclusive = true`) to draw alone. A mod pinned below 13 is
-  unchanged. See [Compose materials](https://openpete.com/docs/modding/shaders.html#compose-materials).
-- `env_anim = true` selects the terrain faces the game animates (texture swaps and scrolls, and faces whose
-  vertices or colours the game moves), textured or not; it used to match every textured face. `env_anim = false`
-  (`OP_SEL_ENV_STATIC`) selects the terrain faces the game does not animate, on a mod pinned at `api = 13` or later.
-  See [Shaders](https://openpete.com/docs/modding/shaders.html).
-- The player and tracer channels carry an `ident` per draw kind: `OP_PLAYER_AVATAR`, `OP_PLAYER_MIRROR` (the
-  reflection on ice) and `OP_PLAYER_SUBMERGED` (the half below the water plane) on Spyro 2 and 3; `OP_TRACER_RIBBON`,
-  `OP_TRACER_MESH` and `OP_TRACER_ZAP` (Zoe's zap). A player row with `ident = 0` no longer tints the reflection or
-  the submerged half. See [Shaders](https://openpete.com/docs/modding/shaders.html).
-- `register_shutdown_hook` installs a callback the engine runs once per mod on every deliberate exit (a quit,
-  a closed window, SIGINT or SIGTERM, the end of `--frame-limit`, `--max-runtime-seconds` or `--record-frames`) and
-  before a hot reload's new entry, in reverse load order and before the renderer, the texture registry and audio are
-  torn down, so a mod stops and joins the threads it started. After it returns, the mod's api calls from any thread
-  are refused with one logged warning. See
-  [Code mods](https://openpete.com/docs/modding/code.html#threads-and-shutdown).
-- `texture_register` registers a mod-owned texture from code, the run-time form of
-  `assets/textures/own/<hexid>.png`, legal from any context including a thread the mod starts. See
-  [Textures](https://openpete.com/docs/modding/textures.html).
-- The Linux mod compile line defines `_GNU_SOURCE`, so a mod source can use glibc extensions such as
-  `RTLD_DEFAULT` and `dladdr` from `<dlfcn.h>`; a mod that failed to compile on them now builds.
-  The mod build key now covers the compile flags, so every source mod recompiles once on first boot after the update.
-- Material priority follows the enabled list, later mods first, on every channel including terrain, where a
-  refine no longer outranks a later declarative. Between two materials of one mod, a mod pinned at `api = 13` or later
-  gives the later registration priority; a mod pinned below 13 keeps the first registration, as before. Postfx
-  truncation keeps the highest-priority passes.
-- A refine callback's `-1` on the moby channel means "not mine" for every mod: the moby passes to the next
-  material in priority order that matches it, where it used to draw stock and hide every lower-priority material.
-  `material_register_refine` and `material_set_selector` refuse, with one log line and -1, a refine that cannot take
-  effect (a channel other than moby, terrain or any; a decal shader; a terrain selector with neither a texture key nor
-  `OP_SEL_UNTEXTURED`). A moby selector with `OP_SEL_HP_TIER` no longer matches. A refine is asked once per tick.
-- A terrain refine's `-1` means "not mine" as on the moby channel: the face passes to the next refine keyed
-  to it, then to the highest-priority declarative material matching it, where it used to draw stock. A textured face
-  of an imported sector (no texture id of its own) now matches `OP_SEL_TEXTURED` materials in the retained terrain
-  cache as it does in the walked terrain, where the cache treated it as untextured.
-- A mod can read the discs of other Spyro games in the library. The manifest keys `requires_games` (the
-  mod does not load while a listed game has no disc in the library, and the log, the Mods section and the launcher's
-  version selector name the game) and `optional_games` (the mod loads; the disc calls for a missing game fail) name
-  them. `read_sector` takes a game id (`OPENPETE_MOD_GAME_SPYRO1`, `_SPYRO2`, `_SPYRO3`, or `game_id`), and
-  `game_disc_path` and `game_installed` are new.
-- `antipiracy_scan` reads the state of Spyro 3's anti-piracy checks (the power-on, title and level-load
-  checks, and each level's checking characters and objects) and the game's own pass or fail verdict, read only;
-  `OPENPETE_MOD_ERR_UNSUPPORTED` on Spyro 1 and 2. The example mod `s3-antipiracy-sentinel` (formerly
-  `s3-scan-markers`) colours each checking object by its check's state, lists the other checks in the mods panel,
-  and can show a notification when a check fails.
-- `OPENPETE_MOD_ERR_UNSUPPORTED` (-2) is returned by `read_level_data` and `moby_classes` on a game that
-  does not provide them; every other return value is unchanged.
-- `draw_text` draws on Spyro 2 and 3, in the game's own font.
-- Materials (`[[material]]` rows and `material_register`) apply on every render channel of Spyro 2 and 3,
-  and `moby_classes` works on Spyro 3, where class ids run to 767. `material_register` and
-  `material_register_refine` now refuse a channel the running game does not serve, with one log line and -1, as
-  `[[material]]` rows on that channel are skipped.
-- `vstream_handle` is Spyro 1 only. A mod built for Spyro 2 or 3 that uses it no longer compiles, with
-  an error naming the alternative, moving the stream through the animation header's pointers; a mod built for
-  every game gets 0 and one log line on Spyro 2 and 3.
-- The headers at the root of `sdk/` now include the selected game's headers from `sdk/games/<game>/`;
-  a build line using `-I sdk` alone still compiles as Spyro 1, and naming a game the SDK does not carry stops
-  with an error naming that game.
+- Initial release
 
-### Development
+## Spyro 3
 
-- The 60 harness scripts and `spyro-records-corpus.txt` moved from `scripts/<x>` to
-  `tests/harness/<x>`, and the corpus manifests from `games/<game>/<x>.manifest` to
-  `games/<game>/corpus/<x>.manifest`; the oracle gate `check_psx_oracle.sh` moved with them,
-  its flags, exit codes and golden capture unchanged
+- Initial release
+
+## Linux
+
+- Fixed Wayland display scaling
+- Fixed dev overlay position saving
+- Fixed certain mods not compiling by defining `_GNU_SOURCE` and shipping its own C library headers
+
+## Windows
+
+- Fixed settings, memory cards and mods not loading when the path contains non-English characters
+- Fixed controller input being read up to 15 ms late
+- Fixed graphics card selection on systems with both an AMD iGPU and NVIDIA dGPU
+
+## Mods
+
+- Moved the Mods to a separate tab in the dev overlay
+- Added an **Open folder** button
+
+## Mod SDK
+
+- Mods can target more than one game
+- Added [game-neutral APIs](https://openpete.com/docs/modding/reference/api.html#api-game_id): `game_id`, `gameplay_live`, `player_pose`, `level_id`
+- Added [per-save mod data](https://openpete.com/docs/modding/reference/api.html#api-save_register) (`save_register`)
+- Added [`texture_register`](https://openpete.com/docs/modding/reference/api.html#api-texture_register) to register textures from code
+- Added [`register_shutdown_hook`](https://openpete.com/docs/modding/reference/api.html#api-register_shutdown_hook) to stop a mod's own threads on exit
+- Added [`override_ovl`](https://openpete.com/docs/modding/reference/api.html#api-override_ovl) for overrides inside one overlay
+- Added APIs for reading other games' discs: `read_sector`, `game_disc_path`, `game_installed`, and the manifest keys `requires_games` and `optional_games`
+- Added [buses and service tables](https://openpete.com/docs/modding/buses.html) for mods to communicate with each other
+- Added [host controls](https://openpete.com/docs/modding/host-controls.html) to read/write OpenPete's settings
+- Raised mod memory from one 8 MiB arena to a 14 MiB pool plus a 480 MiB general pool (`OP_GALLOC_NO_DMA`)
+- Added [shader material composition](https://openpete.com/docs/modding/shaders.html#compose-materials)
 
 ## v0.4.3 - 2026-10-29 (Current)
 
