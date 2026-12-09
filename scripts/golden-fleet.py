@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# xvfb-guard: private-display -- every game launch runs inside the podman
+# capture container (--network=none), which has no display to open a window on.
 """golden-fleet.py -- place presentation-golden units on a fleet of hosts.
 
     golden-fleet.py status [--hosts a,b]
