@@ -33,9 +33,9 @@ openpete.com; the changelog page of the shipped docs makes it relative.
 - Added [player documentation](https://openpete.com/docs/user/)
 - Added [bug reports](https://openpete.com/docs/user/help/reporting-a-bug.html): <kbd>F9</kbd> saves a zip of the last 30 to 60 seconds of play along with your settings and logs
 - Settings menu changes now save automatically
-- Holding Start on a controller opens the settings menu, and holding Select opens the dev overlay
-- Added controller navigation for the dev overlay (default: <kbd>M</kbd>)
-- Added key and controller rebinding to the dev overlay
+- Holding Start on a controller opens the settings menu, and holding Select opens the advanced menu
+- Added controller navigation for the advanced menu (<kbd>M</kbd>)
+- Added key and controller rebinding to the advanced menu
 - Added [`fog` setting](https://openpete.com/docs/user/graphics/quality.html#fog): `auto`, `original`, `per-pixel` or `off`
 - Added [`gpu` setting](https://openpete.com/docs/user/graphics/display.html#graphics-device) for which graphics card to use
 - Added [`monitor` setting](https://openpete.com/docs/user/graphics/display.html#window) for which display the game opens on
@@ -46,7 +46,7 @@ openpete.com; the changelog page of the shipped docs makes it relative.
 - Support DexDrive (`.gme`), VGS (`.mem`) and PSP/PS3 (`.vmp`) memory cards (read-only)
 - The `logs` folder now keeps the logs of the last 15 runs
 - Added [`sector-visibility` setting](https://openpete.com/docs/user/graphics/quality.html#sector-visibility): `auto`, `original`, `frustum` or `filled`
-- Fixed sound falling behind the picture after the game slows down
+- Fixed sound falling behind after the game simulation slows down
 - Fixed taking a screenshot (<kbd>F12</kbd>) causing a brief stutter
 
 ## Launcher
@@ -54,7 +54,7 @@ openpete.com; the changelog page of the shipped docs makes it relative.
 - New launcher design supporting all 3 games
 - The executable is now named `openpete`/`openpete.exe`
 - Added shader precompilation step
-- Warn when trying to add an [unsupported disc](https://openpete.com/docs/user/getting-started/dumping-your-disc.html#unsupported-discs).
+- Warn when trying to add an [unsupported disc](https://openpete.com/docs/user/getting-started/dumping-your-disc.html#unsupported-discs)
 - Launcher [update notifications](https://openpete.com/docs/user/getting-started/updates.html)
 - EXIT GAME in the settings menu returns to the launcher
 - An unknown setting or invalid value in `openpete.toml` now shows a warning and uses the default instead of not booting
@@ -69,8 +69,8 @@ openpete.com; the changelog page of the shipped docs makes it relative.
 - Fixed mobys very close to the camera rendering with warped textures
 - Fixed some double-sided walls disappearing when seen from behind
 - Fixed neighboring texture rendering along the edges of some surfaces
-- Fixed animated terrain standing still beyond the original game's draw range
-- Fixed particles and shadows disappearing near the left and right edges of the screen in widescreen
+- Fixed animated terrain freezing beyond the game's original draw distance
+- Fixed particles and shadows disappearing near the edges of the screen in widescreen
 - Fixed interpolation of cutscene letterbox bars
 - Fixed interpolation of moby color shifts
 - Fixed interpolation of fog applied to distant mobys
@@ -86,7 +86,7 @@ openpete.com; the changelog page of the shipped docs makes it relative.
 ## Linux
 
 - Fixed Wayland display scaling
-- Fixed dev overlay position saving
+- Fixed advanced menu position saving
 - Fixed certain mods not compiling by defining `_GNU_SOURCE` and shipping its own C library headers
 
 ## Windows
@@ -97,7 +97,7 @@ openpete.com; the changelog page of the shipped docs makes it relative.
 
 ## Mods
 
-- Moved the Mods to a separate tab in the dev overlay
+- Moved the Mods to a separate tab in the advanced menu
 - Added an **Open folder** button
 
 ## Mod SDK
@@ -141,7 +141,7 @@ openpete.com; the changelog page of the shipped docs makes it relative.
 - Added field of view (FOV) option
 - Split out wobble and pixelation options
 - Reduced VRAM usage
-- Fixed the dev menu (default: <kbd>M</kbd>) opening and closing the first time
+- Fixed the advanced menu (<kbd>M</kbd>) opening and closing the first time
 - Implemented mouse support for the in-game menu, freecam and bindings (<code>mouse:left</code>, <code>mouse:wheel_up</code>, <code>mouse:x</code>)
 
 ### Spyro 1
