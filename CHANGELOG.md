@@ -87,7 +87,7 @@ openpete.com; the changelog page of the shipped docs makes it relative.
 
 - Fixed Wayland display scaling
 - Fixed advanced menu position saving
-- Fixed certain mods not compiling by defining `_GNU_SOURCE` and shipping its own C library headers
+- Fixed certain mods not compiling by defining `_GNU_SOURCE` and shipping own C library headers
 
 ## Windows
 
