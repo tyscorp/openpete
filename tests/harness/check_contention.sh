@@ -3,8 +3,9 @@
 # repeated, as a measurement of capture survival under load.
 #
 # The corpus capture forks one game process per leg and caps them at
-# CORPUS_JOBS (default 3/8 of nproc, lowered to the legs MemAvailable fits; see
-# scripts/lib/corpus_jobs_default.sh). Legs have been
+# CORPUS_JOBS (default 3/8 of nproc), each leg admitted only while the class
+# peaks of the running legs plus its own fit MemAvailable minus a reserve
+# (scripts/corpus-jobs.sh, scripts/lib/corpus_jobs_default.sh). Legs have been
 # lost mid-run on a loaded machine: the process disappears, its tiles are
 # never written, and the only trace is a MISSING row in the diff - a symptom
 # that reads like a corpus-shape error rather than like a killed process, and
@@ -12,12 +13,10 @@
 # the golden's own legs at the job count the corpus picks when the caller
 # sets none (cj_default_jobs, scripts/lib/corpus_jobs_default.sh), the largest
 # count any corpus script presents to the machine on its own, for ROUNDS
-# rounds, and keeps every round's log. An inherited CORPUS_JOBS or
-# LP_NUM_THREADS is dropped, and CJ_MEMAVAIL_KIB with them, so the row always
-# measures that count. A larger
-# CORPUS_JOBS is a caller's override and outside the row: at nproc on a 16-core,
-# 30 GB host the legs (up to ~4 GB resident each) exhaust memory and the
-# kernel OOM killer ends them with SIGKILL (exit 137).
+# rounds, and keeps every round's log. An inherited CORPUS_JOBS,
+# LP_NUM_THREADS, CJ_MEMAVAIL_KIB or CJ_BUDGET_MIB is dropped, so the row
+# always measures that count under the corpus's own memory admission. A
+# larger CORPUS_JOBS is a caller's override and outside the row.
 #
 # What counts as a contention failure, per round:
 #   - an exit status outside {0, 1}. 0 is a clean golden and 1 is a golden
@@ -81,7 +80,7 @@ pg_manifest_dry_run_exit
 [[ -x "$PG_BIN" && -f "$PG_DISC" ]] ||
     { echo "contention: SKIP (binary or disc missing)"; exit 64; }
 
-unset CJ_MEMAVAIL_KIB
+unset CJ_MEMAVAIL_KIB CJ_BUDGET_MIB
 JOBS="$(cj_default_jobs)"
 unset CORPUS_JOBS LP_NUM_THREADS
 OUT="${PG_BUILD_DIR:-build/linux-release}/contention/$GAME"

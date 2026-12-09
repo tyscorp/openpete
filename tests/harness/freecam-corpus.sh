@@ -224,9 +224,10 @@ while IFS= read -r row; do
     echo "[$slug] level=$level start=$start pose='$pose'${launch:+  launch=$launch}"
     for lod in $CAP_LODS; do
       tag="$(lod_tag "$lod")"
-      cj_run pg_leg_retry "${slug}__${tag}canon" run_leg "$slug" "$flim" canon --screenshot-on-frame "$start" "$lod" "$level" "$pose" "$launch" "$row"
-      cj_run pg_leg_retry "${slug}__${tag}inter" run_leg "$slug" "$flim" inter --screenshot-intermediate-on-frame "$local_istart" "$lod" "$level" "$pose" "$launch" "$row"
-      cj_run pg_leg_retry "${slug}__${tag}ident" run_leg "$slug" "$flim" ident --screenshot-intermediate-on-frame "$start" "$lod" "$level" "$pose" "$launch" "$row"
+      mib="$(cj_leg_mib "$GAME" "$lod" "${PG_RUN_ARGS[*]} $launch")"   # the leg class's admission price (scripts/corpus-jobs.sh)
+      cj_run_mem "$mib" pg_leg_retry "${slug}__${tag}canon" run_leg "$slug" "$flim" canon --screenshot-on-frame "$start" "$lod" "$level" "$pose" "$launch" "$row"
+      cj_run_mem "$mib" pg_leg_retry "${slug}__${tag}inter" run_leg "$slug" "$flim" inter --screenshot-intermediate-on-frame "$local_istart" "$lod" "$level" "$pose" "$launch" "$row"
+      cj_run_mem "$mib" pg_leg_retry "${slug}__${tag}ident" run_leg "$slug" "$flim" ident --screenshot-intermediate-on-frame "$start" "$lod" "$level" "$pose" "$launch" "$row"
     done
   done
 done < "$MANIFEST"

@@ -78,9 +78,9 @@ a second on the host. A leg whose report compares fewer than every blessed
 row, or lists a missing tile, ends the `add` with exit 1 after printing the
 tails of the leg's logs.
 
-The sweep runs slots 1, 2, 4, ... up to the host's core count (capped at the
-legs the host's `MemAvailable` fits, `cj_mem_jobs` in
-`scripts/lib/corpus_jobs_default.sh`) and stops at the first step that
+The sweep runs slots 1, 2, 4, ... up to the host's core count (memory is
+admitted per leg inside each step, `scripts/corpus-jobs.sh`) and stops at the
+first step that
 improves wall time by under 10% or whose leg's minimum `MemAvailable` falls
 under 2 GiB. `slots` is the smallest sweep value past which wall time
 improves by under 10%, lowered while the leg's minimum `MemAvailable` is
@@ -196,9 +196,13 @@ scripts/golden-fleet.py clean --all --hosts box2  # every fleet file on box2
    is disabled, unreachable, has no container engine, is uncalibrated,
    runs another governor than the calibrated one, lacks free space (the
    sync set, the build tree and the largest candidate set, plus the image
-   when it must ship), or its golden lock is held. Each host's slots
-   are lowered to the legs its own `MemAvailable` fits (`cj_mem_jobs`: the
-   per-leg peak and reserve in `scripts/lib/corpus_jobs_default.sh`). The local host is
+   when it must ship), its golden lock is held, or its `MemAvailable` fits
+   no leg of the dearest class (`cj_mem_jobs`). A host's slots are its
+   core cap: the corpus runner on the host admits a leg only while the
+   class peaks of its running legs plus the new leg's fit the host's
+   `MemAvailable` minus the reserve (`scripts/corpus-jobs.sh`; the class
+   peaks, read from a leg's game, `--lod` and `OPENPETE_TERRAIN_CACHE_FORCE`, are
+   in `scripts/lib/corpus_jobs_default.sh`). The local host is
    left out, as under `--no-local` and printed with the reason, while it is
    busy: a landing holds `land-train.lock` in the git common directory,
    `land-branch.sh`, `land-train.sh` or `sched_gate.py` runs, a game

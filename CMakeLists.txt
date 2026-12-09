@@ -2122,7 +2122,7 @@ if(OPENPETE_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/CMake
 
     # Capture survival under contention. Runs the presentation golden's own
     # legs at the corpus's default job count (cj_default_jobs: 3/8 of nproc,
-    # lowered to the legs MemAvailable fits)
+    # each leg admitted by its class's memory peak)
     # for three rounds and keeps each round's log and MemAvailable minimum.
     # A golden divergence (exit 1) is a rendering verdict and passes here;
     # what fails is a leg that died - an exit outside {0,1}, a MISSING tile,
@@ -2145,6 +2145,16 @@ if(OPENPETE_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/CMake
             RUN_SERIAL TRUE
             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     endforeach()
+
+    # Corpus memory admission without a game process: leg classification
+    # from launch fields, and queued jobs that never sum past the budget
+    # beside one another, run concurrently and are held by memory.
+    add_test(NAME corpus_jobs_admission
+             COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/harness/check_corpus_jobs.sh)
+    set_tests_properties(corpus_jobs_admission PROPERTIES
+        LABELS "unit;tooling"
+        TIMEOUT 60
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
     # Freeze-backdrop source frame, windowed. Per row of
     # games/<slug>/corpus/freeze-backdrop-corpus.manifest, one windowed replay

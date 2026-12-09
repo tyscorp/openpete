@@ -432,9 +432,10 @@ while IFS= read -r row; do
     # Sweep both LOD modes: original (untagged golden) + extended (lodext__ tag).
     for lod in $CAP_LODS; do
       tag="$(lod_tag "$lod")"
-      cj_run pg_leg_retry "${key}__${tag}canon" run_one "$name" "$key" "$flim" canon --screenshot-on-frame "$canon" "$lod" "$freeze" "$launch" "$row"
-      cj_run pg_leg_retry "${key}__${tag}inter" run_one "$name" "$key" "$flim" inter --screenshot-intermediate-on-frame "$inter" "$lod" "$freeze" "$launch" "$row"
-      cj_run pg_leg_retry "${key}__${tag}ident" run_one "$name" "$key" "$flim" ident --screenshot-intermediate-on-frame "$canon" "$lod" "$freeze" "$launch" "$row"
+      mib="$(cj_leg_mib "$GAME" "$lod" "${PG_RUN_ARGS[*]} $launch")"   # the leg class's admission price (scripts/corpus-jobs.sh)
+      cj_run_mem "$mib" pg_leg_retry "${key}__${tag}canon" run_one "$name" "$key" "$flim" canon --screenshot-on-frame "$canon" "$lod" "$freeze" "$launch" "$row"
+      cj_run_mem "$mib" pg_leg_retry "${key}__${tag}inter" run_one "$name" "$key" "$flim" inter --screenshot-intermediate-on-frame "$inter" "$lod" "$freeze" "$launch" "$row"
+      cj_run_mem "$mib" pg_leg_retry "${key}__${tag}ident" run_one "$name" "$key" "$flim" ident --screenshot-intermediate-on-frame "$canon" "$lod" "$freeze" "$launch" "$row"
     done
   done
 done < "$MANIFEST"

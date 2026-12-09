@@ -8,8 +8,15 @@
 # corpora take ~24 minutes together, which made the presentation golden too
 # expensive to run per change; that cost is scheduling, not work.
 #
-# CORPUS_JOBS caps concurrency (default 3/8 of nproc, lowered to the legs
-# MemAvailable fits: scripts/lib/corpus_jobs_default.sh). The captures render under
+# CORPUS_JOBS caps concurrency (default 3/8 of nproc:
+# scripts/lib/corpus_jobs_default.sh). Memory is admitted per leg: a job
+# queued with cj_run_mem carries its class price (cj_leg_mib), and it starts
+# only while the prices of the running jobs plus its own fit the budget
+# (cj_mem_budget_mib: MemAvailable when this file is sourced minus the
+# reserve; CJ_BUDGET_MIB set by the caller replaces it), or when no job runs.
+# A job queued with cj_run is priced at the dearest class. Admission is in
+# queue order: a job that does not fit holds the jobs behind it. cj_wait
+# prints how many starts memory held back. The captures render under
 # software Vulkan, which is ITSELF multithreaded, so the useful ceiling is well
 # below core count - past it the jobs just contend and wall-clock stops
 # improving. CORPUS_JOBS=1 restores strictly serial execution, which is the
@@ -25,6 +32,7 @@
 # Usage:
 #   source scripts/corpus-jobs.sh
 #   cj_run some_function arg1 arg2      # queues, blocking only when full
+#   cj_run_mem MIB some_function arg1   # the same, priced at MIB for admission
 #   cj_wait || fail=1                   # drains; non-zero if ANY job failed
 #
 # cj_run backgrounds the call, so a job cannot report failure by assigning to a
@@ -45,20 +53,26 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/sandbox.sh"
 _cj_status="$(mktemp -t corpus-jobs.XXXXXX)"
 trap 'rm -f "${_cj_status:?}"; op_sandbox_cleanup' EXIT
 
-# Block until a slot frees. `wait -n` returns as soon as ANY child exits.
-_cj_slot() {
-  while (( $(jobs -rp 2>/dev/null | wc -l) >= CORPUS_JOBS )); do
-    wait -n 2>/dev/null || break
-  done
-}
+CJ_BUDGET_MIB="${CJ_BUDGET_MIB:-$(cj_mem_budget_mib)}"
 
-cj_run() {
-  _cj_slot
+# Queue a job priced at MIB for memory admission. args: mib command arg...
+cj_run_mem() {
+  local mib="$1"; shift
+  cj_admit "$mib"
   { "$@" || echo x >> "$_cj_status"; } &
+  cj_admitted "$!" "$mib"
 }
 
+# Queue a job priced at the dearest class. args: command arg...
+cj_run() {
+  cj_run_mem "$CJ_LEG_PEAK_MIB" "$@"
+}
+
+# Drain every job; print the memory admission's record when it held a start.
+# Returns non-zero when any job failed.
 cj_wait() {
   wait
+  cj_admission_note
   [[ -s "$_cj_status" ]] && { : > "$_cj_status"; return 1; }
   return 0
 }
