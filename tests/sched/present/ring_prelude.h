@@ -48,9 +48,9 @@ static void render_frame_common(uint64_t record_pts_us, bool have_ref);
 static int slot_grow(scene_slot_t *sl, int n) { (void)sl; (void)n; return 1; }
 /** @brief Stub: a refused publish keeps no build stamp. */
 static void scene_keep_refused_stamp(void) {}
-/** @brief Stub: no face-id debug view.
- * @param on Unused. */
-static void scene_faceid_debug(int on) { (void)on; }
+/** @brief Stub: no triangle-filtering scene diagnostics.
+ * @param report Unused. */
+static void scene_debug_filters(int report) { (void)report; }
 /** @brief Exchange two triangle runs, as native_render.c's helper does.
  * @param a One run.
  * @param b The other. */

@@ -1459,7 +1459,10 @@ typedef struct {
  * twins counted once per copy the defer window holds, times 2 / N for N
  * the buffer cap, so N buffers hold twice that near content; the near
  * cells cell_r x 2 / N; every other arena, and any estimate below it, the
- * floor (16,384 vertices, 1,024 records on a cell arena). The
+ * floor (16,384 vertices, 1,024 records on a cell arena). An arena whose
+ * family's counts are all 0 (a near-cell blend arena: cell_r, or its
+ * class's plain_v and anim_v) estimates 0 and is allocated one element,
+ * reserving no floor. The
  * store's estimate is (prev_rec + split_anim_units) x the defer factor +
  * coltab_units + split_units + ring_units. Prints the outgoing figures' `[tc-est]` census line when the level changes.
  * @param level_id The level the table belongs to.

@@ -1816,12 +1816,14 @@ static void scene_hist_push(void) OP_REQUIRES_SHARED(sim) {
     if (s_scene_hist_count < SCENE_HIST) s_scene_hist_count++;
 }
 
-/** @brief Drop every completed-scene triangle of one blend class, under OPENPETE_SCENE_DROP_BLEND.
+/** @brief Drop every scene triangle of one blend class, under OPENPETE_SCENE_DROP_BLEND.
  *
  * OPENPETE_SCENE_DROP_BLEND=<n> names the class (0 opaque, 1 alpha, 2
- * additive, 3 subtractive), read once; unset leaves the scene whole. It
- * isolates which transparency class owns an artifact without touching any
- * feeder. */
+ * additive, 3 subtractive, 4 quarter-add), read once; unset leaves the scene
+ * whole. It isolates which transparency class owns an artifact without
+ * touching any feeder. The pass is idempotent and runs wherever
+ * scene_debug_filters runs. Terrain the retained cache draws is not a scene
+ * triangle and stays. */
 static void scene_drop_blend_debug(void) OP_REQUIRES(sim) {
     static int db = -2;
     if (db == -2) { const char* e = op_envrow_get("OPENPETE_SCENE_DROP_BLEND");
@@ -1870,6 +1872,17 @@ static void scene_faceid_debug(int report) OP_REQUIRES(sim) {
     s_scene_n = w;
 }
 
+/** @brief Apply the scene diagnostics that filter triangles to the accumulator: the blend-class drop, then the face identity.
+ *
+ * Runs on every scene a present can compose: the accumulator when it
+ * closes, when a present or capture composes it in place, and when it is
+ * published into the scene ring. Both passes are idempotent.
+ * @param report Nonzero lets the face-identity pass print its kept count. */
+static void scene_debug_filters(int report) OP_REQUIRES(sim) {
+    scene_drop_blend_debug();
+    scene_faceid_debug(report);
+}
+
 /** @brief Close the completed scene sitting in the accumulator and push it into the frame-history ring.
  *
  * Warns once when the scene store refused triangles, reports a new demand
@@ -1899,8 +1912,7 @@ static void scene_close_completed(int push) OP_REQUIRES(sim) {
                     s_scene_frame, want, s_scene_n, s_scene_v.cap, s_scene_dropped); }
     }
     s_scene_dropped = 0;
-    scene_drop_blend_debug();
-    scene_faceid_debug(1);
+    scene_debug_filters(1);
     alpha_census(s_scene, s_scene_n);  /* census the completed scene (runs even headless) */
     if (push) scene_hist_push();
     else s_scene_moved = 0;   /* a moved scene's slot stays unnamed by the ring */
@@ -24949,7 +24961,7 @@ int openpete_native_scene_publish(int64_t target_ns, int kind, double alpha, int
      * accumulator takes the slot's former run and holds no scene until the
      * next one begins (every eager re-extract begins its scene). */
     if (!slot_grow(sl, 0)) { scene_keep_refused_stamp(); return -1; }
-    scene_faceid_debug(0);
+    scene_debug_filters(0);
     scene_run_swap(&sl->tri_v, &s_scene_v);
     sl->tri = (scene_tri_t*)sl->tri_v.data;
     sl->n = s_scene_n; sl->bg = s_scene_bg; sl->fade = s_scene_fade; sl->freeze = s_scene_freeze;
@@ -25119,7 +25131,7 @@ void openpete_native_render_frame(uint64_t record_pts_us) OP_REQUIRES(sim)
      * (gating it off for vk blanked the captured native-intermediate frames). */
     sync_vram_texture();
     bool have_ref = sync_reference_texture();
-    scene_faceid_debug(0);   /* an inline present composes the open scene in place */
+    scene_debug_filters(0);   /* an inline present composes the open scene in place */
     scene_live_t lv;
     const scene_live_t *lprev = ps_live_begin(&lv);
     freeze_bd_edge();
@@ -27527,7 +27539,7 @@ int openpete_native_render_screenshot_all(const char *base) OP_REQUIRES(sim)
     /* Headless never runs openpete_native_render_frame, so the truescope
      * re-bake must happen here, outside the compose's command recording. */
     truescope_apply_pending();
-    scene_faceid_debug(0);   /* a capture can compose the open scene */
+    scene_debug_filters(0);   /* a capture can compose the open scene */
     s_scene_shot_compose = 1;
     s_scene_shot_lag = s_nr.headless ? 1 : 0;
     scene_live_t lv;
@@ -27570,7 +27582,7 @@ int openpete_native_render_capture_rgba(unsigned char **out, int *w, int *h) OP_
     *out = NULL;
     freeze_src_settle();   /* as in openpete_native_render_screenshot_all */
     truescope_apply_pending();
-    scene_faceid_debug(0);   /* a capture can compose the open scene */
+    scene_debug_filters(0);   /* a capture can compose the open scene */
     s_scene_shot_compose = 1;
     s_scene_shot_lag = s_nr.headless ? 1 : 0;
     scene_live_t lv;

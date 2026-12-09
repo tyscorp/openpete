@@ -494,7 +494,8 @@ static struct {
     _Atomic uint32_t bind_refusals;  /* refused set-2 binds (display thread counts) */
     uint32_t         bind_refusals_seen;
     /* ---- content estimate (openpete_tercache_set_content) ----
-     * est: the builder's per-arena estimate for the table being baked;
+     * est: the builder's per-arena estimate for the table being baked, 0
+     * for an arena the table's content leaves empty;
      * rz_est: the copy a level-edge request carries to the device thread,
      * written before the request's release store as rz_store_cap is.
      * The census keeps, per level, the estimate the level latched with,
@@ -568,6 +569,10 @@ static uint32_t tc_floor_cap(int arena)
     return OPTC_ARENA_IS_CELL(arena) ? 1024u : 16384u;
 }
 
+/* The capacity of an arena the content estimate leaves empty: one element,
+ * the least a device buffer holds, so the arena reserves no floor. */
+#define TC_EMPTY_CAP 1u
+
 /** @brief Return OPENPETE_TC_INITIAL_CAP, read once, or 0 when unset or not positive.
  * @return The vertex count. */
 static long tc_initial_cap_env(void)
@@ -589,7 +594,8 @@ static long tc_initial_cap_env(void)
  * binds after the vertex arenas do. A harness squeezes the primaries with
  * it so the growth path runs; growth steps are sized by it too. Without
  * it the size is the arena's content estimate (@p est,
- * openpete_tercache_set_content) raised to the floor, or the floor when no
+ * openpete_tercache_set_content) raised to the floor, TC_EMPTY_CAP when the
+ * estimate is 0 (the content leaves the arena empty), or the floor when no
  * estimate exists yet.
  * @param arena Arena index.
  * @param est The per-arena estimate, or NULL when none has been made.
@@ -602,6 +608,7 @@ static uint32_t tc_initial_cap(int arena, const uint32_t *est)
         return (uint32_t)ov;
     }
     const uint32_t f = tc_floor_cap(arena);
+    if (est && est[arena] == 0) return TC_EMPTY_CAP;
     return (est && est[arena] > f) ? est[arena] : f;
 }
 
@@ -3327,9 +3334,21 @@ void openpete_tercache_set_content(int level_id, const openpete_tercache_content
     for (int k = 0; k < OPTC_CLASS_COUNT - 1; k++)
         e[OPTC_ARENA_CELL_ANIM_BASE + k] = c->ca_r[k] + (D - 1u) * c->ca_roll_r[k];
     e[OPTC_ARENA_CN_OPAQUE] = 2u * c->cell_r / N;
+    /* An arena holds content when its family's source counts are nonzero.
+     * The near and near-cell figures divide by N and can round a nonzero
+     * count to 0, so emptiness reads the counts, never the quotient. A
+     * near-cell blend arena has no estimate of its own: its records come
+     * from HP faces of its class, which plain_v and anim_v count. */
+    uint8_t has[OPTC_ARENA_COUNT];
+    for (int a = 0; a < OPTC_ARENA_COUNT; a++) has[a] = e[a] != 0;
+    for (int k = 0; k < OPTC_CLASS_COUNT; k++)
+        has[OPTC_ARENA_NEAR_BASE + k] = (c->plain_v[k] | c->anim_v[k]) != 0;
+    has[OPTC_ARENA_CN_OPAQUE] = c->cell_r != 0;
+    for (int k = 1; k < OPTC_CLASS_COUNT - 1; k++)
+        has[OPTC_ARENA_CELL_NEAR_BASE + k] = c->cell_r != 0 && (c->plain_v[k] | c->anim_v[k]) != 0;
     for (int a = 0; a < OPTC_ARENA_COUNT; a++) {
         const uint32_t f = tc_floor_cap(a), v = tc_est_sat(e[a]);
-        s_tc.est[a] = v > f ? v : f;
+        s_tc.est[a] = !has[a] ? 0u : v > f ? v : f;
     }
     s_tc.est_prev = D * (c->prev_rec + c->split_anim_units) + c->coltab_units + c->split_units
                   + c->ring_units;
