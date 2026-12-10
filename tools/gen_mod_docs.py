@@ -430,6 +430,9 @@ def check_releases_against_git(rows: list, api_header: Path,
     """Compare the rows with the release tags of the repository holding
     the headers: every tag from the first row's version on has a row, and
     each row's api and ui_abi equal the defines in the headers at its tag.
+    The newest row alone may name no tag yet: it is the release being cut,
+    whose tag is made after the docs build, and its api and ui_abi equal
+    the defines in the headers of this tree.
     Returns the number of tags checked; 0 when git or the tags are absent
     (a source tree without history), which skips the check. Exits on a
     mismatch."""
@@ -466,6 +469,16 @@ def check_releases_against_git(rows: list, api_header: Path,
                      f"the headers at the tag say api {api}, ui_abi {ui}")
         checked += 1
     missing = set(by_version) - {t for t in tags.split()}
+    newest = rows[-1][0]
+    if missing == {newest}:
+        here = (header_define(api_header.read_text(), "OPENPETE_MOD_API_VERSION"),
+                header_define(ui_header.read_text(), "OPENPETE_MOD_UI_ABI"))
+        if here != by_version[newest]:
+            sys.exit(f"gen_mod_docs: api_releases.toml row {newest} (no tag "
+                     f"yet) says api {by_version[newest][0]}, ui_abi "
+                     f"{by_version[newest][1]}; the headers here say api "
+                     f"{here[0]}, ui_abi {here[1]}")
+        missing = set()
     if missing:
         sys.exit(f"gen_mod_docs: api_releases.toml rows {sorted(missing)} "
                  "name no tag")

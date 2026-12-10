@@ -6,9 +6,10 @@ Subcommands
 -----------
   baseline --game G --dump FILE [--source-sha SHA]
       Write packaging/surface/<G>.json: the OPENPETE_SURFACE_DUMP output
-      FILE with `source_sha` (default: HEAD of this checkout) added.
+      FILE with `source_sha` (default: HEAD of this checkout) added, as
+      the full commit id SHA resolves to.
 
-  convert [--check] [--require-conversion]
+  convert [--check] [--dry-run] [--require-conversion]
       Replace each marked literal on the User pages that equals one
       rendering of one surface macro for the marker's id (in the marker's
       game scope) with that macro, keeping the marker. The text before the
@@ -18,8 +19,12 @@ Subcommands
       literal whose line already holds another element of the same binding
       stay map-only. Prints converted and unconverted counts per id kind,
       lists every unconverted marker, then runs the identity check on the
-      result and writes the pages only when it passes. --check writes
-      nothing and lists the convertible literals. --require-conversion
+      result and writes the pages only when it passes. The identity
+      compares each converted page's expansion with the expansion of the
+      page as it stood, so macros already on a page expand on both sides.
+      --check writes nothing and lists the convertible literals. --dry-run
+      converts and runs the identity check and writes nothing.
+      --require-conversion
       exits 1 (VACUOUS) when nothing converts.
 
   identity [--before-rev REV] [--baseline-dir DIR] [--fresh-dump-dir DIR]
@@ -559,8 +564,9 @@ def cmd_baseline(args):
         print(f"surface_docs: {args.dump} is the {dump.get('game')} dump, "
               f"not {args.game}", file=sys.stderr)
         return 2
-    sha = args.source_sha or subprocess.run(
-        ["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True,
+    sha = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "--verify",
+         (args.source_sha or "HEAD") + "^{commit}"], capture_output=True,
         text=True, check=True).stdout.strip()
     out = {"source_sha": sha}
     out.update(dump)
@@ -592,7 +598,8 @@ def cmd_convert(args, surface):
     if args.require_conversion and not sites:
         print("surface_docs: VACUOUS: the converter converted nothing")
         return 1
-    rc = identity(surface, pages=pages)
+    rc = identity(surface, pages={r: (n, sm.expand(o, surface, r))
+                                  for r, (n, o) in pages.items()})
     added = sum(sm.count_macros(n) - sm.count_macros(o)
                 for n, o in pages.values())
     print(f"surface_docs: macros added {added}, converted {len(sites)}")
@@ -602,6 +609,8 @@ def cmd_convert(args, surface):
     if rc:
         print("surface_docs: identity check failed; pages not written")
         return rc
+    if args.dry_run:
+        return 0
     for r, (new, src) in pages.items():
         if new != src:
             (USER_DIR / r).write_text(new)
@@ -618,6 +627,7 @@ def main():
     b.add_argument("--source-sha")
     c = sub.add_parser("convert")
     c.add_argument("--check", action="store_true")
+    c.add_argument("--dry-run", action="store_true")
     c.add_argument("--require-conversion", action="store_true")
     i = sub.add_parser("identity")
     i.add_argument("--before-rev")

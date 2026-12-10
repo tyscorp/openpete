@@ -1458,6 +1458,14 @@ if(OPENPETE_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/CMake
         LABELS "tooling"
         TIMEOUT 120
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    # The release docs step's converter over the committed pages, macros
+    # included: its identity check passes and nothing is written.
+    add_test(NAME docs_surface_convert
+             COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tools/surface_docs.py convert --dry-run)
+    set_tests_properties(docs_surface_convert PROPERTIES
+        LABELS "tooling"
+        TIMEOUT 120
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     # The docs coverage fence (scripts/fences/surface_coverage.py): every
     # release flag, row, menu row, key action and directive of a shipped
     # game has a docs-map entry or resolves through one, every release value
