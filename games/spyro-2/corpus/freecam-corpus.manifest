@@ -352,3 +352,7 @@ scorch@shadow-lip | pos=(130500, 57600, 15430) yaw=-1314 pitch=-8
 # far-model semi-transparent face (window inside the dome) pops at the LOD envelope instead of fading through fog (user 2026-12-02); @fogpop-ctl one step before it
 shady_oasis@fogpop | pos=(44843, 80631, 29828) yaw=156 pitch=255 | | --aspect 16:9
 shady_oasis@fogpop-ctl | pos=(44789, 80618, 29851) yaw=156 pitch=255 | | --aspect 16:9
+# skelos_badlands@staffparts: the Bonebuilders' staff particles rise near the
+# camera and stay at their spawn point past the extended-LOD boundary and
+# outside the 4:3 window at 16:9 (user 2026-12-10). Blessed before the fix.
+skelos_badlands@staffparts | pos=(103834, 70051, 31763) yaw=-866 pitch=67
