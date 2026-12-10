@@ -695,7 +695,8 @@ else
 fi
 
 # game-arms binds the camera update, the collect function and the sine on
-# every game: by name on Spyro 1, by address on Spyro 2 and 3.
+# every game: by name where the game's symbol table names the function
+# (all three on Spyro 1, the sine on Spyro 2), by address otherwise.
 case "$PG_GAME" in
     spyro-1|spyro-2|spyro-3) want_reg=3 ;;
     *) want_reg=0 ;;

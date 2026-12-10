@@ -49,15 +49,12 @@
 static const openpete_mod_api_t* g_api;
 static openpete_mod_t*           g_self;
 
-/* The moby state byte the refine row reads. Spyro 1 and 3 take it from
- * the typed Moby view, so a layout change fails this compile; Spyro 2's
- * SDK has no Moby struct yet, so its offset is the one its moby draw
- * queue reads (func_80043858: lb 0x48 per 0x58-byte record). */
+/* The moby state byte the refine row reads, from the typed Moby view, so
+ * a layout change fails this compile. Spyro 1's decomp names the field
+ * m_State, Spyro 2's and 3's name it state. */
 #if OPENPETE_GAME_SPYRO1
 #define MOBY_STATE ((uint32_t)offsetof(Moby, m_State))
-#elif OPENPETE_GAME_SPYRO2
-#define MOBY_STATE 0x48u
-#elif OPENPETE_GAME_SPYRO3
+#elif OPENPETE_GAME_SPYRO2 || OPENPETE_GAME_SPYRO3
 #define MOBY_STATE ((uint32_t)offsetof(Moby, state))
 #else
 #error "channel-gallery: no moby state offset for this game"

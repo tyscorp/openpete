@@ -348,10 +348,9 @@ static int refine(const openpete_mod_material_key_t* key, void* out, uint32_t ca
 api->material_register_refine(self, &sel, frag, refine);
 ```
 
-The typed `Moby` view names the state byte (offset `0x48`) `m_State` on
-Spyro 1 and `state` on Spyro 3; Spyro 2's `openpete_game_structs.h` has no
-`Moby` struct yet, so a Spyro 2 build reads the byte at `vaddr + 0x48`
-(`mods/channel-gallery` carries the three arms).
+The sample is written against Spyro 1. The typed `Moby` view names the
+state byte (offset `0x48`) `m_State` on Spyro 1 and `state` on Spyro 2 and
+3 (`mods/channel-gallery` selects the field per game).
 
 Available on the moby channel (keyed per instance) and on terrain (keyed
 per texture ID or the untextured band). Registration and

@@ -155,8 +155,8 @@ with `if (api->api_version >= N)`.
 2. **Through a prototype.** Functions with a natural signature get typed
    wrappers in `openpete_sdk_wrappers.h`: `OP_OVERRIDE_IMPL_Foo`,
    `op_base_Foo(cpu, ...)`, `op_call_Foo(cpu, ...)`, with guest-to-host
-   pointer marshalling. Prototypes exist for part of Spyro 1's and Spyro
-   3's functions and for none of Spyro 2's; the Signature column of each
+   pointer marshalling. Prototypes exist for part of each game's
+   functions; the Signature column of each
    game's Functions page ([Spyro 1](reference/spyro-1/functions.md),
    [Spyro 2](reference/spyro-2/functions.md),
    [Spyro 3](reference/spyro-3/functions.md)) lists them.
@@ -164,5 +164,5 @@ with `if (api->api_version >= N)`.
    are in `cpu->a0..a3`, the return value in `cpu->v0`; the register
    fields need `#include <psx_runtime.h>` (in `sdk/`), since the API
    header only forward-declares `CPUState`. Addresses are
-   pinned to the SCUS-94228 binary; the loader logs a warning on a mod's
+   pinned to the game's binary (SCUS-94228, SCUS-94425 or SCUS-94467); the loader logs a warning on a mod's
    first raw registration.

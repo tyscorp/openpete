@@ -59,25 +59,22 @@ static openpete_mod_t*           g_self;
  * records, ended by the first record whose state byte is -1. Every game's
  * moby draw queue walks it this way (Spyro 2 func_80043858, Spyro 3
  * func_80030478: lw the pointer, then addi 0x58 / lb 0x48 per record, the
- * walk ending on a state of -1). Spyro 1 and 3 take the offsets from the
+ * walk ending on a state of -1). The stride and offsets come from the
  * typed Moby view in openpete_game_structs.h, so a layout change fails
- * this compile; Spyro 2's SDK has no Moby struct yet, so its offsets are
- * the ones its draw queue reads (lw 0xC/0x10/0x14 position, lhu 0x36
- * class, lb 0x48 state). */
+ * this compile. Spyro 2's decomp leaves the pointer word unnamed, so its
+ * list is the address its draw queue loads. */
 #if OPENPETE_GAME_SPYRO1
 #define MOBY_LIST   OP_GADDR_g_LevelMobys
 #define MOBY_STRIDE ((uint32_t)sizeof(Moby))
 #define MOBY_POS    ((uint32_t)offsetof(Moby, m_Position))
 #define MOBY_CLASS  ((uint32_t)offsetof(Moby, m_Class))
 #define MOBY_STATE  ((uint32_t)offsetof(Moby, m_State))
-#elif OPENPETE_GAME_SPYRO2
-#define MOBY_LIST   OP_GADDR_D_80066F14   /* func_80043858: lw D_80066F14 */
-#define MOBY_STRIDE 0x58u
-#define MOBY_POS    0x0Cu
-#define MOBY_CLASS  0x36u
-#define MOBY_STATE  0x48u
-#elif OPENPETE_GAME_SPYRO3
-#define MOBY_LIST   OP_GADDR_D_8006C550   /* func_80030478: lw D_8006C550 */
+#elif OPENPETE_GAME_SPYRO2 || OPENPETE_GAME_SPYRO3
+#if OPENPETE_GAME_SPYRO2
+#define MOBY_LIST   OP_GADDR_D_80066F14      /* func_80043858: lw D_80066F14 */
+#else
+#define MOBY_LIST   OP_GADDR_g_MobyArrayPtr  /* func_80030478: lw D_8006C550 */
+#endif
 #define MOBY_STRIDE ((uint32_t)sizeof(Moby))
 #define MOBY_POS    ((uint32_t)offsetof(Moby, position))
 #define MOBY_CLASS  ((uint32_t)offsetof(Moby, mobyClass))

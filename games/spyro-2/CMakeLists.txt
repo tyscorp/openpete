@@ -77,11 +77,13 @@ openpete_add_game(spyro-2
         ${CMAKE_SOURCE_DIR}/games/common/recomp_extract_wad_entry.cpp
     FIRST_BOOT_EXTRACT openpete_extract_wad_entry_inputs)
 
-# SoundTable slot names (tools/gen_sfx_names.py). The decomp declares no
-# SoundTable. Each --name slot keys, on the attract demo, a sample whose
-# ADPCM bytes equal the sample Spyro 3 keys from the same slot index, and
-# takes Spyro 3's decomp name for it; the rest of the 256 slots the loader
-# reads are sound_0xNN.
+# SoundTable slot names (tools/gen_sfx_names.py). The decomp declares
+# SoundTable (spu.h, one byte field per slot from 0x00 to 0x25); the
+# generator does not read it, and only the seven --name slots are named.
+# Each --name slot keys, on the attract demo, a sample whose ADPCM bytes
+# equal the sample Spyro 3 keys from the same slot index, and takes Spyro
+# 3's decomp name for it, which is also the Spyro 2 decomp's field name at
+# that offset; the rest of the 256 slots the loader reads are sound_0xNN.
 add_custom_command(
     OUTPUT  ${CMAKE_CURRENT_BINARY_DIR}/gen/spyro2_sfx_names.h
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/gen

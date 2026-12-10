@@ -29,7 +29,7 @@
  * (Spyro 2 func_80039678, Spyro 3 func_80036E60) with the gem total read
  * by address (0x800670CC, 0x8006C71C), and makes the nested sine call by
  * address with the argument registers saved by hand. Those games' sine
- * (Spyro 2 func_8001B61C, Spyro 3 func_8004E9E4) is Spyro 1's Sin
+ * (Spyro 2 Sin, Spyro 3 func_8004E9E4) is Spyro 1's Sin
  * (0x80016C58) instruction for instruction: angle masked to 0xFFF, a
  * 257-entry halfword table identical to Spyro 1's, linear interpolation
  * over the low 4 bits.
@@ -44,7 +44,7 @@
 #elif OPENPETE_GAME_SPYRO2
 #define GEM_TOTAL_ADDR 0x800670CCu
 #define COLLECT_ADDR   0x80039678u
-#define SIN_ADDR       0x8001B61Cu
+#define SIN_ADDR       OP_FNADDR_Sin
 #elif OPENPETE_GAME_SPYRO3
 #define GEM_TOTAL_ADDR 0x8006C71Cu
 #define COLLECT_ADDR   0x80036E60u

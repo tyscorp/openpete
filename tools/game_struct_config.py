@@ -108,16 +108,13 @@ GAMES = {
         "pins": SPYRO1_PINS,
     },
     "spyro-2": {
-        # The decomp names few structs: the vector and spherical types,
-        # the camera position, the savepoint, the pad state and one
-        # unidentified tracer record.
-        # The headers that define structs, in dependency order: camera.h
-        # embeds common.h's SphericalCoordinates without including it.
+        # The headers whose structs the SDK exports: common.h (the vector,
+        # angle, Moby, Spyro, CD, progress, gem toll and particle records),
+        # camera.h, pad.h, tracers.h and savepoint.h. The decomp's other
+        # struct headers (spu.h, hud.h, cheat.h, draw.h, drawutil.h,
+        # spyroupdate.h, str.h's CdMusic) are not listed.
         "header_globs": ["common.h", "camera.h", "pad.h", "tracers.h",
                          "savepoint.h"],
-        # pad.h and savepoint.h declare func_8001B40C with different
-        # parameter types; the probe TU renames the second declaration.
-        "probe_renames": {"savepoint.h": ["func_8001B40C"]},
         # Non-struct typedefs the structs embed, emitted before them.
         "scalar_typedefs": ["StickState"],
         # str.h (included by pad.h) includes libspu.h.

@@ -2,13 +2,13 @@
 #
 # The per-game SDK defines one of OPENPETE_GAME_SPYRO1/2/3, and each arm
 # binds that game's camera update, item-collect function and sine with a
-# counting pre-hook. Spyro 1 binds by name; Spyro 2 and 3 bind the
-# main-executable addresses until the decomp names the functions. A
-# fourth game's SDK stops the compile at the #error. The mod reads and
-# writes no guest RAM.
+# counting pre-hook. A function the game's symbol table names binds by
+# name (all three on Spyro 1, the sine on Spyro 2); the rest bind the
+# main-executable addresses. A fourth game's SDK stops the compile at the
+# #error. The mod reads and writes no guest RAM.
 #
-# uses: `api->override_name` - the Spyro 1 arm, which binds by name
-# uses: `api->override_addr` - the Spyro 2 and 3 arms, which bind by address
+# uses: `api->override_name` - the Spyro 1 arm and Spyro 2's sine, which bind by name
+# uses: `api->override_addr` - the Spyro 2 and 3 functions the decomp leaves unnamed, which bind by address
 # uses: `api->base` - each override is a pre-hook and runs the rest of the chain
 # uses: `api->log` - one line on each override's first call
 

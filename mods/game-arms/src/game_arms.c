@@ -14,10 +14,11 @@
  *   Spyro 2 func_8001D87C, Spyro 3 func_8001204C;
  * - the item-collect function: Spyro 1 CollectItem, Spyro 2
  *   func_80039678, Spyro 3 func_80036E60;
- * - the sine on the 4096-unit circle: Spyro 1 Sin, Spyro 2
- *   func_8001B61C, Spyro 3 func_8004E9E4.
- * Spyro 1 names all three, so its arm binds by name; Spyro 2 and 3 name
- * none of them yet, so theirs bind the main-executable addresses.
+ * - the sine on the 4096-unit circle: Spyro 1 and 2 Sin, Spyro 3
+ *   func_8004E9E4.
+ * A function the game's symbol table names binds by name: all three on
+ * Spyro 1, the sine on Spyro 2. The rest bind the main-executable
+ * addresses.
  */
 
 #include <openpete_mod_api.h>
@@ -61,7 +62,7 @@ int openpete_mod_entry(const openpete_mod_api_t* api, openpete_mod_t* self) {
 #elif OPENPETE_GAME_SPYRO2
     rc = api->override_addr(self, 0x8001D87Cu, on_clock);
     if (rc == 0) rc = api->override_addr(self, 0x80039678u, on_collect);
-    if (rc == 0) rc = api->override_addr(self, 0x8001B61Cu, on_sine);
+    if (rc == 0) rc = api->override_name(self, "Sin", on_sine);
 #elif OPENPETE_GAME_SPYRO3
     rc = api->override_addr(self, 0x8001204Cu, on_clock);
     if (rc == 0) rc = api->override_addr(self, 0x80036E60u, on_collect);

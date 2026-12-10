@@ -26,7 +26,7 @@
  * The force_fail option XORs one bit into a running scanner's CRC word in
  * its data block once per pass, so the game's own compare fails at the end
  * of the pass and the game applies its failure path (level 16: the
- * egg-collected bit of D_80070300 cleared). The walks are left alone: the
+ * egg-collected bit of eggsCollectedArray cleared). The walks are left alone: the
  * boot and title walks keep their CRC in registers, and the loading walk's
  * failure path (0x8002CD50) only calls rand and zeroes a word of
  * func_8002AB38, code that has already run. With the option off the mod
@@ -37,6 +37,7 @@
 
 #include <openpete_mod_api.h>
 #include <openpete_mod_ui.h>
+#include <openpete_game_structs.h>
 #include <openpete_sdk_symbols.h>
 #include <psx_runtime.h>
 
@@ -45,9 +46,9 @@
 #endif
 
 #define S3_MOBY_UPDATE_PTR 0x800742D8u /* MobyUpdate: the moby update table pointer */
-#define S3_MOBY_ARRAY      0x8006C550u /* D_8006C550: first moby record */
-#define S3_MOBY_ARRAY_END  0x8006C5ECu /* D_8006C5EC: end of the record array */
-#define S3_MOBY_SIZE       0x58u
+#define S3_MOBY_ARRAY      OP_GADDR_g_MobyArrayPtr /* pointer word: the first moby record */
+#define S3_MOBY_ARRAY_END  0x8006C5ECu /* D_8006C5EC: pointer word: the end of the record array */
+#define S3_MOBY_SIZE       ((uint32_t)sizeof(Moby))
 #define S3_CLASS_MAX       768
 #define S3_TICK_FN         0x8001204Cu /* the camera update, once per gameplay tick */
 #define S3_LOADER_FN       0x8002CA50u /* the level loader, every VBL of a load */
@@ -317,8 +318,8 @@ static void poll_mobys(void) {
     uint32_t lo = op_read_u32(g_api, S3_MOBY_ARRAY), hi = op_read_u32(g_api, S3_MOBY_ARRAY_END);
     if (!lo || hi < lo || hi - lo > S3_MOBY_SIZE * 4096u) return;
     for (uint32_t m = lo; m < hi; m += S3_MOBY_SIZE) {
-        if (op_read_u8(g_api, m + 0x48) >= 0x80) continue; /* free slot */
-        const scan_row_t* row = row_for_class(level, op_read_s16(g_api, m + 0x36));
+        if (op_read_u8(g_api, m + (uint32_t)offsetof(Moby, state)) >= 0x80) continue; /* free slot */
+        const scan_row_t* row = row_for_class(level, op_read_s16(g_api, m + (uint32_t)offsetof(Moby, mobyClass)));
         if (!row) continue;
         uint32_t data = op_read_u32(g_api, m);
         if (!data) continue;
