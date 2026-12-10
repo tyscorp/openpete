@@ -23,7 +23,22 @@
 #             it every run reads zero errors and every build passes.
 #   the screenshot exists, so the native render path ran to a present.
 # msgs= counts the layer's messages of every severity, warnings included, and
-# is reported rather than bounded: a run may legitimately draw no warning.
+# is reported rather than bounded: a run may legitimately draw no warning. The
+# layer drops a message id after its duplicate limit (10 by default on layers
+# from SDK 1.3.2xx on); VK_LAYER_DUPLICATE_MESSAGE_LIMIT is set to INT32_MAX,
+# a value every layer version accepts (its setting has a minimum of 1 and no
+# maximum), so every count is the true count. The per-id counts follow the
+# verdict line as `ids: <count>x<id> ...`.
+#
+# Unconsumed interface (id 0x609a13b, Shader-OutputNotConsumed): the engine
+# ends each message raised inside a pipeline create with `[pipe-create #<n>]`
+# (debug_cb), and the `pipe-create #<n>` line names that create's vertex and
+# fragment stages. A vertex attribute the vertex stage does not declare is
+# always a finding: pipe_state_fill leaves such attributes out of the list. A
+# vertex output the fragment stage does not read is accepted only for a
+# (vs, fs) pair in OUTPUT_PAIRS below, each a vertex stage shared with richer
+# fragment stages; any other such message is a finding. findings= counts
+# them; a finding is a FAIL, with the first three quoted.
 #
 # Criterion: error-severity messages = 0. The engine's messenger logs each
 # message as `[rhi/vk] validation: <error|warning> [<id>] <text>` (debug_cb in
@@ -41,7 +56,8 @@
 #
 # Verdict line per game:
 #   [vk-validation] game=<g> level=<l> vbl=<n> layer=on|off msgs=<n>
-#                   errors=<n> stale=<n> verdict=PASS|FAIL|VACUOUS
+#                   errors=<n> stale=<n> unconsumed=<n> paired=<n>
+#                   findings=<n> verdict=PASS|FAIL|VACUOUS
 #
 # Usage: tests/harness/check_vk_validation.sh [--game SLUG] [--build-dir=DIR]
 # Exit 0 PASS, 1 FAIL, 3 VACUOUS, 64 SKIP (binary or disc missing).
@@ -85,7 +101,7 @@ rm -f "${OUT:?}/errors.txt"
 PG_CAPTURE_TIMEOUT=600
 # The engine loads the layer only on request (want_validation_layer in
 # core/rhi/rhi_vulkan.c); without this every run reads layer=off.
-PG_CAPTURE_ENV=(OPENPETE_VK_VALIDATION=1)
+PG_CAPTURE_ENV=(OPENPETE_VK_VALIDATION=1 VK_LAYER_DUPLICATE_MESSAGE_LIMIT=2147483647)
 rc=0
 pg_capture "$LOG" "$SHOT" -- \
     --renderer vk --mute 1 --aspect 4:3 --lod original \
@@ -113,7 +129,64 @@ if [[ -n "$own_types" ]]; then
 fi
 errors=$(wc -l <"$ERR_LINES")
 
-head="[vk-validation] game=$GAME level=$LEVEL vbl=$VBL layer=$layer msgs=$msgs errors=$errors stale=$stale"
+# Vertex outputs a fragment stage may leave unread: the vertex stage serves
+# other fragment stages that read them. One "<vs> <fs>" per line, .spv names;
+# a *_cover / *_rim stage is its base fragment stage built with a portal
+# define. The readers of the outputs each pair leaves unread:
+#   psx_scene.vert   psx_scene_key.frag, hd_tex_cutout.frag
+#   quad.vert        quad_key.frag, shadow_decal.frag
+#   moby_rank.vert   moby_rank_cutout.frag
+#   prepass.vert     prepass_cutout.frag (vUV, vQ)
+#   terrain_key.vert psx_key_cutout.frag (vUV, vQ, vDrain)
+OUTPUT_PAIRS='
+psx_scene.vert.spv psx_scene.frag.spv
+psx_scene.vert.spv psx_scene_cover.frag.spv
+psx_scene.vert.spv moby_shell.frag.spv
+psx_scene.vert.spv moby_shell_intr.frag.spv
+psx_scene.vert.spv hd_tex.frag.spv
+psx_scene.vert.spv hd_tex_cover.frag.spv
+quad.vert.spv quad.frag.spv
+quad.vert.spv quad_cover.frag.spv
+quad.vert.spv quad_rim.frag.spv
+quad.vert.spv quad_key.frag.spv
+quad.vert.spv shadow_decal.frag.spv
+moby_rank.vert.spv moby_rank.frag.spv
+prepass.vert.spv terrain_prepass.frag.spv
+terrain_key.vert.spv key_ident.frag.spv
+'
+FIND_LINES="$OUT/findings.txt"
+rm -f "$FIND_LINES"
+# Prints "<unconsumed> <paired>" and writes each finding to FIND_LINES.
+read -r unconsumed paired < <(awk -v pairs="$OUTPUT_PAIRS" -v find="$FIND_LINES" '
+    BEGIN { np = split(pairs, pl, "\n"); for (i = 1; i <= np; i++) if (pl[i] != "") ok[pl[i]] = 1
+            printf "" >find }
+    /^\[rhi\/vk\] pipe-create #/ {
+        n = $3; sub(/^#/, "", n); vs[n] = ""; fs[n] = ""
+        for (i = 4; i <= NF; i++) {
+            if ($i ~ /^vs=/) { v = substr($i, 4); sub(/\/.*/, "", v); vs[n] = v }
+            if ($i ~ /^fs=/) { f = substr($i, 4); sub(/\/.*/, "", f); fs[n] = f }
+        }
+        next
+    }
+    /^\[rhi\/vk\] validation: / && /Shader-OutputNotConsumed|0x0*609a13b/ { msg[++m] = $0 }
+    END {
+        p = 0
+        for (k = 1; k <= m; k++) {
+            n = ""
+            if (match(msg[k], /\[pipe-create #[0-9]+\]$/)) n = substr(msg[k], RSTART + 14, RLENGTH - 15)
+            out = msg[k] ~ /not consumed by fragment shader/
+            if (out && n != "" && (vs[n] " " fs[n]) in ok) { p++; continue }
+            print msg[k] " (vs=" vs[n] " fs=" fs[n] ")" >>find
+        }
+        print m, p
+    }' "$LOG")
+findings=$(wc -l <"$FIND_LINES")
+# Per-id counts: the MessageID number where the text carries one, else the name.
+ids="$(grep '^\[rhi/vk\] validation: ' "$LOG" |
+    sed -E 's/.*MessageID = (0x[0-9a-f]+).*/\1/; s/^\[rhi\/vk\] validation: [a-z]+ \[([^]]*)\].*/\1/' |
+    sort | uniq -c | sort -rn | awk '{ printf "%s%sx%s", (NR > 1 ? " " : ""), $1, $2 }')"
+
+head="[vk-validation] game=$GAME level=$LEVEL vbl=$VBL layer=$layer msgs=$msgs errors=$errors stale=$stale unconsumed=$unconsumed paired=$paired findings=$findings"
 
 if [[ "$layer" != on ]]; then
     echo "$head verdict=VACUOUS: the validation layer did not load, so no build can fail this check"
@@ -125,10 +198,12 @@ if [[ ! -f "$SHOT" ]]; then
     exit 3
 fi
 
-echo "$head verdict=$( ((errors)) && echo FAIL || echo PASS)"
+echo "$head verdict=$( ((errors + findings)) && echo FAIL || echo PASS)"
+echo "[vk-validation]   ids: ${ids:-none}"
 ((stale)) && echo "[vk-validation]   stale=$stale: the installed layer predates an extension the renderer chains (unknown VkStructureType)"
-if ((errors)); then
-    head -3 "$ERR_LINES" | cut -c1-600 | sed 's/^/[vk-validation]   /'
+((errors)) && head -3 "$ERR_LINES" | cut -c1-600 | sed 's/^/[vk-validation]   /'
+((findings)) && head -3 "$FIND_LINES" | cut -c1-600 | sed 's/^/[vk-validation]   finding: /'
+if ((errors + findings)); then
     echo "[vk-validation]   full log: $LOG"
     exit 1
 fi

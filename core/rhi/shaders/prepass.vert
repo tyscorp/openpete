@@ -4,7 +4,7 @@
 
 /* WORLD-opaque depth PRE-PASS vertex stage (the shadow-decal occluder source).
  *
- * Same inputs as quad.vert, but the DEPTH written is TRUE PERSPECTIVE:
+ * Position, UV and W inputs as quad.vert, but the DEPTH written is TRUE PERSPECTIVE:
  *   z_ndc = 1 - 1/vz    (affine in 1/vz)
  * emitted as gl_Position.z = W - 1 with W = vz, so the fixed-function divide
  * yields it and the rasterizer's screen-linear interpolation of z_clip is
@@ -20,12 +20,9 @@
 
 layout(location = 0) in vec3 inPos;   /* xy = clip-space screen, z = ordering view-Z */
 layout(location = 1) in vec2 inUV;
-layout(location = 2) in vec4 inColor;
 layout(location = 4) in float inW;    /* true view-Z (see psx_scene.vert) */
 
-layout(location = 0) out vec4 vColor;
 layout(location = 1) out vec2 vUV;    /* texel coords x vQ (divide by vQ) */
-layout(location = 2) noperspective out vec2 vScreenPSX;
 layout(location = 3) out float vQ;
 
 /* PSX-affine texture mapping (rhi_set_affine_uv), as psx_scene.vert: the
@@ -43,12 +40,10 @@ void main()
      * off-screen triangles (see psx_scene.vert). */
     float Wt = max(op_src_tint_w(inW), 1.0);
     gl_Position = vec4(inPos.xy * Wt, Wt - 1.0, Wt);  /* z_ndc = 1 - 1/Wt */
-    vColor = inColor;
     /* W is the true view-Z, psx_scene.vert's UV perspective W, so plain
      * interpolation is its perspective mapping; UV and the ratio scaled by
      * W interpolate screen-linearly, its affine mapping. */
     float q = AFFINE_UV ? Wt : 1.0;
     vUV = inUV * q;
     vQ = q;
-    vScreenPSX = inUV;
 }

@@ -39,9 +39,7 @@ layout(location = 3) in vec2 inRank;
  * per-pixel form (inKoff 0.25), whose inPos.z is the vertex's ordering view-Z. */
 layout(location = 6) in float inAkc;
 
-layout(location = 0) out vec4 vColor;
 layout(location = 1) out vec2 vUV;
-layout(location = 2) noperspective out vec2 vScreenPSX;
 layout(location = 3) out float vQ;
 layout(location = 4) flat out float vDrain;   /* the drain record tag */
 layout(location = 5) flat out float vKv;      /* the flat key view-Z, or the band value */
@@ -75,9 +73,7 @@ void main()
     bool pixel = inKoff > 0.0 && inKoff < 0.5;      /* an actor face's per-pixel key */
     gl_Position = op_key_clip(inPos.xy, inPos.z, kv);   /* z_ndc = op_key_store(kv), or the band value */
     float wq = AFFINE_UV ? 1.0 : max(op_src_tint_w(inW), 1.0);
-    vColor = inColor;
     vUV = inUV / wq;
-    vScreenPSX = inUV;
     vQ = 1.0 / wq;
     vDrain = inRank.y;
     bool band = op_pkey_is(inPos.z);

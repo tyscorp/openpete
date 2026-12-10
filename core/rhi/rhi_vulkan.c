@@ -1086,10 +1086,13 @@ uint64_t rhi_ring_gen_overflows(void) { return s_ring_gen_overflows; }
 /* Stage facts recorded when a compile job resolves its stages: the desc's
  * dedupe hash, each stage's SPIR-V content hash and declared constant ids,
  * and the same for the whole-create vertex stage (vert_spv_whole; wvs_hash
- * 0 when the desc names none). */
+ * 0 when the desc names none). vs_unread / wvs_unread hold the vertex input
+ * locations the vertex stage does not declare (rhi_pc_unread_inputs), which
+ * pipe_state_fill leaves out of the attribute list; 0 keeps every attribute. */
 typedef struct {
     uint64_t desc_hash, vs_hash, fs_hash, wvs_hash;
     uint32_t vs_ids, fs_ids, wvs_ids;
+    uint32_t vs_unread, wvs_unread;
 } pipe_stage_info;
 
 /* How a pipeline's objects were made: created whole from its stages, fast
@@ -1230,6 +1233,11 @@ struct rhi_texture {
 
 /* ------------------------------------------------------------------ */
 
+/* The calling thread's pipeline create in progress (0 none, numbered from 1
+ * by pipe_crumb_begin) and its create line. */
+static _Thread_local unsigned t_create_seq;
+static _Thread_local char t_create_line[RHI_CREATE_LINE_MAX];
+
 /** @brief Debug-utils messenger callback that logs warning and error messages from the validation layer.
  *
  * Each message is one line, `validation: <error|warning> [<id>] <text>`,
@@ -1237,7 +1245,11 @@ struct rhi_texture {
  * the layer gives none). The severity word is the classification a reader
  * matches on: the message text carries a "Validation Error" prefix only on
  * older layers, and from SDK 1.3.2xx on it names neither the severity nor
- * the VUID.
+ * the VUID. A message raised inside a pipeline create on the calling
+ * thread ends with ` [pipe-create #<n>]`, the number of that create's
+ * `pipe-create #<n>` line, which names its stages; the layer calls back on
+ * the creating thread, so the pairing holds while compile threads
+ * interleave their lines.
  * @param sev Message severity; only WARNING and ERROR are logged.
  * @param type Message type (unused).
  * @param data Callback data carrying the message id and text.
@@ -1253,9 +1265,11 @@ debug_cb(VkDebugUtilsMessageSeverityFlagBitsEXT sev,
                VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)) {
         const char *id = data->pMessageIdName && *data->pMessageIdName
                        ? data->pMessageIdName : "-";
-        RHI_LOG("validation: %s [%s] %s\n",
+        char create[32] = "";
+        if (t_create_seq) snprintf(create, sizeof create, " [pipe-create #%u]", t_create_seq);
+        RHI_LOG("validation: %s [%s] %s%s\n",
                 (sev & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) ? "error" : "warning",
-                id, data->pMessage ? data->pMessage : "");
+                id, data->pMessage ? data->pMessage : "", create);
     }
     return VK_FALSE;
 }
@@ -8129,9 +8143,6 @@ typedef void (*create_end_fn)(void);
 static _Atomic(create_begin_fn) s_create_begin;
 static _Atomic(create_end_fn)   s_create_end;
 static atomic_uint s_create_seq;   /* pipeline creates numbered from 1 */
-/* The calling thread's pipeline create in progress (0 none) and its line. */
-static _Thread_local unsigned t_create_seq;
-static _Thread_local char t_create_line[RHI_CREATE_LINE_MAX];
 
 void rhi_set_create_hooks(const rhi_create_hooks *hooks)
 {
@@ -9054,7 +9065,7 @@ typedef struct {
     stage_spec                             vspec, fspec;
     VkPipelineShaderStageCreateInfo        stages[2];
     VkVertexInputBindingDescription        bind;
-    VkVertexInputAttributeDescription      attrs[8];
+    VkVertexInputAttributeDescription      attrs[16];   /* the widest list: k_terrain_cell_attrs */
     VkPipelineVertexInputStateCreateInfo   vi;
     VkPipelineInputAssemblyStateCreateInfo ia;
     VkPipelineViewportStateCreateInfo      vp;
@@ -9226,6 +9237,29 @@ static void pipe_depth_stencil_fill(const rhi_device *dev, const rhi_pipeline_de
     dss->back = sop;
 }
 
+/** @brief Copy the selected vertex attribute list into st->attrs without the locations the vertex stage does not declare.
+ *
+ * The validation layer reports every attribute a vertex stage does not
+ * declare as an input; a pipeline built from the reduced list carries none.
+ * The binding and its stride stay as selected, so a vertex buffer laid out
+ * for the full list feeds the reduced one unchanged. Locations from 32 up
+ * are always kept.
+ * @param st Parts whose vi names the selected list; vi is pointed at st->attrs.
+ * @param unread Locations to leave out (rhi_pc_unread_inputs); 0 keeps all. */
+static void vertex_input_keep_declared(pipe_state *st, uint32_t unread)
+{
+    _Static_assert(sizeof k_terrain_cell_attrs <= sizeof ((pipe_state *)0)->attrs,
+                   "pipe_state.attrs holds the widest attribute list");
+    VkPipelineVertexInputStateCreateInfo *vi = &st->vi;
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < vi->vertexAttributeDescriptionCount; i++) {
+        const VkVertexInputAttributeDescription *a = &vi->pVertexAttributeDescriptions[i];
+        if (a->location >= 32u || !((unread >> a->location) & 1u)) st->attrs[n++] = *a;
+    }
+    vi->vertexAttributeDescriptionCount = n;
+    vi->pVertexAttributeDescriptions = n ? st->attrs : NULL;
+}
+
 /** @brief Fill every create-info part of a pipeline from its desc, stage facts and variant view, with no shader module set.
  *
  * Any thread: reads the arguments and device fields fixed at device
@@ -9260,18 +9294,12 @@ static bool pipe_state_fill(const rhi_device *dev, const rhi_pipeline_desc *desc
         .pSpecializationInfo = stage_spec_fill(&st->fspec, info->fs_ids, cvals) };
     st->bind = (VkVertexInputBindingDescription){
         .binding = 0, .stride = sizeof(rhi_vertex), .inputRate = VK_VERTEX_INPUT_RATE_VERTEX };
-    /* The vertex STRUCT keeps all fields (stable buffer layout), but a pipeline
-     * only needs to declare the attributes its shaders consume - an attribute
-     * declared here yet not read by a shader merely warns "not consumed", so one
-     * superset attribute list serves every pipeline. Location 3 (the moby paint
-     * rank/ordinal pair) is read by the scene vertex stages' same-moby painter
-     * select; every other shader ignores it. Location 4 is the perspective W (true
-     * view-Z), read by the scene vertex stages. Location 5 is the terrain
-     * og-key slot offset (rhi_vertex.koff), read by the scene vertex stages
-     * and the terrain key pass. Location 6 is the moby-against-moby key
-     * offset of an actor face (rhi_vertex.akc), read by the same stages;
-     * location 7 the colour residual of any face (rhi_vertex.rgbq), read by
-     * the scene vertex stages. */
+    /* The full rhi_vertex attribute list; vertex_input_keep_declared then
+     * drops the locations the vertex stage does not declare. Location 3 is
+     * the moby paint rank/ordinal pair, 4 the perspective W (true view-Z), 5
+     * the terrain og-key slot offset (rhi_vertex.koff), 6 the
+     * moby-against-moby key offset of an actor face (rhi_vertex.akc), 7 the
+     * colour residual of any face (rhi_vertex.rgbq). */
     static const VkVertexInputAttributeDescription k_attrs[8] = {
         { .location = 0, .binding = 0, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = offsetof(rhi_vertex, x) },
         { .location = 1, .binding = 0, .format = VK_FORMAT_R32G32_SFLOAT,    .offset = offsetof(rhi_vertex, u) },
@@ -9282,11 +9310,10 @@ static bool pipe_state_fill(const rhi_device *dev, const rhi_pipeline_desc *desc
         { .location = 6, .binding = 0, .format = VK_FORMAT_R32_SFLOAT,       .offset = offsetof(rhi_vertex, akc) },
         { .location = 7, .binding = 0, .format = VK_FORMAT_R32_SFLOAT,       .offset = offsetof(rhi_vertex, rgbq) },
     };
-    memcpy(st->attrs, k_attrs, sizeof k_attrs);
     st->vi = (VkPipelineVertexInputStateCreateInfo){
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
         .vertexBindingDescriptionCount = 1, .pVertexBindingDescriptions = &st->bind,
-        .vertexAttributeDescriptionCount = 8, .pVertexAttributeDescriptions = st->attrs,
+        .vertexAttributeDescriptionCount = 8, .pVertexAttributeDescriptions = k_attrs,
     };
     if (desc->terrain_pipeline) terrain_vertex_input(desc, &st->vi);
     if (desc->postfx) {   /* fullscreen triangle: no vertex buffer at all */
@@ -9295,6 +9322,7 @@ static bool pipe_state_fill(const rhi_device *dev, const rhi_pipeline_desc *desc
         st->vi.vertexAttributeDescriptionCount = 0;
         st->vi.pVertexAttributeDescriptions = NULL;
     }
+    vertex_input_keep_declared(st, info->vs_unread);
     st->ia = (VkPipelineInputAssemblyStateCreateInfo){
         .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
         .topology = desc->topology == RHI_TOPOLOGY_POINT_LIST ? VK_PRIMITIVE_TOPOLOGY_POINT_LIST
@@ -9986,6 +10014,7 @@ static bool job_whole_view(const rhi_compile_job *job, rhi_compile_job *w)
     w->desc.vert_spv = job->desc.vert_spv_whole;
     w->info.vs_hash = job->info.wvs_hash;
     w->info.vs_ids = job->info.wvs_ids;
+    w->info.vs_unread = job->info.wvs_unread;
     return true;
 }
 
@@ -10273,20 +10302,23 @@ static rhi_compile_job *job_make(const rhi_pipeline_desc *desc,
  * the compile pool reads only the facts copied into a job. */
 struct emb_stage_facts {
     uint64_t hash;
-    uint32_t ids;
+    uint32_t ids, unread;
     bool     known;
 };
 
-/** @brief Return a stage's content hash (rhi_pc_bytes_hash) and specialization-constant ids, from the device's embedded-stage memo when the bytes are an embedded blob.
+/** @brief Return a stage's content hash (rhi_pc_bytes_hash), specialization-constant ids and undeclared vertex input locations, from the device's embedded-stage memo when the bytes are an embedded blob.
  *
  * Bytes read from OPENPETE_SHADER_DIR or copied mod words are not in the
- * table and are hashed on every call. Display owner only.
+ * table and are reflected on every call. Display owner only.
  * @param dev Device holding the memo, allocated here on first use.
  * @param b The stage bytes, or NULL.
  * @param n Their count.
  * @param ids Receives the constant ids (rhi_pc_spec_ids).
+ * @param unread Receives the input locations the stage does not declare
+ *        (rhi_pc_unread_inputs).
  * @return The hash. */
-static uint64_t stage_facts(rhi_device *dev, const void *b, size_t n, uint32_t *ids)
+static uint64_t stage_facts(rhi_device *dev, const void *b, size_t n, uint32_t *ids,
+                            uint32_t *unread)
 {
     unsigned i = 0;
     while (b && i < g_rhi_embedded_shader_count && (const void *)g_rhi_embedded_shaders[i].data != b) i++;
@@ -10295,11 +10327,15 @@ static uint64_t stage_facts(rhi_device *dev, const void *b, size_t n, uint32_t *
         dev->emb_facts = calloc(g_rhi_embedded_shader_count, sizeof *dev->emb_facts);
     if (!embedded || !dev->emb_facts) {
         *ids = rhi_pc_spec_ids(b, n);
+        *unread = rhi_pc_unread_inputs(b, n);
         return rhi_pc_bytes_hash(b, n);
     }
     struct emb_stage_facts *f = &dev->emb_facts[i];
-    if (!f->known) *f = (struct emb_stage_facts){ rhi_pc_bytes_hash(b, n), rhi_pc_spec_ids(b, n), true };
+    if (!f->known)
+        *f = (struct emb_stage_facts){ rhi_pc_bytes_hash(b, n), rhi_pc_spec_ids(b, n),
+                                       rhi_pc_unread_inputs(b, n), true };
     *ids = f->ids;
+    *unread = f->unread;
     return f->hash;
 }
 
@@ -10321,14 +10357,15 @@ rhi_compile_job *rhi_compile_job_new(rhi_device *dev, const rhi_pipeline_desc *d
     if (!job) return NULL;
     pipe_stage_info *in = &job->info;
     in->desc_hash = rhi_pc_desc_hash(&job->desc);
-    in->vs_hash = stage_facts(dev, job->vb, job->vbn, &in->vs_ids);
+    in->vs_hash = stage_facts(dev, job->vb, job->vbn, &in->vs_ids, &in->vs_unread);
     if (frag_words && desc->frag_words_hash) {
         in->fs_hash = desc->frag_words_hash;
         in->fs_ids = rhi_pc_spec_ids(job->fb, job->fbn);
     } else {
-        in->fs_hash = stage_facts(dev, job->fb, job->fbn, &in->fs_ids);
+        uint32_t fs_unread;   /* a fragment stage's inputs are varyings, not attributes */
+        in->fs_hash = stage_facts(dev, job->fb, job->fbn, &in->fs_ids, &fs_unread);
     }
-    in->wvs_hash = stage_facts(dev, job->wb, job->wbn, &in->wvs_ids);
+    in->wvs_hash = stage_facts(dev, job->wb, job->wbn, &in->wvs_ids, &in->wvs_unread);
     if (!job->wb) in->wvs_hash = 0u;
     return job;
 }
@@ -12188,7 +12225,11 @@ static bool walk_manifest_lists(rhi_device *dev, const rhi_pipeline_desc *desc,
     if (dev->has_cache_control || !dev->manifest_trusted) return false;
     const bool lib = pipe_uses_library(dev, desc, words);
     pipe_stage_info wi = *info;
-    if (!lib && info->wvs_hash) { wi.vs_hash = info->wvs_hash; wi.vs_ids = info->wvs_ids; }
+    if (!lib && info->wvs_hash) {
+        wi.vs_hash = info->wvs_hash;
+        wi.vs_ids = info->wvs_ids;
+        wi.vs_unread = info->wvs_unread;
+    }
     rhi_pc_variant v;
     pipe_variant_view(dev, desc, &wi, var, sc, &v);
     const pipe_link link = lib ? PIPE_LINK_FAST : PIPE_LINK_WHOLE;

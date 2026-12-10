@@ -118,6 +118,21 @@ uint64_t rhi_pc_bytes_hash(const void *p, size_t n);
  * @return Bit i set when constant_id i (below 32) is declared. */
 uint32_t rhi_pc_spec_ids(const void *spv, size_t bytes);
 
+/** @brief Return the vertex input locations a SPIR-V module leaves undeclared.
+ *
+ * Collects every OpVariable of storage class Input with an OpDecorate
+ * Location, through its OpTypePointer to the pointee type. A pointee that is
+ * a scalar or a vector occupies its one location; any other pointee (a
+ * matrix, an array, a struct, a 64-bit vector) may span several, and the
+ * module is then reported as declaring every location. Built-in inputs carry
+ * no Location and are not counted. A NULL blob, a bad magic number or a
+ * malformed instruction stream also reports every location declared, so the
+ * caller keeps its whole attribute list.
+ * @param spv Module bytes, or NULL.
+ * @param bytes Their count.
+ * @return Bit i set when location i (below 32) is not an input of the module. */
+uint32_t rhi_pc_unread_inputs(const void *spv, size_t bytes);
+
 /** @brief Return the dedupe key of a variant: the full pipeline description with only the constants its stages declare.
  *
  * The one key of the precompile set, the census row's dedup_full column and

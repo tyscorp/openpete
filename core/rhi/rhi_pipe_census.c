@@ -175,6 +175,79 @@ uint32_t rhi_pc_spec_ids(const void *spv, size_t bytes)
     return ids;
 }
 
+/* SPIR-V opcodes, decorations and storage classes rhi_pc_unread_inputs reads. */
+enum {
+    PC_OP_TYPE_BOOL = 20, PC_OP_TYPE_FLOAT = 22, PC_OP_TYPE_VECTOR = 23,
+    PC_OP_TYPE_POINTER = 32, PC_OP_VARIABLE = 59, PC_OP_DECORATE = 71,
+    PC_DEC_LOCATION = 30, PC_SC_INPUT = 1,
+};
+
+/* Per-id facts rhi_pc_unread_inputs records in its one pass. */
+typedef struct {
+    uint16_t op;    /* defining opcode; 0 when not recorded, or a type spanning two locations */
+    uint16_t sc;    /* OpVariable / OpTypePointer storage class */
+    uint32_t ref;   /* OpVariable: its pointer type; OpTypePointer: its pointee; OpTypeFloat: its width */
+    uint32_t loc;   /* Location + 1, 0 when undecorated */
+} pc_spv_id;
+
+/** @brief Record one instruction's contribution to rhi_pc_unread_inputs's id table.
+ *
+ * Records Location decorations, the scalar and vector types (a 64-bit vector
+ * of three or four components spans two locations and is left unrecorded),
+ * pointer types and variables. Every other instruction is ignored.
+ * @param b Module bytes.
+ * @param i Index of the instruction's first word.
+ * @param len Its word count.
+ * @param ids Table indexed by result id.
+ * @param bound Its size (the header's id bound). */
+static void pc_spv_note(const uint8_t *b, size_t i, uint32_t len, pc_spv_id *ids, uint32_t bound)
+{
+    const uint32_t op = pc_word(b, i) & 0xFFFFu;
+    if (len < 3) return;
+    const uint32_t w1 = pc_word(b, i + 1), w2 = pc_word(b, i + 2);
+    const uint32_t w3 = len >= 4 ? pc_word(b, i + 3) : 0u;
+    if (op == PC_OP_DECORATE && len >= 4 && w2 == PC_DEC_LOCATION) {
+        if (w1 < bound) ids[w1].loc = w3 + 1u;
+    } else if (op == PC_OP_VARIABLE && len >= 4) {
+        if (w2 < bound) ids[w2] = (pc_spv_id){ PC_OP_VARIABLE, (uint16_t)w3, w1, ids[w2].loc };
+    } else if (op == PC_OP_TYPE_POINTER && len >= 4) {
+        if (w1 < bound) ids[w1] = (pc_spv_id){ PC_OP_TYPE_POINTER, (uint16_t)w2, w3, 0u };
+    } else if (op >= PC_OP_TYPE_BOOL && op <= PC_OP_TYPE_VECTOR && w1 < bound) {
+        const bool wide = op == PC_OP_TYPE_VECTOR && len >= 4 && w3 > 2u && w2 < bound &&
+                          ids[w2].op == PC_OP_TYPE_FLOAT && ids[w2].ref == 64u;
+        ids[w1] = (pc_spv_id){ wide ? 0u : (uint16_t)op, 0u, op == PC_OP_TYPE_FLOAT ? w2 : 0u, 0u };
+    }
+}
+
+uint32_t rhi_pc_unread_inputs(const void *spv, size_t bytes)
+{
+    enum { SPV_MAGIC = 0x07230203u, BOUND_MAX = 1u << 22 };
+    const uint8_t *b = spv;
+    const size_t n = b ? bytes / 4 : 0;
+    if (n < 5 || pc_word(b, 0) != SPV_MAGIC) return 0;
+    const uint32_t bound = pc_word(b, 3);
+    if (bound == 0 || bound > BOUND_MAX) return 0;
+    pc_spv_id *ids = calloc(bound, sizeof *ids);
+    if (!ids) return 0;
+    size_t i = 5;
+    while (i < n) {
+        const uint32_t len = pc_word(b, i) >> 16;
+        if (len == 0 || i + len > n) break;
+        pc_spv_note(b, i, len, ids, bound);
+        i += len;
+    }
+    uint32_t read = i == n ? 0u : ~0u;   /* a malformed stream declares every location */
+    for (uint32_t r = 0; r < bound && read != ~0u; r++) {
+        if (ids[r].op != PC_OP_VARIABLE || ids[r].sc != PC_SC_INPUT || !ids[r].loc) continue;
+        const uint32_t p = ids[r].ref;
+        const uint32_t t = p < bound && ids[p].op == PC_OP_TYPE_POINTER ? ids[p].ref : bound;
+        const bool one = t < bound && ids[t].op >= PC_OP_TYPE_BOOL && ids[t].op <= PC_OP_TYPE_VECTOR;
+        read = one && ids[r].loc <= 32u ? read | 1u << (ids[r].loc - 1u) : ~0u;
+    }
+    free(ids);
+    return ~read;
+}
+
 rhi_pipe_site rhi_pc_site_of(const rhi_pipeline_desc *d, bool words)
 {
     if (d->postfx) return words ? RHI_PIPE_SITE_MOD_POSTFX : RHI_PIPE_SITE_BUILTIN_LAZY;
