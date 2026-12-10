@@ -708,7 +708,8 @@ and the sysroot header check, as a release. `--test` drops only the tag,
 HEAD-is-tag and clean-tree refusals, prints a surface-baseline difference
 without refusing (master's surface moves between releases; the release commit
 updates `packaging/surface/<game>.json`), and requires a version ending in
-`-test`. Without `--container` the Linux package carries the dev box's
+`-test`. `OPENPETE_RELEASE_JOBS=<N>` caps the container's two builds at
+`-j<N>`; unset, they run at `-j`. Without `--container` the Linux package carries the dev box's
 glibc floor. A test package skips what `create-release.sh` adds: the docs
 build of every section, the release-commit and docs-coverage checks, the
 leak scan, signing, and the Windows first-boot e2e with the oracle.

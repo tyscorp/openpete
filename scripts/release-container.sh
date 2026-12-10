@@ -35,6 +35,10 @@
 # Pass `--out` relative to the tree: the packager runs inside the
 # container, where only /src (this tree) is mounted.
 #
+# OPENPETE_RELEASE_JOBS=<N> caps both container builds at -j<N> (the build
+# runs on a shared machine beside other work); unset, they run at -j, one
+# job per core.
+#
 # The image build and the container run each first wait out another job's
 # timing window (scripts/lib/timing_gate.sh); with
 # OPENPETE_TIMING_GATE_TIMEOUT=<seconds> set the script exits 75 at the limit
@@ -135,7 +139,10 @@ else
     git diff --quiet HEAD -- \
         || { echo "[release] refused: tracked changes in the tree" >&2; exit 1; }
 fi
-env_args=(-e OPENPETE_NO_COMMITS=1 -e "OPENPETE_DIST_VERSION=$OPENPETE_DIST_VERSION"
+jobs=${OPENPETE_RELEASE_JOBS:-}
+[[ -z "$jobs" || "$jobs" =~ ^[1-9][0-9]*$ ]] \
+    || { echo "[release] OPENPETE_RELEASE_JOBS '$jobs' is not a positive integer" >&2; exit 64; }
+env_args=(-e "OPENPETE_RELEASE_JOBS=$jobs" -e OPENPETE_NO_COMMITS=1 -e "OPENPETE_DIST_VERSION=$OPENPETE_DIST_VERSION"
           -e OPENPETE_TOOLS_DIR=/tools -e OPENPETE_VIBRATION=0 -e OPENPETE_IN_RELEASE_CONTAINER=1
           -e "OPENPETE_RELEASE_TEST=$TEST")
 
@@ -164,11 +171,13 @@ for d in third_party/psxrecomp/build:psxrecomp \
 done
 op_timing_gate "release-container build" >&2 || exit $?
 "$ENGINE" "${CTR_ENGINE_ARGS[@]}" run --rm "${mounts[@]}" "${env_args[@]}" "${uidmap[@]}" "$IMAGE" bash -euo pipefail -c '
+    jflag=-j${OPENPETE_RELEASE_JOBS}
+    echo "[release] container build width: $jflag"
     cmake -S third_party/psxrecomp/recompiler -B third_party/psxrecomp/build \
           -G Ninja -DCMAKE_BUILD_TYPE=Release
-    cmake --build third_party/psxrecomp/build -j
+    cmake --build third_party/psxrecomp/build "$jflag"
     cmake --preset linux-release-launcher
-    cmake --build build/linux-release-launcher -j
+    cmake --build build/linux-release-launcher "$jflag"
     surf=$(mktemp -d)
     for game in $(python3 scripts/fences/surface_coverage.py shipped); do
         exe=build/linux-release-launcher/openpete
