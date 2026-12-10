@@ -12,8 +12,8 @@ changelog on openpete.com from this file:
     by two or more spaces; the lines are joined with one space.
 
 Every item sits under an area heading, each area once per version, in this
-order: General, Spyro 1, Spyro 2, Spyro 3, Linux, Windows, Mods, Mod SDK,
-Development. An item that applies to some but not all games goes under
+order: General, Launcher, Spyro 1, Spyro 2, Spyro 3, Linux, Windows, Mods,
+Mod SDK, Development. An item that applies to some but not all games goes under
 General and opens with the games it applies to ("Spyro 2 and 3: ").
 Newest version first. The date and the "(Status)" label are each optional;
 the status is shown as a pill ("Unreleased", "Current"). Items take inline
@@ -26,7 +26,7 @@ openpete.com; the changelog page of the shipped docs makes it relative.
 
 ## Unreleased
 
-## General
+### General
 
 - Improved GPU performance by about 50%, and up to 75% with extended LOD
 - Reduced memory usage by 20%
@@ -49,7 +49,7 @@ openpete.com; the changelog page of the shipped docs makes it relative.
 - Fixed sound falling behind after the game simulation slows down
 - Fixed taking a screenshot (<kbd>F12</kbd>) causing a brief stutter
 
-## Launcher
+### Launcher
 
 - New launcher design supporting all 3 games
 - The executable is now named `openpete`/`openpete.exe`
@@ -60,7 +60,7 @@ openpete.com; the changelog page of the shipped docs makes it relative.
 - An unknown setting or invalid value in `openpete.toml` now shows a warning and uses the default instead of not booting
 - Error messages now include an error ID that links to its entry in the [troubleshooting guide](https://openpete.com/docs/user/help/troubleshooting.html)
 
-## Spyro 1
+### Spyro 1
 
 - Fixed fog in Beast Makers, Misty Bog and Jacques with extended LOD
 - Fixed a crash about 18 minutes in with the music volume set to 0
@@ -75,32 +75,32 @@ openpete.com; the changelog page of the shipped docs makes it relative.
 - Fixed interpolation of moby color shifts
 - Fixed interpolation of fog applied to distant mobys
 
-## Spyro 2
+### Spyro 2
 
 - Initial release
 
-## Spyro 3
+### Spyro 3
 
 - Initial release
 
-## Linux
+### Linux
 
 - Fixed Wayland display scaling
 - Fixed advanced menu position saving
 - Fixed certain mods not compiling by defining `_GNU_SOURCE` and shipping own C library headers
 
-## Windows
+### Windows
 
 - Fixed settings, memory cards and mods not loading when the path contains non-English characters
 - Fixed controller input being read up to 15 ms late
 - Fixed graphics card selection on systems with both an AMD iGPU and NVIDIA dGPU
 
-## Mods
+### Mods
 
 - Moved the Mods to a separate tab in the advanced menu
 - Added an **Open folder** button
 
-## Mod SDK
+### Mod SDK
 
 - Mods can target more than one game
 - Added [game-neutral APIs](https://openpete.com/docs/modding/reference/api.html#api-game_id): `game_id`, `gameplay_live`, `player_pose`, `level_id`
