@@ -1408,7 +1408,7 @@ static int run_recomp_smoke_test(const openpete_options_t* opts) {
                     cpu.v0, opts->test_recomp_expected_v0);
         return OPENPETE_EXIT_DIVERGENCE;
     }
-    fprintf(stdout, "openpete-exit: reason=recomp-smoke-test v0=0x%08X code=0\n",
+    openpete_log_stdoutf("openpete-exit: reason=recomp-smoke-test v0=0x%08X code=0\n",
             cpu.v0);
     return OPENPETE_EXIT_OK;
 }
@@ -3010,7 +3010,7 @@ static int run_on_sim(const openpete_options_t* opts) OP_REQUIRES(sim) {
     SDL_DestroyWindow(window);
     SDL_Quit();
 
-    fprintf(stdout, "openpete-exit: reason=%s frames=%d ms=%llu code=%d\n",
+    openpete_log_stdoutf("openpete-exit: reason=%s frames=%d ms=%llu code=%d\n",
             exit_reason, frame, (unsigned long long)elapsed_ms, exit_code);
     return exit_code;
 }

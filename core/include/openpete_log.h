@@ -153,8 +153,9 @@ int openpete_log_file_crash_fds(int fds[2]);
  * `<seconds> [<level>] <subsystem>: <message>` in the plain format, coloured
  * by level when stderr is a terminal, or as one JSON object
  * `{"t","level","subsystem","msg"}` in the JSON format. The timestamp is
- * monotonic seconds since the first openpete_log_init. stderr is flushed
- * after every line.
+ * monotonic seconds since the first openpete_log_init. The whole line is
+ * written to stderr's descriptor in one call, after stderr's stdio buffer
+ * is flushed, so it never interleaves with another writer's line.
  * @param level Severity of the message.
  * @param subsystem Subsystem name the filter and the line carry; NULL is
  *        filtered as the empty name (the default level unless a rule names
@@ -184,6 +185,16 @@ char* openpete_log_capture_end(size_t* len);
  * a capture also collects them.
  * @param fmt printf-style format; the text is truncated to 1023 bytes. */
 void openpete_log_rawf(const char* fmt, ...);
+
+/** @brief Format text and write it to stdout in one write call, after flushing what stdio holds for stdout.
+ *
+ * For the stand-alone stdout lines harnesses parse (the exit, input and
+ * pose reports): stdio on a stream that is not a console writes a
+ * formatted line in pieces, which interleave inside the line with another
+ * writer sharing the file (the log pump copying stderr). Not captured by
+ * openpete_log_capture_begin.
+ * @param fmt printf-style format of the text, newline included. */
+void openpete_log_stdoutf(const char* fmt, ...);
 
 /* Convenience macros - subsystem becomes part of the log line. */
 #define OPL_LOG(level, sub, ...) openpete_logf((level), (sub), __VA_ARGS__)

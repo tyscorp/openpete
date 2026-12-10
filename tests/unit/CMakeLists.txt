@@ -216,6 +216,26 @@ add_test(NAME keymap_test COMMAND keymap_test)
 # start; a compiler that cannot build the sanitizer registers the same skip.
 # The harness uses POSIX threads, pread and setenv, so it is not built for
 # Windows.
+# log_line_integrity_test - with stdout and stderr redirected to one file
+# and the stderr file sink up, logger threads (plain, then JSON) and stdout
+# threads write distinct records concurrently; every line of the shared file
+# and of the sink log must be exactly one whole record, each record once.
+# POSIX threads and dup2, so not built for Windows.
+if(NOT WIN32)
+    find_package(Threads REQUIRED)
+    add_executable(log_line_integrity_test
+        log_line_integrity_test.c
+        ${CMAKE_SOURCE_DIR}/core/diag/log.c
+        ${CMAKE_SOURCE_DIR}/core/diag/log_file.c
+        ${CMAKE_SOURCE_DIR}/core/runtime/thread_roles.c)
+    target_include_directories(log_line_integrity_test PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/include)
+    target_link_libraries(log_line_integrity_test PRIVATE SDL3::SDL3-static Threads::Threads)
+    set_target_properties(log_line_integrity_test PROPERTIES C_STANDARD 11)
+    add_test(NAME log_line_integrity_test COMMAND log_line_integrity_test)
+    set_tests_properties(log_line_integrity_test PROPERTIES TIMEOUT 60)
+endif()
+
 if(NOT WIN32)
     find_package(Threads REQUIRED)
     add_executable(log_snapshot_test

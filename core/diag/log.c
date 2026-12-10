@@ -1,7 +1,12 @@
 // core/diag/log.c - JSON & plain-text structured logger.
 //
 // Output goes to stderr so stdout stays usable for stand-alone messages
-// (e.g. the smoke-test exit line). Per-subsystem level filters are parsed
+// (e.g. the smoke-test exit line). Every line, and every stdout line
+// openpete_log_stdoutf prints, is formatted whole into a buffer and handed
+// to the descriptor in one write: stdio on an unbuffered stream writes a
+// formatted line in pieces (msvcrt one byte per call when the stream is
+// not a console), and pieces from two writers sharing one file interleave
+// inside a line. Per-subsystem level filters are parsed
 // from a spec into a rule array:
 //   "cd:debug,gpu:trace,*:info"  ->  cd->DEBUG, gpu->TRACE, default->INFO
 //
@@ -57,11 +62,44 @@ static const log_snapshot_t* snapshot_load(void) {
 
 #if defined(_WIN32)
 # include <sys/time.h>
-# include <io.h>        /* _isatty, _fileno */
+# include <io.h>        /* _isatty, _fileno, _write */
 #else
+# include <errno.h>
 # include <sys/time.h>
-# include <unistd.h>    /* isatty, fileno */
+# include <unistd.h>    /* isatty, fileno, write */
 #endif
+
+/** @brief Flush f's stdio buffer, then write b[0..n) to f's descriptor in one call, retrying only a short or interrupted write.
+ *
+ * The flush keeps text an earlier fprintf left in a buffered stream ahead
+ * of b. On Windows _write takes the descriptor's lock for the whole call
+ * and, on a text-mode descriptor, translates each LF to CR LF as fprintf
+ * would; a translated text up to 1024 bytes leaves in one WriteFile. A
+ * stream with no descriptor (a detached Windows stderr) drops b, as
+ * fprintf on it does. */
+static void write_whole(FILE* f, const char* b, size_t n) {
+    fflush(f);
+#if defined(_WIN32)
+    const int fd = _fileno(f);
+    if (fd < 0) return;
+    while (n > 0) {
+        const int w = _write(fd, b, (unsigned)n);
+        if (w <= 0) return;
+        b += w;
+        n -= (size_t)w;
+    }
+#else
+    const int fd = fileno(f);
+    if (fd < 0) return;
+    while (n > 0) {
+        const ssize_t w = write(fd, b, n);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) return;
+        b += w;
+        n -= (size_t)w;
+    }
+#endif
+}
 
 /* ANSI colour for the plain-text log, only when stderr is an interactive
  * terminal (piped/redirected output - grep, files, the oracle - stays clean).
@@ -315,28 +353,32 @@ void openpete_log_set_spec(const char* spec) {
 
 const char* openpete_log_get_spec(void) { return snapshot_load()->spec; }
 
-/** @brief Write s to f as a quoted JSON string literal.
+/** @brief Append s to out at *n as a quoted JSON string literal and advance *n.
  *
  * Escapes the double quote and the backslash, writes newline, carriage
  * return and tab as their two-character escapes and any other byte below
  * 0x20 as a six-character u00XX escape; every other byte, UTF-8 included,
- * passes through unchanged. */
-static void emit_json_string(FILE* f, const char* s) {
-    fputc('"', f);
+ * passes through unchanged. out holds at least *n + 6 * strlen(s) + 3
+ * bytes, the longest the literal can be plus its terminating NUL. */
+static void emit_json_string(char* out, size_t* n, const char* s) {
+    char* o = out + *n;
+    *o++ = '"';
     for (; *s; s++) {
         unsigned char c = (unsigned char)*s;
         switch (c) {
-            case '"':  fputs("\\\"", f); break;
-            case '\\': fputs("\\\\", f); break;
-            case '\n': fputs("\\n",  f); break;
-            case '\r': fputs("\\r",  f); break;
-            case '\t': fputs("\\t",  f); break;
+            case '"':  *o++ = '\\'; *o++ = '"';  break;
+            case '\\': *o++ = '\\'; *o++ = '\\'; break;
+            case '\n': *o++ = '\\'; *o++ = 'n';  break;
+            case '\r': *o++ = '\\'; *o++ = 'r';  break;
+            case '\t': *o++ = '\\'; *o++ = 't';  break;
             default:
-                if (c < 0x20) fprintf(f, "\\u%04x", c);
-                else fputc(c, f);
+                if (c < 0x20) o += sprintf(o, "\\u%04x", c);
+                else *o++ = (char)c;
         }
     }
-    fputc('"', f);
+    *o++ = '"';
+    *o = '\0';
+    *n = (size_t)(o - out);
 }
 
 /* The calling thread's capture buffer (openpete_log_capture_begin): while
@@ -383,12 +425,69 @@ void openpete_log_rawf(const char* fmt, ...) {
     va_start(ap, fmt);
     const int n = vsnprintf(msg, sizeof(msg), fmt, ap);
     va_end(ap);
+    const size_t len = n < 0 ? 0 : ((size_t)n < sizeof msg ? (size_t)n : sizeof msg - 1);
     if (t_cap.on) {
-        capture_put(msg, n < 0 ? 0 : ((size_t)n < sizeof msg ? (size_t)n : sizeof msg - 1));
+        capture_put(msg, len);
         return;
     }
-    fputs(msg, stderr);
-    fflush(stderr);
+    write_whole(stderr, msg, len);
+}
+
+/** @brief Format one JSON-format log line and write it to stderr in one call.
+ *
+ * The line is the JSON object {"t", "level", "subsystem", "msg"}, sub and
+ * msg as escaped string literals, and a newline; it is built in a stack buffer, or a heap one when the
+ * escaped strings can exceed it, and dropped when that allocation fails.
+ * @param t Seconds since the timestamp origin.
+ * @param level Severity named in the line.
+ * @param sub Subsystem name, never NULL.
+ * @param msg Formatted message. */
+static void write_json_line(double t, openpete_log_level_t level, const char* sub,
+                            const char* msg) {
+    char stack[8192];
+    const size_t cap = 96 + 6 * (strlen(sub) + strlen(msg));
+    char* b = cap <= sizeof stack ? stack : (char*)malloc(cap);
+    if (!b) return;
+    int h = snprintf(b, 64, "{\"t\":%.4f,\"level\":\"%s\",\"subsystem\":", t, level_name(level));
+    size_t n = h < 0 ? 0 : ((size_t)h < 64 ? (size_t)h : 63);
+    emit_json_string(b, &n, sub);
+    memcpy(b + n, ",\"msg\":", 7);
+    n += 7;
+    emit_json_string(b, &n, msg);
+    memcpy(b + n, "}\n", 2);
+    n += 2;
+    write_whole(stderr, b, n);
+    if (b != stack) free(b);
+}
+
+/** @brief Format one plain-format log line, coloured by level when stderr is a terminal, and write it to stderr in one call.
+ *
+ * The line is t, the level name in brackets, sub, a colon, msg and a
+ * newline (`12.3456 [info ] cd: ...`), built in a stack
+ * buffer, or a heap one when it does not fit; dropped when that
+ * allocation fails.
+ * @param t Seconds since the timestamp origin.
+ * @param level Severity named in the line.
+ * @param sub Subsystem name, never NULL.
+ * @param msg Formatted message. */
+static void write_plain_line(double t, openpete_log_level_t level, const char* sub,
+                             const char* msg) {
+    const char* col = stderr_is_tty() ? level_color(level) : "";
+    const char* rst = (col && *col) ? "\033[0m" : "";
+    char stack[1536];
+    int n = snprintf(stack, sizeof stack, "%s%8.4f [%-5s] %s: %s%s\n",
+                     col, t, level_name(level), sub, msg, rst);
+    if (n < 0) return;
+    if ((size_t)n < sizeof stack) {
+        write_whole(stderr, stack, (size_t)n);
+        return;
+    }
+    char* b = (char*)malloc((size_t)n + 1);
+    if (!b) return;
+    n = snprintf(b, (size_t)n + 1, "%s%8.4f [%-5s] %s: %s%s\n",
+                 col, t, level_name(level), sub, msg, rst);
+    if (n > 0) write_whole(stderr, b, (size_t)n);
+    free(b);
 }
 
 void openpete_logf(openpete_log_level_t level, const char* subsystem,
@@ -412,18 +511,28 @@ void openpete_logf(openpete_log_level_t level, const char* subsystem,
         return;
     }
 
-    if (snap->fmt == OPENPETE_LOG_JSON) {
-        fprintf(stderr, "{\"t\":%.4f,\"level\":\"%s\",\"subsystem\":",
-                t, level_name(level));
-        emit_json_string(stderr, subsystem ? subsystem : "");
-        fputs(",\"msg\":", stderr);
-        emit_json_string(stderr, msg);
-        fputs("}\n", stderr);
-    } else {
-        const char* col = stderr_is_tty() ? level_color(level) : "";
-        const char* rst = (col && *col) ? "\033[0m" : "";
-        fprintf(stderr, "%s%8.4f [%-5s] %s: %s%s\n",
-                col, t, level_name(level), subsystem ? subsystem : "-", msg, rst);
+    if (snap->fmt == OPENPETE_LOG_JSON)
+        write_json_line(t, level, subsystem ? subsystem : "", msg);
+    else
+        write_plain_line(t, level, subsystem ? subsystem : "-", msg);
+}
+
+void openpete_log_stdoutf(const char* fmt, ...) {
+    char stack[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(stack, sizeof stack, fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    if ((size_t)n < sizeof stack) {
+        write_whole(stdout, stack, (size_t)n);
+        return;
     }
-    fflush(stderr);
+    char* b = (char*)malloc((size_t)n + 1);
+    if (!b) return;
+    va_start(ap, fmt);
+    n = vsnprintf(b, (size_t)n + 1, fmt, ap);
+    va_end(ap);
+    if (n > 0) write_whole(stdout, b, (size_t)n);
+    free(b);
 }

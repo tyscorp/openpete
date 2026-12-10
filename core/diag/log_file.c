@@ -155,23 +155,29 @@ static size_t strip_ansi(const char* in, size_t n, char* out) {
 static SDL_AtomicInt s_wake_ticket;
 static SDL_AtomicInt s_wake_done;
 
-/** @brief Write one chunk read from the pipe, NUL bytes removed, to the real stderr unchanged and, ANSI-stripped and under the size cap, to the log file, then count its NULs into s_wake_done.
+/* Bytes the pump has read and not yet written: the tail of the last read
+ * after its final newline. Each sink receives whole lines, one write per
+ * line, so a line the pipe delivered across two reads never leaves in two
+ * writes between which another writer sharing the real stderr's file (a
+ * stdout redirected to the same file) could put its own bytes. Owned by
+ * pump_loop's frame. */
+#define PUMP_HOLD_CAP 8192
+typedef struct pump_hold {
+    char   b[PUMP_HOLD_CAP];
+    size_t n;
+} pump_hold_t;
+
+/** @brief Write text to the real stderr unchanged and, ANSI-stripped and under the size cap, to the log file.
  *
  * Once LOG_CAP_BYTES have been written to the file a one-line truncation
  * note is appended and the file receives nothing more, while the real
  * stderr keeps receiving everything.
- * @param buf The chunk; compacted in place.
- * @param n Its byte count, at most 4096. */
-static void pump_chunk(char* buf, size_t n) {
-    char clean[4096];
-    size_t k = 0;
-    int wakes = 0;
-    for (size_t i = 0; i < n; i++) {
-        if (buf[i]) buf[k++] = buf[i];
-        else wakes++;
-    }
-    write_all(s_real_stderr, buf, k);
-    size_t m = (s_log_fd < 0 || s_truncated) ? 0 : strip_ansi(buf, k, clean);
+ * @param p The text: one whole line, or a tail flushed without its newline.
+ * @param n Its byte count, at most PUMP_HOLD_CAP. */
+static void pump_emit(const char* p, size_t n) {
+    char clean[PUMP_HOLD_CAP];
+    write_all(s_real_stderr, p, n);
+    size_t m = (s_log_fd < 0 || s_truncated) ? 0 : strip_ansi(p, n, clean);
     if (m && s_written + m > LOG_CAP_BYTES) {
         static const char note[] = "\n[log truncated: size cap reached]\n";
         write_all(s_log_fd, note, sizeof note - 1);
@@ -180,21 +186,65 @@ static void pump_chunk(char* buf, size_t n) {
         write_all(s_log_fd, clean, m);
         s_written += m;
     }
+}
+
+/** @brief Emit every whole line held, one pump_emit per line, and keep the tail after the last newline; with all set, emit the tail as well.
+ *
+ * @param h The held bytes.
+ * @param all Nonzero to emit the unfinished tail too. */
+static void pump_emit_held(pump_hold_t* h, int all) {
+    size_t done = 0;
+    for (size_t i = 0; i < h->n; i++) {
+        if (h->b[i] != '\n') continue;
+        pump_emit(h->b + done, i + 1 - done);
+        done = i + 1;
+    }
+    if (all && done < h->n) {
+        pump_emit(h->b + done, h->n - done);
+        done = h->n;
+    }
+    memmove(h->b, h->b + done, h->n - done);
+    h->n -= done;
+}
+
+/** @brief Take one chunk read from the pipe: drop its NUL bytes, write the whole lines it completes, hold its unfinished tail, and count its NULs into s_wake_done.
+ *
+ * A chunk carrying a barrier NUL also writes the held tail, so every byte
+ * written before the barrier is in both sinks when the barrier returns; so
+ * does a tail that would overflow the hold buffer (a line longer than it
+ * leaves in more than one write).
+ * @param h The held bytes the chunk extends.
+ * @param buf The chunk; compacted in place.
+ * @param n Its byte count, at most 4096. */
+static void pump_chunk(pump_hold_t* h, char* buf, size_t n) {
+    size_t k = 0;
+    int wakes = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (buf[i]) buf[k++] = buf[i];
+        else wakes++;
+    }
+    if (h->n + k > PUMP_HOLD_CAP) pump_emit_held(h, 1);
+    memcpy(h->b + h->n, buf, k);
+    h->n += k;
+    pump_emit_held(h, wakes > 0);
     if (wakes) SDL_AddAtomicInt(&s_wake_done, wakes);
 }
 
 /** @brief Pump thread body: copy the stderr pipe to the real stderr and the log file until EOF.
  *
- * Each read is written by pump_chunk. Returns on EOF (every writer closed)
- * or a read error other than EINTR. */
+ * Each read is taken by pump_chunk; at EOF (every writer closed) or a read
+ * error other than EINTR the held tail is written and the loop returns. */
 static void pump_loop(void) {
     char buf[4096];
+    pump_hold_t hold;
+    hold.n = 0;
     for (;;) {
         long n = (long)op_read(s_pipe_r, buf, sizeof buf);
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) break;  /* 0 = every writer closed; the process is exiting */
-        pump_chunk(buf, (size_t)n);
+        pump_chunk(&hold, buf, (size_t)n);
     }
+    pump_emit_held(&hold, 1);
 }
 
 /** @brief Return a monotonic millisecond count, wrapping at 2^32 on Windows (callers subtract); async-signal-safe. */

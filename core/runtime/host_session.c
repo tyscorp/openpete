@@ -655,7 +655,7 @@ static void close_shutdown(const host_session_t* S) OP_REQUIRES(sim)
 static void close_stdout_end_state(void) OP_REQUIRES(sim)
 {
     if (openpete_input_lock_active() || openpete_host_mouse_inject_active()) {
-        fprintf(stdout,
+        openpete_log_stdoutf(
                 "openpete-input: lock=%d dropped=%llu menu_open=%d freecam=%d "
                 "freecam_engages=%u devui_open=%d mouse_motion=(%lld, %lld)\n",
                 openpete_input_lock_active(), openpete_input_lock_dropped(),
@@ -670,12 +670,12 @@ static void close_stdout_end_state(void) OP_REQUIRES(sim)
     int32_t px, py, pz, pyaw, plevel;
     const int rc = game_get_player_pose(&g_game.cpu, &px, &py, &pz, &pyaw, &plevel);
     if (rc == 0) {
-        if (pyaw >= 0) fprintf(stdout, "openpete-pose: level=%d pos=(%d, %d, %d) yaw=%d\n",
-                               plevel, px, py, pz, pyaw);
-        else           fprintf(stdout, "openpete-pose: level=%d pos=(%d, %d, %d) yaw=-\n",
-                               plevel, px, py, pz);
+        if (pyaw >= 0) openpete_log_stdoutf("openpete-pose: level=%d pos=(%d, %d, %d) yaw=%d\n",
+                                            plevel, px, py, pz, pyaw);
+        else           openpete_log_stdoutf("openpete-pose: level=%d pos=(%d, %d, %d) yaw=-\n",
+                                            plevel, px, py, pz);
     } else {
-        fprintf(stdout, "openpete-pose: none reason=%s\n",
+        openpete_log_stdoutf("openpete-pose: none reason=%s\n",
                 rc == -1 ? "not-live" : "not-placeable");
     }
     host_trace_close_step(HT_S_POSE_STDOUT);
@@ -758,7 +758,7 @@ int host_session_close(host_session_t* S, int rc) OP_REQUIRES(sim)
     if (S->loop_entered) close_subsystem_reports();
     close_shutdown(S);
 
-    fprintf(stdout,
+    openpete_log_stdoutf(
             "openpete-exit: reason=%s frames=%u key=%u key_kind=%s ms=%llu code=%d\n",
             S->exit_reason, openpete_frame, openpete_feed_key_now(), feed_key_kind_name(),
             (unsigned long long)elapsed, S->exit_code);
