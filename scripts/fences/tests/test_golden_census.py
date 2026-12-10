@@ -235,7 +235,10 @@ class Store(Base):
         """The start-of-run clean 25 h later removes the run directory and leaves the store's entry."""
         rd = self.finalized("20261101-000000-aaaa", HEAD)
         t = time.time() - 25 * 3600
-        os.utime(os.path.join(rd, "done"), (t, t))
+        for base, dirs, files in os.walk(rd):
+            for name in dirs + files:
+                os.utime(os.path.join(base, name), (t, t))
+        os.utime(rd, (t, t))
         p = subprocess.run(["bash", "-c", gf.CLEAN_SCRIPT, "clean", self.fleet, "no-such-engine",
                             "stale", "1", "none"], capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
