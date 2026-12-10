@@ -15,7 +15,7 @@
                     [--expect FILE] [--filter S] [--freecam-filter S] [--repeat N]
                     [--no-takeover] [--commits RANGE] [--queries DIR]
                     [--host-wait S | --no-host-wait] [--local-anyway]
-    golden-fleet.py stop <run-id> [--unit U]
+    golden-fleet.py stop <run-id> [--unit U | --host H] [--force]
     golden-fleet.py move <run-id> --unit U --to <host> [--no-wait]
     golden-fleet.py resume <run-id> --unit U --to <host> [--from DIR]
                     [--pull divergent|all] [--wait]
@@ -153,7 +153,10 @@ coordinator:
      chain `a>b`; a filtered run's unit, a resumed unit and an import from
      outside the run write no row; a unit without a record is scaled from
      the spyro-1 presentation unit's 60 min by candidate size) on free hosts, one per
-     host, each under a detached supervisor holding the host golden lock,
+     host, each under a detached supervisor holding the host golden lock
+     (an ssh host's lock is taken at each job's launch and released at its
+     end: a launch that finds it taken by another run re-queues the job and
+     retries the host every 60 s within --host-wait, then drops it),
      with CORPUS_JOBS = slots, PRESENTATION_LEG_TIMEOUT = 300 / speed x 1.5 and the deadline
      expected time / speed x 2; a lost, dead or overdue attempt is killed
      (supervisor by PID and start time, containers by the label
@@ -285,11 +288,19 @@ leg hashes them, so the row streams DIVERGE; OPENPETE_STREAM_DROP=<tile>
 discards the first stream line naming the tile (unit-end check control);
 OPENPETE_FLEET_STREAM=0 runs units without the stream (wall-time baseline).
 
-stop: writes <local run dir>/stop-request (`unit=<job>`, or `all` without
---unit) atomically; refused (1) once the run's done marker exists. The
+stop: writes <local run dir>/stop-request (`unit=<job>`, `host=<host>`, or
+`all` without either) atomically; refused (1) once the run's done marker
+exists, and while a move of the named unit (with --host, a move to that
+host; without either, any move) has no outcome in moves.log, unless --force;
+each accepted move of the unit is printed. The
 coordinator reads it once per loop iteration: a named running or pending
 job gets rc 1, `stopped by user`, no ledger row, before its kill, so it is
 not re-queued; a job whose done marker was read first keeps its result.
+A host named by --host, and the host of each running attempt a stop of
+one unit ends, leaves automatic placement for the rest of the run: it
+takes no unpinned job and no takeover, its queued canaries are skipped,
+and the job running on a --host host is stopped; `move --to` that host
+still places a unit there.
 Before the legs (preflight, image ship, build, sync, recheck, base refresh)
 a request naming `all` or every unit is polled every STOP_POLL_S while a
 child runs: the child's process group is killed (SIGTERM, SIGKILL after
@@ -306,9 +317,11 @@ u-<unit>/host naming the capturing host, ship/, tree/) beside canary/, for
 directory.
 
 move: appends `id=<id> unit=<job> to=<host>` to <local run dir>/move-request
-and waits for the coordinator's outcome line in moves.log (exit 0 accepted,
-1 refused; --no-wait returns at once); refused (1) once the run's done marker
-exists. One host per move: a unit is one capture on one host. The coordinator
+and waits up to MOVE_WAIT_S (4 h) for the coordinator's outcome line in
+moves.log (exit 0 accepted, 1 refused; --no-wait returns at once), printing
+each `id=<id> progress` line the coordinator writes on the way (host
+joining, snapshot copy, attempt stop, row carry); refused (1) once the
+run's done marker exists. One host per move: a unit is one capture on one host. The coordinator
 reads the request once per loop iteration after the legs start and:
   1. refuses when the unit is unknown, stopped, finished, already on the
      host, or the host was dropped from the run or is busy with another job;
@@ -2099,6 +2112,10 @@ LAUNCH_SCRIPT = r'''
 set -eu
 sup="$1"; envf="$2"; log="$3"; shift 3
 mkdir -p "$(dirname "$envf")"
+# A relaunch of the same attempt number (after a golden-lock-busy exit) must
+# not be read as done by the previous launch's markers.
+base="${envf%.env}"
+rm -f "${base:?}.done" "${base:?}.pid"
 : >"$envf.tmp"
 for kv in "$@"; do printf 'export %s=%q\n' "${kv%%=*}" "${kv#*=}" >>"$envf.tmp"; done
 mv -f "$envf.tmp" "$envf"
@@ -2823,6 +2840,9 @@ class HostState:
         self.engine = info.get("engine") or "podman"
         self.current = None
         self.dropped = None
+        self.excluded = None        # why the host takes only jobs pinned to it (an operator stop)
+        self.lock_wait = None       # monotonic time a launch first found the golden lock taken
+        self.lock_retry = 0.0       # no launch on the host before this monotonic time
         self.touched = False
 
 
@@ -3354,6 +3374,51 @@ class Coordinator:
         hs.dropped = why
         print(f"[fleet] {hs.name}: dropped for the rest of the run: {why}")
 
+    def host_wait_limit(self):
+        """Return the run's --host-wait bound in seconds; 0 under --no-host-wait."""
+        if getattr(self.a, "no_host_wait", False):
+            return 0
+        limit = getattr(self.a, "host_wait", HOST_WAIT_S)
+        return max(0, limit or 0)
+
+    def lock_busy(self, hs):
+        """Hold a host whose supervisor found the golden lock taken: retry it every HOST_WAIT_POLL_S, then drop it once --host-wait has passed.
+
+        A remote host's lock is taken by each job's supervisor at launch and
+        released when the job ends, so another run may take it between the
+        preflight (or this run's previous job) and the launch. The wait runs
+        from the first busy launch and resets when a job on the host ends
+        with a done marker of its own.
+        """
+        limit, now = self.host_wait_limit(), time.monotonic()
+        hs.lock_wait = hs.lock_wait or now
+        waited = int(now - hs.lock_wait)
+        if waited >= limit:
+            self.drop(hs, "golden lock busy" + (f" for {waited} s (--host-wait {limit})" if limit else ""))
+            return
+        hs.lock_retry = now + min(HOST_WAIT_POLL_S, limit - waited)
+        print(f"[fleet] {hs.name}: golden lock taken by another run since preflight; retrying in "
+              f"{hs.lock_retry - now:.0f} s, up to {limit - waited} s more (--host-wait {limit})")
+
+    def lock_waiting(self, hs):
+        """True while an undropped host waits out another run's golden lock (lock_busy)."""
+        return not hs.dropped and time.monotonic() < hs.lock_retry
+
+    def exclude(self, hs, why, pending):
+        """Take a host out of automatic placement for the rest of the run: no unpinned job, no takeover, no queued canary.
+
+        A unit pinned to the host (by `move --to`) still runs there.
+        """
+        if hs.excluded:
+            return
+        hs.excluded = why
+        print(f"[fleet] {hs.name}: out of automatic placement for the rest of the run ({why}); "
+              f"`move --to {hs.name}` still places a unit there")
+        for job in [j for j in pending if j.pinned == hs.name and j.kind == "canary"]:
+            pending.remove(job)
+            job.result = {"rc": EXIT_SKIP, "status": f"host {hs.name} out of automatic placement",
+                          "host": hs.name}
+
     def local_paused(self, hs):
         """True when `hs` is this machine and another job holds the timing window.
 
@@ -3382,7 +3447,7 @@ class Coordinator:
         if self.local_paused(hs):
             return None
         for job in pending:
-            if job.pinned in (None, hs.name):
+            if job.pinned == hs.name or (job.pinned is None and not hs.excluded):
                 return job
         return None
 
@@ -3399,9 +3464,10 @@ class Coordinator:
                 self.place(pending, deadline)
                 running = [hs for hs in self.hosts if hs.current]
                 if not running:
-                    if pending and any(self.local_paused(hs) for hs in self.hosts
-                                       if not hs.dropped):
-                        time.sleep(POLL_S)      # the local host waits out a timing window
+                    if pending and any(self.local_paused(hs) or self.lock_waiting(hs)
+                                       for hs in self.hosts if not hs.dropped):
+                        # a timing window on the local host, or another run's golden lock
+                        time.sleep(POLL_S)
                         continue
                     break
                 time.sleep(POLL_S)
@@ -3414,7 +3480,7 @@ class Coordinator:
     def place(self, pending, deadline):
         """Give each free, undropped host the next job it may take."""
         for hs in sorted(self.hosts, key=lambda h: -h.speed):
-            if hs.current or hs.dropped:
+            if hs.current or hs.dropped or self.lock_waiting(hs):
                 continue
             job = self.next_job(pending, hs)
             if job and self.launch(job, hs, deadline(job, hs)):
@@ -3691,7 +3757,8 @@ class Coordinator:
                 continue
             self.moves_seen.add(req["id"])
             try:
-                note = self.move(req["unit"], req["to"], pending, on_done)
+                note = self.move(req["unit"], req["to"], pending, on_done,
+                                 progress=lambda text, rid=req["id"]: self.log_move(rid, "progress", text))
                 self.log_move(req["id"], "accepted", note)
             except FleetError as e:
                 self.log_move(req["id"], "refused", str(e))
@@ -3702,14 +3769,16 @@ class Coordinator:
         with open(os.path.join(self.local_run_dir, "moves.log"), "a", encoding="utf-8") as f:
             f.write(f"id={rid} {verdict} {text}\n")
 
-    def move(self, name, to, pending, on_done):
+    def move(self, name, to, pending, on_done, progress=None):
         """Move a running or pending unit to host `to`: admit the host, stop the attempt, carry its stamped rows, re-queue the unit pinned there.
 
         Every refusal before the attempt is stopped leaves the unit as it
         was. A host new to the run joins it (run-start preflight, lock,
         clean, image, snapshot) and gets a canary, as does every run host
-        without one.
+        without one. progress(text), when given, is called before each
+        step that may take minutes.
         """
+        progress = progress or (lambda _text: None)
         job = next((j for j in self.jobs if j.name == name), None)
         if job is None or job.kind != "unit":
             units = ", ".join(j.name for j in self.jobs if j.kind == "unit")
@@ -3730,10 +3799,13 @@ class Coordinator:
         if tgt and tgt.current:
             raise FleetError(f"{to} is busy with {tgt.current.job.name}")
         joined = tgt is None
+        progress(f"{to} joins the run: preflight, golden lock, clean, image" if joined
+                 else f"{to}: preflight")
         tgt = self.add_host(to)
         if joined:
             self.hosts.append(tgt)
             self.sel.append(tgt.host)
+            progress(f"{to}: copying the run's snapshot (sync, recheck, binaries, disc)")
             try:
                 self.join_snapshot(tgt)
             except FleetError as e:
@@ -3745,6 +3817,7 @@ class Coordinator:
             if state and state[0] == "done":
                 self.finish_attempt(att, parse_kv(state[1].replace(" ", "\n")), pending, on_done)
                 raise FleetError(f"{name} finished before the move; its result stands")
+            progress(f"stopping {name} attempt {att.n} on {running.name}")
             self.kill_attempt(att)
             # The supervisor may have written its done marker while the kill
             # was in flight: the attempt finished, and its result stands.
@@ -3754,6 +3827,8 @@ class Coordinator:
                 raise FleetError(f"{name} finished while its stop was in flight; its result stands")
             running.current = None
             job.moves += 1
+        if att:
+            progress(f"carrying the stamped rows of attempt {att.n} from {att.hs.name} to {to}")
         rows, png = self.carry_rows(att, tgt) if att else (0, 0)
         if att:
             job.carried.add(att.n)
@@ -3764,17 +3839,20 @@ class Coordinator:
         if job in pending:
             pending.remove(job)
         pending.insert(0, job)
+        canaries = []
         if joined:
             have = {j.pinned for j in self.jobs if j.kind == "canary"}
             for hs in [h for h in self.hosts if not h.dropped and h.name not in have][::-1]:
                 can = Job("canary", self.canary_game(), "presentation", pinned=hs.name)
                 self.jobs.append(can)
                 pending.insert(0, can)
+                canaries.insert(0, hs.name)
                 print(f"[fleet] {hs.name}: canary queued (the run now spans "
                       f"{len(self.hosts)} hosts)")
             self.measure_skew([tgt])
         return (f"{name} {'attempt ' + str(att.n) + ' on ' if att else ''}{src} -> {to}: "
-                f"carried {rows} row(s), {png} tile(s); re-queued pinned to {to}")
+                f"carried {rows} row(s), {png} tile(s); re-queued pinned to {to}"
+                + (f", after the canary of {', '.join(canaries)}" if canaries else ""))
 
     # -- takeover: a free host takes over the unit predicted to finish last --
 
@@ -3814,8 +3892,8 @@ class Coordinator:
         if not self.takeover_enabled():
             return
         for hs in sorted(self.hosts, key=lambda h: -h.speed):
-            if (hs.current or hs.dropped or not hs.touched or self.local_paused(hs)
-                    or self.next_job(pending, hs)):
+            if (hs.current or hs.dropped or hs.excluded or not hs.touched
+                    or self.lock_waiting(hs) or self.local_paused(hs) or self.next_job(pending, hs)):
                 continue
             running = [h.current for h in self.hosts
                        if h is not hs and h.current and h.current.job.kind == "unit"
@@ -3906,21 +3984,29 @@ class Coordinator:
     # -- stop (golden-fleet.py stop) --
 
     def apply_stop(self, pending):
-        """Stop the running and pending jobs the run's stop request names."""
+        """Stop the running and pending jobs the run's stop request names; take each named host, and each host a stop freed, out of automatic placement."""
         want = read_stop_request(self.stop_path)
-        if not want:
+        hosts = read_stop_hosts(self.stop_path)
+        if not want and not hosts:
             return
         names = {j.name for j in self.jobs} | {j.name for j in pending}
         for name in sorted(want - names - {"all"} - self.stop_noted) if self.jobs else ():
             print(f"[fleet] stop request: no job {name} in this run")
             self.stop_noted.add(name)
+        for name in sorted(hosts - {h.name for h in self.hosts} - self.stop_noted):
+            print(f"[fleet] stop request: no host {name} in this run")
+            self.stop_noted.add(name)
         hit = (lambda j: "all" in want or j.name in want)
         for hs in self.hosts:
-            if hs.current and hit(hs.current.job):
+            if hs.name in hosts:
+                self.exclude(hs, "stop --host", pending)
+            if hs.current and (hit(hs.current.job) or hs.name in hosts):
                 att = hs.current
                 self.mark_stopped(att.job, hs.name, att.n)
                 self.kill_attempt(att)
                 hs.current = None
+                if "all" not in want:
+                    self.exclude(hs, f"stop of {att.job.name}", pending)
         for job in [j for j in pending if hit(j)]:
             pending.remove(job)
             self.mark_stopped(job, "-", None)
@@ -4169,8 +4255,9 @@ class Coordinator:
         if rc == 75:
             job.attempts -= 1
             pending.insert(0, job)
-            self.drop(hs, "golden lock busy")
+            self.lock_busy(hs)
             return
+        hs.lock_wait = None
         job.result = {"rc": rc, "status": done.get("status", ""), "host": hs.name,
                       "attempt": att.n, "wall": int(done.get("wall", 0)),
                       "cand_bytes": int(done.get("cand-bytes", 0)), "speed": hs.speed,
@@ -4603,14 +4690,19 @@ class Coordinator:
     # -- teardown --
 
     def stop_current(self, hs):
-        """Stop a host's in-flight attempt (session and containers) on the way out."""
+        """Stop a host's in-flight attempt (session and containers) on the way out; return True when the kill script ran."""
         try:
             self.poll_attempt(hs.current)
-            hs.host.run_script(KILL_SCRIPT, [hs.engine, self.run_id, hs.root, 0,
-                                             hs.current.base], timeout=120)
+            cp = hs.host.run_script(KILL_SCRIPT, [hs.engine, self.run_id, hs.root, 0,
+                                                  hs.current.base], timeout=120)
+            if cp.returncode != 0:
+                print(f"[fleet] {hs.name}: stop of {hs.current.job.name} exited {cp.returncode}")
+                return False
             print(f"[fleet] {hs.name}: stopped {hs.current.job.name}")
+            return True
         except FleetError as e:
             print(f"[fleet] {hs.name}: stop failed: {e}")
+            return False
 
     def pull_crashes(self, hs):
         """Pull a host's crashed capture legs (every unit's cand.crashes) into <local run dir>/crashes/<host>; print each leg."""
@@ -4636,9 +4728,16 @@ class Coordinator:
     def teardown(self):
         """Pull crashed legs, stop in-flight attempts and delete this run's directories on every touched host."""
         self.span.release()
+        local_left = False
         for hs in self.hosts:
-            if hs.current:
-                self.stop_current(hs)
+            if hs.current and not self.stop_current(hs) and hs.host.local:
+                local_left = True
+        # Nothing of this run captures here any more: the lock is released
+        # before the row keep and the deletes, which take minutes, so another
+        # run or a move may admit this host meanwhile.
+        if self.golden_fd is not None and not local_left:
+            os.close(self.golden_fd)
+            self.golden_fd = None
         self.reap_remote()
         try:
             self.keep_unfinished()
@@ -5955,6 +6054,15 @@ def read_stop_request(path):
     return out
 
 
+def read_stop_hosts(path):
+    """Return the host names of the stop request's `host=` lines; empty without a request."""
+    try:
+        text = open(path, encoding="utf-8").read()
+    except OSError:
+        return set()
+    return {ln.strip()[len("host="):] for ln in text.splitlines() if ln.strip().startswith("host=")}
+
+
 # ---- run: entry points --------------------------------------------------------
 
 def local_fleet_root():
@@ -6020,20 +6128,75 @@ def drive(run_id, run_dir, factory):
     return rc, co
 
 
+def move_outcomes(run_dir):
+    """Return {move id: (verdict, text)} of moves.log's accepted and refused lines."""
+    out = {}
+    try:
+        lines = open(os.path.join(run_dir, "moves.log"), encoding="utf-8", errors="replace").read()
+    except OSError:
+        return out
+    for line in lines.splitlines():
+        head, _, rest = line.partition(" ")
+        verdict, _, text = rest.partition(" ")
+        if head.startswith("id=") and verdict in ("accepted", "refused"):
+            out[head[3:]] = (verdict, text)
+    return out
+
+
+def stop_move_conflicts(run_dir, unit, host):
+    """Return (pending, accepted) move requests a stop of `unit`, of `host`, or (both None) of the run touches; pending ones have no outcome yet."""
+    outcomes = move_outcomes(run_dir)
+    pending, accepted = [], []
+    for req in read_move_requests(os.path.join(run_dir, "move-request")):
+        if (unit and req["unit"] != unit) or (host and req["to"] != host):
+            continue
+        out = outcomes.get(req["id"])
+        if out is None:
+            pending.append(req)
+        elif out[0] == "accepted":
+            accepted.append((req, out[1]))
+    return pending, accepted
+
+
 def cmd_stop(a):
-    """Request a stop of a detached run's units (one with --unit, else all); refused once the run is done."""
+    """Request a stop of a detached run's units (one with --unit, the job on a host and the host's automatic placement with --host, else all); refused once the run is done or while a move it touches is unanswered, unless --force."""
     run_dir = os.path.join(local_fleet_root(), "runs", a.run_id)
     if not os.path.isdir(run_dir):
         raise FleetError(f"no run {a.run_id} under {os.path.dirname(run_dir)}", 2)
     if os.path.exists(os.path.join(run_dir, "done")):
         raise FleetError(f"run {a.run_id} is done; nothing to stop", 1)
+    if a.unit and a.host:
+        raise FleetError("stop takes --unit or --host, not both", 2)
+    pending, accepted = stop_move_conflicts(run_dir, a.unit, a.host)
+    if pending and not a.force:
+        raise FleetError("; ".join(f"move {r['id']} of {r['unit']} to {r['to']} has no outcome yet "
+                                   f"(the coordinator may be admitting {r['to']} or carrying rows)"
+                                   for r in pending)
+                         + f"; a stop now ends the unit before it runs on the new host. Wait for "
+                         f"the outcome in {os.path.join(run_dir, 'moves.log')}, or --force", 1)
+    for req, text in accepted:
+        print(f"[fleet] note: move {req['id']} of {req['unit']} was accepted ({text}); the stop "
+              f"ends it, and its last attempt's stamped rows are kept in {run_dir}/kept for "
+              f"`resume {a.run_id} --unit {req['unit']} --to HOST`")
     path = os.path.join(run_dir, "stop-request")
-    want = read_stop_request(path) | {a.unit or "all"}
+    want = read_stop_request(path)
+    hosts = read_stop_hosts(path)
+    if a.host:
+        hosts.add(a.host)
+    else:
+        want.add(a.unit or "all")
     with open(path + ".tmp", "w") as f:
-        f.write("".join(("all" if w == "all" else f"unit={w}") + "\n" for w in sorted(want)))
+        f.write("".join(("all" if w == "all" else f"unit={w}") + "\n" for w in sorted(want))
+                + "".join(f"host={h}\n" for h in sorted(hosts)))
     os.replace(path + ".tmp", path)
-    print(f"[fleet] run {a.run_id}: stop requested for {a.unit or 'every running and pending unit'}; "
-          f"the coordinator acts within {POLL_S} s ({STOP_POLL_S:.0f} s before the legs)")
+    what = (f"host {a.host} (its running job, and automatic placement for the rest of the run)"
+            if a.host else a.unit or "every running and pending unit")
+    print(f"[fleet] run {a.run_id}: stop requested for {what}; the coordinator acts within "
+          f"{POLL_S} s once the legs run ({STOP_POLL_S:.0f} s before the legs for a stop of "
+          f"every unit)")
+    if a.unit:
+        print(f"[fleet] a stop of a running {a.unit} also takes its host out of automatic "
+              f"placement (no new unit, no takeover); `move --to` still places a unit there")
     return 0
 
 
@@ -6065,14 +6228,20 @@ def cmd_move(a):
     if a.no_wait:
         return 0
     log = os.path.join(run_dir, "moves.log")
-    t0 = time.monotonic()
+    print(f"[fleet] waiting up to {MOVE_WAIT_S // 3600} h for the outcome (a host joining the run "
+          f"syncs its snapshot first, minutes); interrupting leaves the request standing; "
+          f"--no-wait returns at once", flush=True)
+    t0, shown = time.monotonic(), 0
     while time.monotonic() - t0 < MOVE_WAIT_S:
         if os.path.exists(log):
-            for line in open(log, encoding="utf-8", errors="replace"):
-                if line.startswith(f"id={rid} "):
-                    verdict, _, text = line[len(f"id={rid} "):].strip().partition(" ")
-                    print(f"[fleet] move {rid}: {verdict}: {text}")
+            mine = [ln for ln in open(log, encoding="utf-8", errors="replace").read().splitlines()
+                    if ln.startswith(f"id={rid} ")]
+            for line in mine[shown:]:
+                verdict, _, text = line[len(f"id={rid} "):].strip().partition(" ")
+                print(f"[fleet] move {rid}: {verdict}: {text}", flush=True)
+                if verdict != "progress":
                     return 0 if verdict == "accepted" else 1
+            shown = len(mine)
         if os.path.exists(os.path.join(run_dir, "done")):
             raise FleetError(f"run {a.run_id} ended before acting on move {rid}", 1)
         time.sleep(2)
@@ -6261,6 +6430,10 @@ def main(argv=None):
     p = sub.add_parser("stop")
     p.add_argument("run_id", metavar="run-id")
     p.add_argument("--unit", help="the job name to stop (default: every running and pending unit)")
+    p.add_argument("--host", help="stop the job running on this host and take the host out of "
+                                  "automatic placement for the rest of the run")
+    p.add_argument("--force", action="store_true",
+                   help="stop even while a move the stop touches has no outcome yet")
     p.set_defaults(fn=cmd_stop)
     p = sub.add_parser("move")
     p.add_argument("run_id", metavar="run-id")

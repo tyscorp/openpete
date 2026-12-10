@@ -158,6 +158,8 @@ scripts/golden-fleet.py run --game spyro-2 --hosts ptah \
   --filter summer_forest-12609f --freecam-filter summer_forest-12609f --repeat 40 --wait   # a repeat row
 scripts/golden-fleet.py stop <run-id> --unit spyro-3-presentation
 scripts/golden-fleet.py stop <run-id>                       # every running and pending unit
+scripts/golden-fleet.py stop <run-id> --host local          # stop local's job, keep units off local
+scripts/golden-fleet.py move <run-id> --unit spyro-2-presentation --to steam-machine
 ```
 
 | Flag | Meaning |
@@ -254,7 +256,10 @@ scripts/golden-fleet.py clean --all --hosts box2  # every fleet file on box2
    unit-time ledger `fleet-unit-times.tsv` beside the reference store (a
    unit without a record is scaled from 60 min for the spyro-1
    presentation unit by candidate size). Each unit runs under a detached
-   supervisor that holds the host's golden lock, with `CORPUS_JOBS` =
+   supervisor that holds the host's golden lock (on an ssh host it takes
+   the lock at launch and releases it when the job ends; a launch that
+   finds it taken by another run re-queues the job and retries the host
+   every 60 s within `--host-wait`, then drops it), with `CORPUS_JOBS` =
    slots, `PRESENTATION_LEG_TIMEOUT` = 300 / speed x 1.5 and a deadline of
    expected time / speed x 2. A lost, dead or overdue attempt is killed
    (the supervisor's session by PID and start time, its containers by the
@@ -570,8 +575,33 @@ result (rc 1, `stopped by user`, no ledger row) before `KILL_SCRIPT`, so
 it is not re-queued; a job whose done marker was read first keeps its
 result. A stopped unit's `build/fleet-stream/<run-id>/<unit>/` gets a
 `STOPPED` marker. A run with a stopped job is FAIL, `reason=stopped by
-user` in `done`; the local golden lock is released when the coordinator
-exits. A stopped run is not resumed.
+user` in `done`; the local golden lock is released once the coordinator's
+teardown has stopped the local attempt, before it keeps rows and deletes
+run directories. A stopped unit's stamped rows are kept for `resume`.
+
+`stop --host <host>` writes `host=<host>`: the job running on that host is
+stopped, and the host leaves automatic placement for the rest of the run.
+A stop of one unit (`--unit`) that ends a running attempt does the same
+to that attempt's host. A host out of automatic placement takes no
+unpinned job and no takeover, and its queued canaries are skipped;
+`move --to <host>` still places a unit there. `stop` refuses (exit 1) while
+a move it touches (of the named unit; with `--host`, to that host; without
+either, any) has no outcome in `moves.log`, since the coordinator may be
+admitting the target or carrying rows; `--force` stops anyway. Each
+accepted move of the unit is printed beside the request.
+
+### Move
+
+`scripts/golden-fleet.py move <run-id> --unit <job> --to <host> [--no-wait]`
+appends `id=<id> unit=<job> to=<host>` to `<local run dir>/move-request`
+and waits up to 4 h for the coordinator's outcome (exit 0 accepted, 1
+refused), printing each `id=<id> progress` line the coordinator writes to
+`moves.log` on the way: the host joining (preflight, golden lock, clean,
+image), the snapshot copy, the stop of the running attempt and the row
+carry. A host new to the run takes minutes to join; the coordinator's loop
+is blocked meanwhile. The accepted line names the canaries queued ahead
+of the moved unit when a host joined. Interrupting the command leaves the
+request standing; `--no-wait` returns once the request is written.
 
 ### Expected moves
 
@@ -625,11 +655,14 @@ one) and runs `tests/harness/fleet-stream-check.py`, which places fake
 supervisors on this machine through the coordinator: poll framing, the
 unit-end check and its refusals under `OPENPETE_STREAM_DROP`, a kill in the
 last poll interval and the re-queued attempt, the exemptions, `stop`
-(running, pending, local, racing completion) and expected moves. Its
+(running, pending, local, racing completion, beside a pending or accepted
+move), a launch finding the golden lock taken, teardown's early lock
+release, `move` progress and expected moves. Its
 takeover cases run the coordinator over simulated hosts on a virtual clock
 (no ssh, no supervisor): the takeover of the last-finishing unit and its
 ledger row, a takeover that does not pay, a free slower host,
-`--no-takeover`, and a unit finishing while its stop is in flight.
+`--no-takeover`, a unit finishing while its stop is in flight, and a
+host a stop took out of automatic placement.
 
 ## Exit codes
 
@@ -638,7 +671,7 @@ ledger row, a takeover that does not pay, a free slower host,
 | 0 | PASS: every unit passed. |
 | 1 | FAIL: a unit diverged or failed, a pull or report check refused, the canary differed, or the run failed (torn sync, build, transfer). |
 | 64 | SKIP: no usable host, no host file, no local engine or image, a stale image recipe, a missing disc, or a unit whose capture skipped. |
-| 2 | Usage error (argparse, `clean --all --tree`, `add <name>` without `--ssh`, a malformed `OPENPETE_FLEET_POKE` or `OPENPETE_FLEET_ROW_POKE`, an expected-moves file naming a unit not in the run or a substring matching nothing, `stop` of an unknown run). |
+| 2 | Usage error (argparse, `clean --all --tree`, `add <name>` without `--ssh`, a malformed `OPENPETE_FLEET_POKE` or `OPENPETE_FLEET_ROW_POKE`, an expected-moves file naming a unit not in the run or a substring matching nothing, `stop` of an unknown run or with both `--unit` and `--host`). |
 
 A run's code is the worst unit's in the order 1 > 64 > 0: one SKIP unit
 makes the run non-PASS. The summary prints each unit's verdict beside its
@@ -843,6 +876,8 @@ set by hand does not reach a unit.
 | `dropped: governor X, calibrated at Y` | Restore the governor, or run `calibrate --hosts <host>` to recalibrate under the new one. |
 | `dropped: logind kills an ssh session's processes at logout (KillUserProcesses=yes) and lingering is off ...` | Run `loginctl enable-linger` on the host (SteamOS ships `KillUserProcesses=yes`). With lingering on, each supervisor runs as a transient unit of the user's systemd manager (`systemd-run --user`), outside the ssh session; without it, under `setsid`. |
 | `dropped: golden lock held: <holder>` | Another golden runs on that host; the holder record names it. |
+| `<host>: golden lock taken by another run since preflight; retrying in N s` | Another run took an ssh host's lock between this run's preflight (or its previous job there) and a launch; the job waits for the host within `--host-wait`, and the host is dropped after it (`golden lock busy for N s`). |
+| `<host>: out of automatic placement for the rest of the run (...)` | A `stop` freed the host; place a unit there with `move --to <host>`. |
 | `dropped: free space ... need ... (image ships)` | Free space under `fleet_root`, or run `clean`. |
 | `local image ... was built from recipe ..., the tree's is ...` | Rebuild it: `scripts/golden-capture-container.sh image`. |
 | `no local host with recorded slots in the host file; run add local first` | `add` of a remote host needs the local host's slots. |

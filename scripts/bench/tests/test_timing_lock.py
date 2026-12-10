@@ -162,6 +162,7 @@ class TimingLockTest(unittest.TestCase):
         class HS:
             def __init__(self, local):
                 self.host, self.name = Host(local), "local" if local else "ptah"
+                self.excluded = None
         fleet = owner.__new__(owner)
         local, remote = HS(True), HS(False)
         jobs = [type("J", (), {"pinned": None})()]

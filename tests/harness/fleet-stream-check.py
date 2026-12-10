@@ -133,6 +133,19 @@ write. Cases (each prints its counts):
               rows (freecam `<level>@<v>-<pose>` keys, a lodext leg, a
               repeat copy, a bk2 `<row>@<v>` key), not a variant at another
               pose; check_expect prints the variants covered
+  lock-busy   a launch that finds the golden lock taken (supervisor exit
+              75) re-queues the job, retries the host after
+              HOST_WAIT_POLL_S and finishes there; --no-host-wait drops
+              the host at once; --host-wait S drops it after S
+  exclude     simulated hosts: a stop of the unit running on a host takes
+              the host out of automatic placement (no takeover, no new
+              unit onto it); a later `move --to` that host places the unit
+              there; stop --host stops the host's job and excludes it
+  teardown-lock  the local golden lock is free while teardown keeps rows
+  stop-moves  `stop` refused while a move it touches has no outcome,
+              --force overrides, an accepted move printed, host= lines kept
+  move-progress  `move` states its wait bound and prints its id's progress
+              lines, then the outcome
 
 Exit: 0 every case holds, 1 a case failed (named).
 """
@@ -999,11 +1012,14 @@ def case_move(tmp):
     job = gf.Job("unit", GAME, TIER)
     co.go([job], deadline_s=60)
     log = open(os.path.join(co.local_run_dir, "moves.log")).read().splitlines()
+    progress = [ln for ln in log if ln.split()[1] == "progress"]
+    log = [ln for ln in log if ln.split()[1] != "progress"]
     verdicts = [ln.split()[1] for ln in log]
     keys = {gf.stream_key(x) for x in job.atts[2].lines} if 2 in job.atts else set()
     want = {gf.stream_key(gf.parse_stream_line(f"SAME {t} 0123456789abcdef 1.0"))
             for t in a + b}
     check("move", verdicts == ["refused", "refused", "refused", "accepted"]
+          and [ln.split()[0] for ln in progress if "stopping" in ln or "carrying" in ln] == ["id=r4"] * 2
           and job.result["rc"] == 0 and job.result["host"] == "b" and job.result["attempt"] == 2
           and job.moves == 1 and job.moved == [("local", "b")] and job.pinned == "b"
           and keys >= want and not job.result.get("stream_mismatch") and len(ledger_rows()) == n0 + 1
@@ -2116,6 +2132,185 @@ def case_expect_variant(tmp):
           f"the bk2 inter leg) {hits}; counts {c}; preflight line: {msg.strip()}")
 
 
+def case_lock_busy(tmp):
+    """A launch that finds the golden lock taken re-queues the job and retries the host within --host-wait; --no-host-wait and the bound drop it."""
+    poll = gf.HOST_WAIT_POLL_S
+    gf.HOST_WAIT_POLL_S = 1
+    busy_once = ('[ -e "$RUN_DIR/ship/busy-seen" ] || { touch "$RUN_DIR/ship/busy-seen"; finish 75 lock-busy; }\n'
+                 "report 'verdict: PASS' 'exit: 0'\nfinish 0 verdict\n")
+    try:
+        co = FakeCo(tmp, "lock-busy-wait")
+        co.plan(UNIT, busy_once)
+        job = gf.Job("unit", GAME, TIER)
+        (wall, out) = captured(lambda: co.go([job]))
+        check("lock-busy-wait", job.result["rc"] == 0 and job.result["attempt"] == 1
+              and co.hs.dropped is None and co.hs.lock_wait is None and "retrying in" in out and wall >= 1,
+              f"result rc {job.result['rc']} attempt {job.result.get('attempt')} after {wall:.1f} s; "
+              f"dropped {co.hs.dropped}; retry line printed {'retrying in' in out}")
+
+        co = FakeCo(tmp, "lock-busy-nowait")
+        co.a.no_host_wait = True
+        co.plan(UNIT, busy_once)
+        job = gf.Job("unit", GAME, TIER)
+        _w, out = captured(lambda: co.go([job]))
+        check("lock-busy-nowait", co.hs.dropped == "golden lock busy" and job.result["rc"] == gf.EXIT_SKIP,
+              f"--no-host-wait: dropped '{co.hs.dropped}', result {job.result}")
+
+        co = FakeCo(tmp, "lock-busy-bound")
+        co.a.host_wait = 2
+        co.plan(UNIT, "finish 75 lock-busy\n")
+        job = gf.Job("unit", GAME, TIER)
+        wall, out = captured(lambda: co.go([job]))
+        check("lock-busy-bound", (co.hs.dropped or "").startswith("golden lock busy for ")
+              and job.result["rc"] == gf.EXIT_SKIP and job.attempts == 0 and 2 <= wall < 10,
+              f"--host-wait 2: dropped '{co.hs.dropped}' after {wall:.1f} s, attempts counted {job.attempts}")
+    finally:
+        gf.HOST_WAIT_POLL_S = poll
+
+
+class ExcludeSimCo(SimCo):
+    """A SimCo whose stop and move requests are written at virtual times: (t, file attribute, line or callable returning one)."""
+
+    def __init__(self, tmp, name, events, **kw):
+        """Bind the timed requests."""
+        super().__init__(tmp, name, **kw)
+        self.events = list(events)
+
+    def apply_stop(self, pending):
+        """Write each request whose time has come, then act as the coordinator does."""
+        now = gf.time.monotonic()
+        while self.events and self.events[0][0] <= now:
+            _t, attr, line = self.events.pop(0)
+            line = line(self) if callable(line) else line
+            path = getattr(self, attr)
+            with open(path, "a") as f:
+                f.write(line + "\n")
+        super().apply_stop(pending)
+
+
+def case_exclude(tmp):
+    """A stop of the unit running on a host takes the host out of automatic placement (no takeover onto it, no new unit); `move --to` still places a unit there; stop --host stops the host's job and does the same."""
+    def on(host):
+        return lambda co: f"unit={co.host_state(host).current.job.name}"
+    co = ExcludeSimCo(tmp, "exclude-stop", [(200, "stop_path", on("local"))])
+    _end, out = captured(co.go)
+    local = co.host_state("local")
+    stopped = [j.name for j in co.jobs if j.stopped]
+    on_local = [j.name for j in co.jobs for a in j.atts.values() if a.hs is local]
+    check("exclude-stop", local.excluded and len(stopped) == 1 and on_local == stopped
+          and not [t for t in co.takeovers if t["dst"] == "local"]
+          and "out of automatic placement" in out,
+          f"local excluded: {local.excluded!r}; stopped {stopped}; attempts on local {on_local}; "
+          f"takeovers {[(t['src'], t['dst']) for t in co.takeovers]}")
+
+    co = ExcludeSimCo(tmp, "exclude-move", [(200, "stop_path", on("local")),
+                                            (400, "move_path", lambda c: f"id=m1 unit="
+                                             f"{c.host_state('ptah').current.job.name} to=local")])
+    _end, out = captured(co.go)
+    moved = [j for j in co.jobs if j.moved]
+    check("exclude-move", len(moved) == 1 and moved[0].moved == [("ptah", "local")]
+          and moved[0].result["host"] == "local" and moved[0].result["rc"] == 0 and not co.takeovers,
+          f"moved {[(j.name, j.moved, j.result['host']) for j in moved]}; takeovers {len(co.takeovers)}")
+
+    co = ExcludeSimCo(tmp, "exclude-host", [(200, "stop_path", "host=steam-machine")])
+    _end, out = captured(co.go)
+    sm = co.host_state("steam-machine")
+    stopped = [j.result["host"] for j in co.jobs if j.stopped]
+    on_sm = [j.name for j in co.jobs for a in j.atts.values() if a.hs is sm]
+    check("exclude-host", sm.excluded == "stop --host" and stopped == ["steam-machine"] and len(on_sm) == 1
+          and not [t for t in co.takeovers if t["dst"] == "steam-machine"],
+          f"steam-machine excluded {sm.excluded!r}; stopped on {stopped}; attempts there {on_sm}")
+
+
+class TeardownCo(FakeCo):
+    """A FakeCo recording whether its golden lock is free while it keeps unfinished units."""
+
+    def keep_unfinished(self):
+        """Record the lock state, then keep as the coordinator does."""
+        lock = os.path.join(gf.expand_root(self.hs.root), "golden.lock")
+        self.free_at_keep = subprocess.run(["flock", "-n", lock, "true"]).returncode == 0
+        super().keep_unfinished()
+
+
+def case_teardown_lock(tmp):
+    """Teardown releases the local golden lock once the local attempt is stopped, before the row keep and the deletes."""
+    co = TeardownCo(tmp, "teardown-lock")
+    co.golden_fd = gf.try_golden_lock(co.hs.root)
+    co.plan(UNIT, "sleep 60\n")
+    job = gf.Job("unit", GAME, TIER)
+    co.jobs = [job]
+    att = co.launch(job, co.hs, 60)
+    time.sleep(0.5)
+    _r, _out = captured(co.teardown)
+    pid = open(att.base + ".pid").read().split()[0] if os.path.exists(att.base + ".pid") else ""
+    check("teardown-lock", co.free_at_keep and co.golden_fd is None and not os.path.exists(f"/proc/{pid}"),
+          f"lock free during the keep: {co.free_at_keep}; supervisor {pid} gone")
+
+
+def case_stop_moves(tmp):
+    """`stop` beside moves: refused while a move it touches has no outcome (--force overrides), an accepted move noted, --host lines kept across requests."""
+    root = os.path.join(tmp, "stop-moves-root")
+    run_dir = os.path.join(root, "runs", "r2")
+    os.makedirs(run_dir)
+    gf.local_fleet_root = lambda: root
+    with open(os.path.join(run_dir, "move-request"), "w") as f:
+        f.write(f"id=aa unit={UNIT} to=local\nid=bb unit=spyro-1-presentation to=ptah\n")
+    with open(os.path.join(run_dir, "moves.log"), "w") as f:
+        f.write("id=bb progress ptah joins the run\nid=bb accepted spyro-1-presentation -> ptah: carried 3 row(s)\n")
+    def stop(unit=None, host=None, force=False):
+        """cmd_stop over the run; its result or FleetError, and its output."""
+        return captured(lambda: gf.cmd_stop(argparse.Namespace(run_id="r2", unit=unit, host=host,
+                                                                force=force)))
+    r1, o1 = stop(unit=UNIT)
+    r2, o2 = stop(unit="spyro-1-presentation")
+    r3, o3 = stop(host="ptah")
+    r4, o4 = stop(host="local")
+    r5, o5 = stop(unit=UNIT, force=True)
+    path = os.path.join(run_dir, "stop-request")
+    text = open(path).read()
+    check("stop-moves", isinstance(r1, gf.FleetError) and "move aa" in str(r1) and "--force" in str(r1)
+          and r2 == 0 and "move bb" in o2 and "kept" in o2 and r3 == 0
+          and isinstance(r4, gf.FleetError) and r5 == 0
+          and text == f"unit=spyro-1-presentation\nunit={UNIT}\nhost=ptah\n"
+          and gf.read_stop_hosts(path) == {"ptah"}
+          and gf.read_stop_request(path) == {"spyro-1-presentation", UNIT},
+          f"pending move refused: {r1}; accepted noted: {'move bb' in o2}; --host ptah {r3}; "
+          f"--host local (pending move to it) {r4}; --force {r5}; request {text.split()}")
+
+
+def case_move_progress(tmp):
+    """`move` waits stating its bound, prints the coordinator's progress lines for its id as they appear, then the outcome."""
+    root = os.path.join(tmp, "move-progress-root")
+    run = os.path.join(root, "runs", "r-p")
+    os.makedirs(run)
+    hosts = os.path.join(tmp, "move-progress-hosts.toml")
+    with open(hosts, "w") as f:
+        f.write(f'[hosts.local]\ntransport = "local"\nfleet_root = "{root}"\n')
+
+    def coordinator():
+        """Answer the request as the coordinator would: two progress lines, then accepted."""
+        req = os.path.join(run, "move-request")
+        while not os.path.exists(req):
+            time.sleep(0.1)
+        rid = gf.read_move_requests(req)[0]["id"]
+        with open(os.path.join(run, "moves.log"), "a") as f:
+            f.write(f"id=zz progress other\nid={rid} progress local joins the run\n")
+        time.sleep(2.5)
+        with open(os.path.join(run, "moves.log"), "a") as f:
+            f.write(f"id={rid} progress carrying rows\nid={rid} accepted {UNIT} -> local: carried 0 row(s)\n")
+    t = threading.Thread(target=coordinator)
+    t.start()
+    env = dict(os.environ, OPENPETE_FLEET_HOSTS=hosts)
+    cp = subprocess.run([sys.executable, os.path.join(TREE, "scripts", "golden-fleet.py"), "move", "r-p",
+                         "--unit", UNIT, "--to", "local"], env=env, capture_output=True, text=True,
+                        timeout=60)
+    t.join()
+    lines = [ln for ln in cp.stdout.splitlines() if ": progress: " in ln or ": accepted: " in ln]
+    check("move-progress", cp.returncode == 0 and "waiting up to 4 h" in cp.stdout and len(lines) == 3
+          and "joins the run" in lines[0] and "carrying rows" in lines[1] and "other" not in cp.stdout,
+          f"exit {cp.returncode}; bound stated {'waiting up to 4 h' in cp.stdout}; lines {lines}")
+
+
 def main():
     """Run every case in a temporary directory with the ledger redirected."""
     tmp = tempfile.mkdtemp(prefix="fleet-stream-check.")
@@ -2128,7 +2323,8 @@ def main():
                      case_sync_base, case_on_hosts,
                      case_takeover_rule, case_takeover, case_takeover_slow, case_takeover_race,
                      case_host_wait, case_local_busy, case_record_every_end, case_new_rows,
-                     case_expect_variant):
+                     case_expect_variant, case_lock_busy, case_exclude, case_teardown_lock,
+                     case_stop_moves, case_move_progress):
             case(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
